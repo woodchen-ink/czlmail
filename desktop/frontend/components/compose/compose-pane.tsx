@@ -24,6 +24,7 @@ import {
 import { toast } from "sonner";
 
 import { RichEditor } from "@/components/compose/rich-editor";
+import { SpellLanguageButton, SpellMenu, useSpellcheck } from "@/components/compose/spellcheck-ui";
 import { fixKeyboardLayout, isKeyboardFixShortcut, KeyboardFixButton, KeyboardFixHint } from "@/components/compose/keyboard-fix";
 import { czechLayoutSetting } from "@/lib/keyboard-layout";
 import { RecipientInput } from "@/components/recipient-input";
@@ -183,6 +184,7 @@ export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourc
   const [editor, setEditor] = useState<Editor | null>(null);
   // 键盘布局纠正只对捷克语用户有用, 设置里关着 (非捷克语界面的默认) 时不出现。每次渲染读一次, 设置改了下次渲染生效。
   const keyboardFix = czechLayoutSetting(getLocale()) !== "off";
+  const spell = useSpellcheck(editor);
   // 打开写信面板时光标落在第一个空着的地方, 不用先点鼠标: 新邮件、转发 → 收件人,
   // 从通讯录写信 → 主题, 回复 → 正文开头 (引用在下面)。
   const initialFocus = !draft.to.trim() ? "to" : !draft.subject.trim() ? "subject" : "body";
@@ -821,10 +823,12 @@ export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourc
             toolbarExtra={
               <>
                 {keyboardFix && <KeyboardFixButton editor={editor} />}
+                {editor && spell.settings && <SpellLanguageButton editor={editor} settings={spell.settings} />}
                 {aiMenu}
               </>
             }
           />
+          {editor && spell.settings && spell.menu && <SpellMenu editor={editor} request={spell.menu} settings={spell.settings} onClose={spell.closeMenu} />}
 
           {keyboardFix && <KeyboardFixHint editor={editor} />}
 
