@@ -17,6 +17,7 @@ import { accountColor, accountName, useAccountLooks } from "@/lib/account-looks"
 import { api, errorMessage, type Account } from "@/lib/api";
 import { tagOptions, useMessageMarksState } from "@/lib/message-tags";
 import { smartScopeOptions, type SmartFolder } from "@/lib/smart-folders";
+import { unreadFoldersCustomized, useUnreadFolders } from "@/lib/unread-folders";
 import { cn } from "@/lib/utils";
 
 interface Props {
@@ -42,6 +43,7 @@ function SmartFolderForm({ folder, accounts, onClose, onSaved }: Props & { folde
     () => ({ ...folder, tags: [...(folder.tags ?? [])], accounts: [...(folder.accounts ?? [])] }) as SmartFolder,
   );
   const [busy, setBusy] = useState(false);
+  const unreadCustomized = unreadFoldersCustomized(useUnreadFolders());
   // 邮件上出现过、但没有名字的关键字也能选 (同 设置 → 标签)。
   const [used, setUsed] = useState<string[]>([]);
 
@@ -144,7 +146,7 @@ function SmartFolderForm({ folder, accounts, onClose, onSaved }: Props & { folde
                 id="smart-scope"
                 value={draft.scope}
                 onChange={(scope) => set({ scope })}
-                options={smartScopeOptions()}
+                options={smartScopeOptions(unreadCustomized)}
                 className="flex-1"
               />
             </div>

@@ -24,6 +24,7 @@ var unifiedKinds = []string{
 }
 
 // unreadSkipKinds 里的未读不算待处理: 垃圾邮件与已删除不必看, 已发送与草稿的"未读"没有意义。
+// 这是默认; 用户可以逐个文件夹改 (unread_folders.go)。
 var unreadSkipKinds = []string{store.KindJunk, store.KindTrash, store.KindSent, store.KindDrafts, store.KindScheduled}
 
 // ListUnified 分页列出统一视图里的邮件, 按收件时间倒序。
@@ -84,6 +85,7 @@ func (a *App) unifiedMailboxes(st *store.Store, view string) ([]store.MailboxRef
 		return nil, err
 	}
 	excluded := a.accountListSetting(st, settingUnifiedExcluded)
+	unread := a.unreadFolders(st)
 	var out []store.MailboxRef
 	for _, acc := range accounts {
 		if slices.Contains(excluded, acc.ID) {
@@ -96,7 +98,7 @@ func (a *App) unifiedMailboxes(st *store.Store, view string) ([]store.MailboxRef
 		for _, b := range boxes {
 			match := b.Kind == view
 			if view == unifiedUnread {
-				match = !slices.Contains(unreadSkipKinds, b.Kind)
+				match = unread.has(acc.ID, b)
 			}
 			if match {
 				out = append(out, store.MailboxRef{AccountID: acc.ID, MailboxID: b.ID})

@@ -40,7 +40,7 @@ const (
 
 // 筛选文件夹在哪些文件夹里找。
 const (
-	// smartScopeDefault 同「未读」视图: 不含垃圾邮件、已删除、已发送、草稿与定时发送。
+	// smartScopeDefault 同「未读」视图: 默认不含垃圾邮件、已删除、已发送、草稿与定时发送, 用户改了「未读」的文件夹时跟着改。
 	smartScopeDefault = ""
 	smartScopeInbox   = "inbox"
 	// smartScopeAll 是除垃圾邮件与已删除以外的全部文件夹。
@@ -376,7 +376,9 @@ func (a *App) smartFolderByID(st *store.Store, id string) (SmartFolder, error) {
 type smartMailboxes struct {
 	accounts []store.Account
 	excluded []string
-	boxes    map[string][]store.Mailbox
+	// unread 是「未读」看的文件夹, 默认范围的筛选文件夹跟着它。
+	unread UnreadFolders
+	boxes  map[string][]store.Mailbox
 }
 
 func (a *App) loadSmartMailboxes(st *store.Store) (smartMailboxes, error) {
@@ -384,7 +386,7 @@ func (a *App) loadSmartMailboxes(st *store.Store) (smartMailboxes, error) {
 	if err != nil {
 		return smartMailboxes{}, err
 	}
-	snap := smartMailboxes{accounts: accounts, excluded: a.accountListSetting(st, settingUnifiedExcluded), boxes: map[string][]store.Mailbox{}}
+	snap := smartMailboxes{accounts: accounts, excluded: a.accountListSetting(st, settingUnifiedExcluded), unread: a.unreadFolders(st), boxes: map[string][]store.Mailbox{}}
 	for _, acc := range accounts {
 		boxes, err := st.Mailboxes(a.ctx, acc.ID)
 		if err != nil {
@@ -414,7 +416,7 @@ func smartFolderQuery(snap smartMailboxes, f SmartFolder, only string) ([]store.
 			case smartScopeAll:
 				match = b.Kind != store.KindJunk && b.Kind != store.KindTrash
 			default:
-				match = !slices.Contains(unreadSkipKinds, b.Kind)
+				match = snap.unread.has(acc.ID, b)
 			}
 			if match {
 				out = append(out, store.MailboxRef{AccountID: acc.ID, MailboxID: b.ID})
