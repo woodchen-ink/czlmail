@@ -19,7 +19,7 @@ import { isNative } from "@/lib/native-bridge";
 import { clearAvatarCache } from "@/lib/avatar-cache";
 import { primaryPersonal, useAccounts as useAllAccounts } from "@/lib/account-features";
 import { accountName, useAccountLooks } from "@/lib/account-looks";
-import { languageName, spellSettings, type SpellSettings } from "@/lib/spellcheck";
+import { languageName, onSpellSettingsChange, spellSettings, type SpellSettings } from "@/lib/spellcheck";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { czechLayoutSetting, setCzechLayout, type CzechLayoutSetting } from "@/lib/keyboard-layout";
 
@@ -312,7 +312,6 @@ export function ComposeSection({ active }: { active: boolean }) {
           />
         </Row>
         <SpellcheckLanguageRow active={active} />
-        <Divider />
         <CzechKeyboardRow />
       </Card>
       <SectionTitle title={t("发送前检查")} small />
@@ -385,25 +384,39 @@ function SpellcheckLanguageRow({ active }: { active: boolean }) {
   );
 }
 
-/** 写信时纠正用错布局打的字 (Ctrl+Shift+K) 按哪种捷克语布局换算; 关闭时编辑器里不出现。只存这台机器。 */
+/**
+ * 写信时纠正用错布局打的字 (Ctrl+Shift+K) 按哪种捷克语布局换算; 关闭时编辑器里不出现。只存这台机器。
+ * 只给可能写捷克语的人看: 捷克语界面、拼写检查选了捷克语, 或打开设置时已经开着 (本次停用后不立即消失)。
+ */
 function CzechKeyboardRow() {
   useI18n();
   const [layout, setLayout] = useState<CzechLayoutSetting>(() => czechLayoutSetting(getLocale()));
+  const [wasOn] = useState(() => layout !== "off");
+  const [czechSpell, setCzechSpell] = useState(false);
+  useEffect(() => {
+    const apply = (s: SpellSettings | null) => setCzechSpell(!!s?.languages.some((l) => l.split("-")[0] === "cs"));
+    spellSettings().then(apply);
+    return onSpellSettingsChange(apply);
+  }, []);
+  if (!wasOn && !czechSpell && getLocale() !== "cs") return null;
   return (
-    <Row title={t("捷克语键盘")} desc={t("开着英文布局打了捷克语时，用 Ctrl+Shift+K 换成捷克语；选择你用的捷克语布局")}>
-      <OptionSelect
-        value={layout}
-        onChange={(v) => {
-          const next: CzechLayoutSetting = v === "qwerty" || v === "qwertz" ? v : "off";
-          setCzechLayout(next);
-          setLayout(next);
-        }}
-        options={[
-          ["off", t("不使用")],
-          ["qwertz", "QWERTZ"],
-          ["qwerty", "QWERTY"],
-        ]}
-      />
-    </Row>
+    <>
+      <Divider />
+      <Row title={t("捷克语键盘")} desc={t("开着英文布局打了捷克语时，用 Ctrl+Shift+K 换成捷克语；选择你用的捷克语布局")}>
+        <OptionSelect
+          value={layout}
+          onChange={(v) => {
+            const next: CzechLayoutSetting = v === "qwerty" || v === "qwertz" ? v : "off";
+            setCzechLayout(next);
+            setLayout(next);
+          }}
+          options={[
+            ["off", t("不使用")],
+            ["qwertz", "QWERTZ"],
+            ["qwerty", "QWERTY"],
+          ]}
+        />
+      </Row>
+    </>
   );
 }

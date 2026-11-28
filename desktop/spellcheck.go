@@ -90,7 +90,12 @@ func (a *App) GetSpellcheckSettings() SpellcheckSettings {
 		return out
 	}
 	if langs, err := spell.Languages(); err == nil {
-		out.Available = langs
+		for _, l := range langs {
+			// 带私用子标记的不是给人选的语言: 中文输入法装的拼音词典报成 "zh-Latn-CN-x-ext"。
+			if !strings.Contains(strings.ToLower(l), "-x-") {
+				out.Available = append(out.Available, l)
+			}
+		}
 		out.Languages = append(out.Languages, st.Languages...)
 	} else {
 		a.log.Warn("spell checker languages", "err", err)
