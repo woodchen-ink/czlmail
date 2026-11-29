@@ -21,7 +21,7 @@ import (
 // 发件域在 DNS 里声明品牌徽标的 SVG 地址, 排在 Gravatar 之后、网站图标之前。
 //
 // 头像按发件地址缓存, 与具体某封邮件无关, 没法逐封核对 DMARC 结果; 改为要求发件域的
-// DMARC 策略是 quarantine (pct=100) 或 reject —— 这样的域名, 冒用它的邮件会被收件服务器
+// DMARC 策略是 quarantine 或 reject 且作用于全部邮件 —— 这样的域名, 冒用它的邮件会被收件服务器
 // 拒收或进垃圾邮件, 与 BIMI 要求发件方具备的条件相同。VMC 证书 (a=) 不校验:
 // 网站图标同样不经证书就显示, BIMI 徽标至少多了 DMARC 这一道。
 
@@ -115,7 +115,7 @@ func (s *Service) dmarcEnforced(ctx context.Context, domain, org string) (bool, 
 		return false, err
 	}
 	if found {
-		return dmarcStrict(tags["p"], tags["pct"]) && (domain != org || tags["sp"] != "none"), nil
+		return dmarcStrict(tags["p"], tags) && (domain != org || tags["sp"] != "none"), nil
 	}
 	if domain == org {
 		return false, nil
@@ -127,7 +127,7 @@ func (s *Service) dmarcEnforced(ctx context.Context, domain, org string) (bool, 
 	if policy == "" {
 		policy = tags["p"]
 	}
-	return dmarcStrict(policy, tags["pct"]), nil
+	return dmarcStrict(policy, tags), nil
 }
 
 func (s *Service) dmarcRecord(ctx context.Context, domain string) (map[string]string, bool, error) {
@@ -149,15 +149,18 @@ func (s *Service) dmarcRecord(ctx context.Context, domain string) (map[string]st
 	return hit, true, nil
 }
 
-// dmarcStrict: reject, 或者 quarantine 且作用于全部邮件 (pct 未写即 100)。
-func dmarcStrict(policy, pct string) bool {
+// dmarcStrict: 策略是 reject 或 quarantine, 且作用于全部邮件 ——
+// RFC 7489 的 pct 未写即 100; DMARCbis 去掉了 pct, 改用 t=y 表示只测试不执行。
+func dmarcStrict(policy string, tags map[string]string) bool {
 	switch strings.ToLower(policy) {
-	case "reject":
-		return true
-	case "quarantine":
-		return pct == "" || pct == "100"
+	case "reject", "quarantine":
+	default:
+		return false
 	}
-	return false
+	if pct := tags["pct"]; pct != "" && pct != "100" {
+		return false
+	}
+	return !strings.EqualFold(tags["t"], "y")
 }
 
 // txtResolver 在 Windows 上用 Go 自己的解析器: 系统的 DnsQuery 对缓存里的"域名不存在"

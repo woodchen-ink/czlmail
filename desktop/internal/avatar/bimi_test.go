@@ -31,6 +31,9 @@ func TestBIMILogoURL(t *testing.T) {
 		// quarantine 但只作用于一半邮件
 		"default._bimi.half.cn": {"v=BIMI1; l=" + logo},
 		"_dmarc.half.cn":        {"v=DMARC1; p=quarantine; pct=50"},
+		// DMARCbis 的测试模式
+		"default._bimi.trial.cn": {"v=BIMI1; l=" + logo},
+		"_dmarc.trial.cn":        {"v=DMARC1; p=reject; t=y"},
 		// 子域退到母域的 BIMI 与 DMARC, 子域策略看 sp
 		"default._bimi.parent.cn": {"v=BIMI1; l=" + logo},
 		"_dmarc.parent.cn":        {"v=DMARC1; p=reject; sp=none"},
@@ -52,6 +55,7 @@ func TestBIMILogoURL(t *testing.T) {
 		{"mail.shop.cn", logo}, // 子域没有自己的记录: BIMI 退到母域, DMARC 用母域的 p (未写 sp)
 		{"loose.cn", ""},
 		{"half.cn", ""},
+		{"trial.cn", ""},
 		{"mail.parent.cn", ""}, // 母域 sp=none, 子域不合格
 		{"news.brand.cn", ""},
 		{"brand.cn", logo},
