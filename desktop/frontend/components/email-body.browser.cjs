@@ -40,11 +40,16 @@ const imageCases = [
     style="width:150px;height:150px" src="${svg(150, 150)}"></td></tr></table>`, ["100x100"]],
 ];
 
-// 被屏蔽的远程图片: 占位图要真的加载出来(不是裂图), 写了宽高的照比例留框(边框算在宽度里, 高多 1px), 没写高度的只占一行。
+// 被屏蔽的远程图片: 占位图要真的加载出来(不是裂图)。写了宽高的照比例留框(边框算在宽度里, 高多 1px);
+// 写了宽度没写高度的只占一行; 宽度都没写的 (图标) 只留 24px 的图标框, 不按 SVG 默认的 300 宽画;
+// 内联样式写的高度不被压成一行。alt 截断处切开 emoji、带控制字符时不能抛错或变回裂图。
 const blockedMail = `<a href="https://example.com/video"><img alt="Play the video" width="584"
   style="display:block;width:100%;max-width:584px;height:auto" src="https://example.com/thumb.jpg"></a>
-  <img width="300" height="150" src="http://example.com/banner.png"><img width="1" height="1" src="https://example.com/p.gif">`;
-const blockedSizes = ["584x32", "300x151", "24x24"];
+  <img width="300" height="150" src="http://example.com/banner.png"><img width="1" height="1" src="https://example.com/p.gif">
+  <img alt="Facebook" src="https://example.com/fb.png"><img style="width:300px;height:100px" src="https://example.com/hero.jpg">
+  <img width="200" title="emoji" alt="${"a".repeat(199)}\u{1F600} more" src="https://example.com/e.png">
+  <img width="100" alt="bad\u0001char" src="https://example.com/c.png">`;
+const blockedSizes = ["584x32 Play the video", "300x151", "24x24", "24x24 Facebook", "300x100", "200x32 emoji", "100x32 badchar"];
 
 // Outlook 发出的 HTML 骨架: 样式表整段包在注释记号里。
 const outlookMail = `<html><head><style><!--
@@ -151,7 +156,7 @@ async function main() {
     } else {
       assert.deepEqual(heights, [600, 750, 600]);
       assert.deepEqual(images, imageCases.map(([name, , , sizes]) => [name, sizes]));
-      assert.deepEqual(blockedImages, [3, `${blockedSizes[0]} Play the video`, ...blockedSizes.slice(1)]);
+      assert.deepEqual(blockedImages, [blockedSizes.length, ...blockedSizes]);
     }
     assert.match(outlook, /p\.MsoNormal[^{]*\{[^}]*margin:\s*0cm/, "Outlook style rules were dropped");
     assert.doesNotMatch(outlook, /<!--|-->/);

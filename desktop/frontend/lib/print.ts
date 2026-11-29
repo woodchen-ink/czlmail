@@ -1,6 +1,6 @@
 import { t } from "@/lib/i18n";
 
-import { sanitizeEmailHtml } from "@/lib/sanitize-email";
+import { blockedImageCss, sanitizeEmailHtml } from "@/lib/sanitize-email";
 import { displayAddressList, fullDate } from "@/lib/format";
 import type { EmailDetail } from "@/lib/api";
 
@@ -27,7 +27,7 @@ export function printEmail(email: EmailDetail, allowRemoteImages: boolean) {
   const doc = `<!doctype html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; ${img} style-src 'unsafe-inline'; script-src 'none';">
 <title>${escapeHtml(email.subject || t("邮件"))}</title>
-<style>body{font:14px/1.6 system-ui,sans-serif;color:#10131A;margin:24px}img{max-width:100%}</style>
+<style>body{font:14px/1.6 system-ui,sans-serif;color:#10131A;margin:24px}img{max-width:100%}${blockedImageCss("#D5DCE5")}</style>
 </head><body>${header}${body}</body></html>`;
 
   const frame = document.createElement("iframe");
