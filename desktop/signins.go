@@ -286,8 +286,11 @@ func (a *App) forgetSignInData(st *store.Store, id string) error {
 	})
 }
 
-// forgetAccountSettings 把 owned 认领的账号从按账号 id 记的设置 (静音、统一视图排除、默认身份、默认写信账号) 里去掉。
+// forgetAccountSettings 把 owned 认领的账号从按账号 id 记的设置 (静音、统一视图排除、「未读」的文件夹、默认身份、默认写信账号) 里去掉。
 func (a *App) forgetAccountSettings(st *store.Store, owned func(accountID string) bool) error {
+	if err := a.forgetUnreadFolders(st, owned); err != nil {
+		return err
+	}
 	for _, key := range []string{"mutedMailAccounts", settingUnifiedExcluded} {
 		list := a.accountListSetting(st, key)
 		kept := slices.DeleteFunc(slices.Clone(list), owned)

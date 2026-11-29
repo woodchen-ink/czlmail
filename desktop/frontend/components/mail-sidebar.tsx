@@ -5,13 +5,15 @@ import { useI18n } from "@/components/locale-provider";
 
 import { Fragment, useEffect, useState } from "react";
 import { toast } from "sonner";
-import { ChevronDown, ExternalLink, FolderSearch, MailWarning, Pencil, Plus, Trash2, UserRound } from "lucide-react";
+import { ChevronDown, ExternalLink, FolderSearch, ListChecks, MailWarning, Pencil, Plus, Trash2, UserRound } from "lucide-react";
 
 import { accountColor, accountName, signInLookKey, type AccountLooks } from "@/lib/account-looks";
 import type { FavoriteFolder } from "@/lib/favorite-folders";
 
 import { FolderDialog, type FolderAction } from "@/components/folder-dialog";
 import { SmartFolderDialog } from "@/components/smart-folder-dialog";
+import { UnreadFoldersDialog } from "@/components/unread-folders-dialog";
+import { inUnread, useUnreadFolders } from "@/lib/unread-folders";
 import {
   ContextMenu,
   ContextMenuContent,
@@ -78,9 +80,6 @@ const COLLAPSE_KEY = "czlmail.sidebar.collapsed";
 /** 统一视图里的「未读」。 */
 export const UNIFIED_UNREAD = "unread";
 
-// 不算进「未读」视图的文件夹类别, 与后端 api_unified.go 的 unreadSkipKinds 一致。
-const UNREAD_SKIP_KINDS = ["junk", "trash", "sent", "drafts", "scheduled"];
-
 /**
  * 全部账号的文件夹平铺在一个侧栏里：个人账号在「文件夹」下，共享账号逐个列在「共享」下。
  *
@@ -107,6 +106,9 @@ export function MailSidebar({
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [folderAction, setFolderAction] = useState<FolderAction | null>(null);
   const [smartEdit, setSmartEdit] = useState<SmartFolder | null>(null);
+  // 「未读」包含哪些文件夹 (右键「未读」可改), 与后端 unifiedMailboxes 一致。
+  const unreadFolders = useUnreadFolders();
+  const [unreadEdit, setUnreadEdit] = useState(false);
   // 筛选文件夹的邮件数: 文件夹的未读数变了 (同步到了新邮件、标了已读) 就重数。
   const smartCounts = useSmartFolderCounts(smartFolders, mailboxesByAccount);
   // 从「收藏」或「全部账号」按账号展开的行打开的文件夹 (key = 账号/文件夹, from = 哪一节的行,
@@ -304,7 +306,7 @@ export function MailSidebar({
     badge: kind === "inbox",
   }));
   const accountUnread = (acc: string) =>
-    (mailboxesByAccount[acc] ?? []).filter((m) => !UNREAD_SKIP_KINDS.includes(m.kind)).reduce((n, m) => n + m.unreadEmails, 0);
+    (mailboxesByAccount[acc] ?? []).filter((m) => inUnread(unreadFolders, acc, m)).reduce((n, m) => n + m.unreadEmails, 0);
   // 筛选文件夹: 条件里有「未读」时数未读 (红色角标, 同「未读」), 否则数全部 (灰字, 同草稿)。
   const smartRows = smartFolders.map((f) => {
     const count = smartCounts[f.id];
@@ -335,7 +337,7 @@ export function MailSidebar({
         icon: MailWarning,
         color: "text-folder-inbox",
         label: t("未读"),
-        unread: countedBoxes.filter((m) => !UNREAD_SKIP_KINDS.includes(m.kind)).reduce((n, m) => n + m.unreadEmails, 0),
+        unread: unifiedAccounts.filter((a) => !muted.has(a.id)).reduce((n, a) => n + accountUnread(a.id), 0),
         badge: true,
         accountRows: unifiedAccounts
           .filter((a) => (mailboxesByAccount[a.id] ?? []).length > 0)
@@ -353,6 +355,19 @@ export function MailSidebar({
       toast.error(errorMessage(err));
     }
   }
+
+  /** 「未读」与它按账号展开的行的右键菜单: 选包含哪些文件夹。 */
+  const unreadMenu = (row: React.ReactNode) => (
+    <ContextMenu>
+      <ContextMenuTrigger asChild>{row}</ContextMenuTrigger>
+      <ContextMenuContent className="w-56">
+        <ContextMenuItem onSelect={() => setUnreadEdit(true)}>
+          <ListChecks className="size-4" />
+          {t("选择文件夹…")}
+        </ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
+  );
 
   /** 筛选文件夹那一行的右键菜单。 */
   const smartMenu = (f: SmartFolder, row: React.ReactNode) => (
@@ -567,27 +582,31 @@ export function MailSidebar({
                           badge={row.badge}
                         />
                       );
-                      return row.smart ? smartMenu(row.smart, button) : button;
+                      if (row.smart) return smartMenu(row.smart, button);
+                      return row.view === UNIFIED_UNREAD ? unreadMenu(button) : button;
                     })()}
                   </div>
                   {open &&
                     row.accountRows?.map(({ account, count }) => {
                       const view = viewForAccount(row.view, account.id);
+                      const button = (
+                      <FolderButton
+                        icon={row.icon}
+                        depth={1}
+                        leading={<AccountDot color={accountColor(account.id, looks)} slot />}
+                        label={accountName(account, looks)}
+                        title={`${row.label} · ${account.name}`}
+                        selected={unified === view}
+                        onClick={() => onSelectUnified(view)}
+                        unread={count}
+                        badge={row.badge}
+                        quiet={muted.has(account.id)}
+                      />
+                      );
                       return (
                         <div key={view} className="flex items-center">
                           <span aria-hidden className="w-4 shrink-0" />
-                          <FolderButton
-                            icon={row.icon}
-                            depth={1}
-                            leading={<AccountDot color={accountColor(account.id, looks)} slot />}
-                            label={accountName(account, looks)}
-                            title={`${row.label} · ${account.name}`}
-                            selected={unified === view}
-                            onClick={() => onSelectUnified(view)}
-                            unread={count}
-                            badge={row.badge}
-                            quiet={muted.has(account.id)}
-                          />
+                          {row.view === UNIFIED_UNREAD ? unreadMenu(button) : button}
                         </div>
                       );
                     })}
@@ -715,6 +734,13 @@ export function MailSidebar({
         onClose={() => setSmartEdit(null)}
         // 新建的筛选文件夹直接打开。
         onSaved={(f) => !smartEdit?.id && onSelectUnified(smartView(f.id))}
+      />
+      <UnreadFoldersDialog
+        open={unreadEdit}
+        accounts={unifiedAccounts}
+        mailboxesByAccount={mailboxesByAccount}
+        value={unreadFolders}
+        onClose={() => setUnreadEdit(false)}
       />
     </div>
   );

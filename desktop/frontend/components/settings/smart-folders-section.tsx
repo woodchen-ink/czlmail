@@ -4,7 +4,7 @@ import { t } from "@/lib/i18n";
 import { useI18n } from "@/components/locale-provider";
 
 import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
-import { FolderSearch, Pencil, Plus, Trash2 } from "lucide-react";
+import { FolderSearch, ListChecks, MailWarning, Pencil, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -12,6 +12,8 @@ import { Card, SectionTitle } from "@/components/settings/ui";
 import { DragHandle, DropLine } from "@/components/settings/reorder";
 import { cn } from "@/lib/utils";
 import { SmartFolderDialog } from "@/components/smart-folder-dialog";
+import { UnreadFoldersDialog } from "@/components/unread-folders-dialog";
+import { unreadFoldersCustomized, useUnreadFolders } from "@/lib/unread-folders";
 import { accountName, useAccountLooks } from "@/lib/account-looks";
 import { Events, api, errorMessage, onEvent, type Account } from "@/lib/api";
 import { tagName, useMessageMarksState } from "@/lib/message-tags";
@@ -29,6 +31,20 @@ export function SmartFoldersSection({ active }: { active: boolean }) {
   const looks = useAccountLooks();
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [editing, setEditing] = useState<SmartFolder | null>(null);
+  const unreadFolders = useUnreadFolders();
+  const [unreadEdit, setUnreadEdit] = useState(false);
+  // 「未读」只看并入「全部账号」的账号, 对话框里也只列它们。
+  const [excluded, setExcluded] = useState<string[]>([]);
+  useEffect(() => {
+    if (!active) return;
+    const load = () =>
+      api
+        .getSettings()
+        .then((s) => setExcluded(s.unifiedExcludedAccounts ?? []))
+        .catch(() => {});
+    load();
+    return onEvent(Events.settingsChanged, load);
+  }, [active]);
 
   useEffect(() => {
     if (!active) return;
@@ -88,8 +104,32 @@ export function SmartFoldersSection({ active }: { active: boolean }) {
             {t("新建筛选文件夹")}
           </Button>
         </div>
+        {/* 「未读」只在多于一个账号时出现; 查找范围为「同未读」的筛选文件夹也跟着它, 放在同一张卡片里。 */}
+        {accounts.length > 1 && (
+          <div className="flex items-center gap-2 border-t pt-2">
+            <MailWarning className="text-muted-foreground size-4 shrink-0" />
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm font-medium">{t("「未读」包含的文件夹")}</p>
+              <p className="text-muted-foreground truncate text-xs">
+                {unreadFoldersCustomized(unreadFolders)
+                  ? t("已调整：去掉 {0} 个、加入 {1} 个文件夹", unreadFolders.exclude.length, unreadFolders.include.length)
+                  : t("除已发送、草稿、垃圾邮件与已删除外的全部文件夹（默认）")}
+              </p>
+            </div>
+            <Button size="sm" variant="outline" onClick={() => setUnreadEdit(true)}>
+              <ListChecks className="size-4" />
+              {t("选择文件夹…")}
+            </Button>
+          </div>
+        )}
       </Card>
       <SmartFolderDialog folder={editing} accounts={accounts} onClose={() => setEditing(null)} />
+      <UnreadFoldersDialog
+        open={unreadEdit}
+        accounts={accounts.filter((a) => !excluded.includes(a.id))}
+        value={unreadFolders}
+        onClose={() => setUnreadEdit(false)}
+      />
     </>
   );
 }

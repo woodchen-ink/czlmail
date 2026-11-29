@@ -1547,5 +1547,13 @@
   "本封邮件不再提示": "Don't suggest again in this message",
   "捷克语键盘": "Czech keyboard",
   "开着英文布局打了捷克语时，用 Ctrl+Shift+K 换成捷克语；选择你用的捷克语布局": "Converts Czech typed with the English layout back to Czech with Ctrl+Shift+K. Choose the Czech layout you use.",
-  "不使用": "Off"
+  "不使用": "Off",
+  "「未读」包含的文件夹": "Folders in Unread",
+  "勾选的文件夹里的未读邮件显示在「未读」里，查找范围为“同「未读」”的筛选文件夹也按这里。只对这台设备生效。": "Unread shows unread messages from the checked folders, and so do smart folders that search “like Unread”. Applies to this device only.",
+  "未读邮件": "Unread messages",
+  "全部恢复默认": "Reset all",
+  "选择文件夹…": "Choose folders…",
+  "已调整：去掉 {0} 个、加入 {1} 个文件夹": "Customized: {0} folders left out, {1} added",
+  "除已发送、草稿、垃圾邮件与已删除外的全部文件夹（默认）": "All folders except Sent, Drafts, Junk and Deleted (default)",
+  "与「未读」相同的文件夹": "The same folders as Unread"
 }

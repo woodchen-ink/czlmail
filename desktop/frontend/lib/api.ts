@@ -246,6 +246,8 @@ export const api = {
   smartFolderCounts: guard(App.SmartFolderCounts),
   refreshSmartFolder: guard(App.RefreshSmartFolder),
   setSmartFolderOrder: guard(App.SetSmartFolderOrder),
+  getUnreadFolders: guard(App.GetUnreadFolders),
+  setUnreadFolders: guard(App.SetUnreadFolders),
   getVersion: guard(App.GetVersion),
 
   listCalendars: guard(App.ListCalendars),

@@ -1547,5 +1547,13 @@
   "本封邮件不再提示": "V této zprávě už neupozorňovat",
   "捷克语键盘": "Česká klávesnice",
   "开着英文布局打了捷克语时，用 Ctrl+Shift+K 换成捷克语；选择你用的捷克语布局": "Převede češtinu napsanou na anglické klávesnici zpět na češtinu (Ctrl+Shift+K). Vyberte rozložení, které používáte.",
-  "不使用": "Nepoužívat"
+  "不使用": "Nepoužívat",
+  "「未读」包含的文件夹": "Složky v Nepřečtených",
+  "勾选的文件夹里的未读邮件显示在「未读」里，查找范围为“同「未读」”的筛选文件夹也按这里。只对这台设备生效。": "Nepřečtené zobrazují nepřečtené zprávy ze zaškrtnutých složek, stejně tak filtrovací složky s rozsahem „jako Nepřečtené“. Platí jen na tomto zařízení.",
+  "未读邮件": "Nepřečtené zprávy",
+  "全部恢复默认": "Vše na výchozí",
+  "选择文件夹…": "Vybrat složky…",
+  "已调整：去掉 {0} 个、加入 {1} 个文件夹": "Upraveno: vynechané složky {0}, přidané {1}",
+  "除已发送、草稿、垃圾邮件与已删除外的全部文件夹（默认）": "Všechny složky kromě Odeslaných, Konceptů, Nevyžádaných a Koše (výchozí)",
+  "与「未读」相同的文件夹": "Stejné složky jako Nepřečtené"
 }

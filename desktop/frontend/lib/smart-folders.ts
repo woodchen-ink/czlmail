@@ -67,10 +67,10 @@ export function emptySmartFolder(): SmartFolder {
   } as SmartFolder;
 }
 
-/** 在哪些文件夹里找, 下拉框的选项。 */
-export function smartScopeOptions(): [SmartScope, string][] {
+/** 在哪些文件夹里找, 下拉框的选项; 「未读」的文件夹改过时 (unreadCustomized) 默认项不再写成固定的几类。 */
+export function smartScopeOptions(unreadCustomized = false): [SmartScope, string][] {
   return [
-    ["", t("除已发送、草稿、垃圾邮件与已删除外的文件夹（同「未读」）")],
+    ["", unreadCustomized ? t("与「未读」相同的文件夹") : t("除已发送、草稿、垃圾邮件与已删除外的文件夹（同「未读」）")],
     ["inbox", t("只在收件箱")],
     ["all", t("除垃圾邮件与已删除外的全部文件夹")],
   ];
