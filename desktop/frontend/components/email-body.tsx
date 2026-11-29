@@ -15,7 +15,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { hasOwnColors, sanitizeEmailHtml } from "@/lib/sanitize-email";
+import { blockedImageCss, hasOwnColors, sanitizeEmailHtml } from "@/lib/sanitize-email";
 import { openExternal } from "@/lib/external";
 import { zoomStepOf } from "@/components/message-zoom";
 
@@ -161,7 +161,7 @@ export function EmailBody({
     if (!html) {
       return { doc: plainTextDocument(text, nonce, mode), blockedImages: 0, images: [] };
     }
-    const result = sanitizeEmailHtml(html, allowImages, inlineImages, { deferLocalImages: true });
+    const result = sanitizeEmailHtml(html, allowImages, inlineImages, { deferLocalImages: true, mode });
     return {
       doc: htmlDocument(result.html, nonce, allowImages, mode),
       blockedImages: result.blockedImages,
@@ -893,10 +893,7 @@ function htmlDocument(
   /* href 已被清洗移到 data 属性上，浏览器不再把它当链接，手形光标要自己补。 */
   a[data-external-href] { cursor: pointer; }
   /* 被拦下的图片留一个占位，否则排版会塌陷，用户也看不出这里原本有图。 */
-  img[data-blocked-src] {
-    display: inline-block; min-width: 24px; min-height: 24px;
-    border: 1px dashed ${c.border}; border-radius: 4px;
-  }
+  ${blockedImageCss(c.border)}
 </style>
 </head><body>${body}${bridgeScript(nonce)}</body></html>`;
 }
