@@ -111,7 +111,7 @@ function UnreadFoldersForm({ accounts, mailboxesByAccount, value, onClose }: Pro
         <DialogHeader>
           <DialogTitle>{t("「未读」包含的文件夹")}</DialogTitle>
           <DialogDescription>
-            {t("勾选的文件夹里的未读邮件显示在「未读」里；查找范围为“同「未读」”的筛选文件夹也按这里。默认是除已发送、草稿、垃圾邮件与已删除外的全部文件夹，以后新建的文件夹也按默认处理。只对这台设备生效：筛选文件夹会同步到别的设备，但在那边按那台设备的选择。")}
+            {t("勾选的文件夹里的未读邮件显示在「未读」里，查找范围为“同「未读」”的筛选文件夹也按这里。只对这台设备生效。")}
           </DialogDescription>
         </DialogHeader>
 
