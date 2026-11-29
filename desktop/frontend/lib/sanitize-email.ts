@@ -37,6 +37,8 @@ export interface SanitizeOptions {
   deferLocalImages?: boolean;
   /** 远程图片走本地代理 /czl-remote。打印的 iframe 不跑脚本，保持原地址直连。 */
   proxyRemote?: boolean;
+  /** 正文纸面的亮暗, 决定被拦下图片的占位图用哪个颜色。 */
+  mode?: "light" | "dark";
 }
 
 /** 允许直接渲染的 URL 协议。data: 只允许图片，且在 CSP 里另有约束。 */
@@ -50,7 +52,7 @@ export function sanitizeEmailHtml(
   html: string,
   allowRemoteImages: boolean,
   inlineImages: Record<string, string> = {},
-  { deferLocalImages = false, proxyRemote = true }: SanitizeOptions = {},
+  { deferLocalImages = false, proxyRemote = true, mode = "light" }: SanitizeOptions = {},
 ): SanitizeResult {
   let blockedImages = 0;
   const images: string[] = [];
@@ -91,7 +93,7 @@ export function sanitizeEmailHtml(
       // cid 内嵌图片随邮件下载，不外发请求，不受屏蔽约束。
       let ours = inlineNodes.has(node);
       if (!ours && !allowRemoteImages) {
-        if (stripRemoteImage(node)) blockedImages += 1;
+        if (stripRemoteImage(node, mode)) blockedImages += 1;
       } else if (!ours && proxyRemote) {
         ours = proxyRemoteImage(node);
       }
@@ -214,14 +216,95 @@ function relaxFrozenWidth(node: Element) {
 }
 
 /** 返回是否真的拦下了一张远程图片。 */
-function stripRemoteImage(node: Element): boolean {
+function stripRemoteImage(node: Element, mode: "light" | "dark"): boolean {
   const src = node.getAttribute("src") ?? "";
   // 内嵌图片（data: 与邮件自带的 cid:）不外发请求，不必拦。
   if (!src || /^(data:|cid:)/i.test(src)) return false;
 
-  node.removeAttribute("src");
+  const alt = placeholderText(node.getAttribute("alt") ?? "");
+  const fit = blockedFit(node);
+  node.setAttribute("src", blockedImagePlaceholder(fit === "icon" ? "" : alt, mode));
   node.setAttribute("data-blocked-src", src);
+  // 不放进 ADD_ATTR: 邮件自带的同名属性照常被剥掉, 只有这里写的留下。
+  node.setAttribute("data-blocked-fit", fit);
+  if (alt && !node.hasAttribute("title")) node.setAttribute("title", alt);
   return true;
+}
+
+/**
+ * 被拦下的图片留多大的框 (样式见 blockedImageCss)。占位 SVG 没有自身尺寸, 不定尺寸时浏览器按 300x150 画。
+ * - icon: 邮件没写宽度 (属性与内联样式都没有), 原图多半是小图标, 只留 24px 的图标框, alt 放进提示
+ * - row: 写了宽度没写高度 (或 height:auto, 新闻信的常见写法), 高度只留一行
+ * - box: 宽高都写了, 照邮件的尺寸留框
+ */
+type BlockedFit = "icon" | "row" | "box";
+
+function blockedFit(node: Element): BlockedFit {
+  const style = node.getAttribute("style") ?? "";
+  const sized = (prop: "width" | "height") => {
+    const attr = (node.getAttribute(prop) ?? "").trim();
+    if (attr && !/^auto$/i.test(attr)) return true;
+    // 内联样式里同一属性写多次时最后一次生效; (^|;) 排除 max-width、line-height 之类。
+    let value = "";
+    for (const m of style.matchAll(new RegExp(`(?:^|;)\\s*${prop}\\s*:([^;]*)`, "gi"))) value = m[1].trim();
+    return value !== "" && !/^auto\b/i.test(value);
+  };
+  if (!sized("width")) return "icon";
+  return sized("height") ? "box" : "row";
+}
+
+/**
+ * alt 文字整理成占位图里的一行字: 合并空白, 按字符截到 200 个。
+ * 去掉孤立的代理项 (按 UTF-16 截断会切出半个 emoji, encodeURIComponent 遇到直接抛错, 整个界面白屏)
+ * 与 XML 不允许的控制字符 (SVG 解析失败, 又退回裂图)。
+ */
+function placeholderText(alt: string): string {
+  return Array.from(alt.replace(/\s+/g, " ").trim())
+    .filter((ch) => {
+      const code = ch.codePointAt(0) ?? 0;
+      return code >= 0x20 && !(code >= 0xd800 && code <= 0xdfff) && code !== 0xfffe && code !== 0xffff;
+    })
+    .slice(0, 200)
+    .join("");
+}
+
+/**
+ * 被拦下的远程图片的占位图: 「图片已屏蔽」图标加 alt 文字。
+ * 只去掉 src 时浏览器画的是裂图图标, 看起来像邮件坏了(转发的新闻信里视频缩略图全是裂图, 其实只是被屏蔽)。
+ * SVG 不带自身尺寸, img 照邮件写的宽高留框; 有文字时图标靠左, 没有时居中。屏蔽远程图片时 CSP 仍放行 data: 图片。
+ * 颜色同界面的 muted-foreground: SVG 当图片用时读不到页面的 CSS 变量。
+ */
+function blockedImagePlaceholder(alt: string, mode: "light" | "dark"): string {
+  const text = alt.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
+  const color = mode === "dark" ? "#95A0AE" : "#687280";
+  const svg =
+    `<svg xmlns="http://www.w3.org/2000/svg">` +
+    `<svg x="${text ? "4" : "50%"}" y="50%" overflow="visible">` +
+    `<g transform="translate(${text ? "0" : "-8"},-8) scale(0.6667)" fill="none"` +
+    ` stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">` +
+    `<path d="M2 2l20 20M10.41 10.41a2 2 0 1 1-2.83-2.83M13.5 13.5L6 21M18 12l3 3"/>` +
+    `<path d="M3.59 3.59A1.99 1.99 0 0 0 3 5v14a2 2 0 0 0 2 2h14c.55 0 1.052-.22 1.41-.59M21 15V5a2 2 0 0 0-2-2H9"/>` +
+    `</g></svg>` +
+    (text
+      ? `<text x="26" y="50%" dominant-baseline="central" fill="${color}" font-size="13"` +
+        ` font-family="Segoe UI, system-ui, sans-serif">${text}</text>`
+      : "") +
+    `</svg>`;
+  return `data:image/svg+xml,${encodeURIComponent(svg)}`;
+}
+
+/**
+ * 被拦下的图片的框, 阅读栏与打印共用。边框压过邮件自己的 border:0, 一眼看出是占位;
+ * row 的高度要压过本页的 img[width] { height:auto } 与邮件内联的 height:auto, 所以带 !important;
+ * icon 不带: 邮件样式表按 class 给的宽高照样生效。
+ */
+export function blockedImageCss(border: string): string {
+  return `img[data-blocked-src] {
+    display: inline-block; box-sizing: border-box; min-width: 24px; min-height: 24px;
+    vertical-align: middle; border: 1px dashed ${border} !important; border-radius: 4px !important;
+  }
+  img[data-blocked-fit="row"] { height: 32px !important; }
+  img[data-blocked-fit="icon"] { width: 24px; height: 24px; }`;
 }
 
 /**
