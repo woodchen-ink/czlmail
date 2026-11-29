@@ -2,80 +2,55 @@ package avatar
 
 import (
 	"context"
-	"net"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
 
-func fakeTXT(records map[string][]string) func(context.Context, string) ([]string, error) {
-	return func(_ context.Context, name string) ([]string, error) {
-		if strings.HasSuffix(name, ".timeout.example.cn") {
-			return nil, &net.DNSError{Err: "i/o timeout", Name: name, IsTimeout: true}
-		}
-		if r, ok := records[name]; ok {
-			return r, nil
-		}
-		return nil, &net.DNSError{Err: "no such host", Name: name, IsNotFound: true}
-	}
-}
+const testSVG = `<svg xmlns="http://www.w3.org/2000/svg" version="1.2" baseProfile="tiny-ps"><title>X</title></svg>`
 
-func TestBIMILogoURL(t *testing.T) {
-	const logo = "https://brand.example/logo.svg"
-	svc := &Service{txt: fakeTXT(map[string][]string{
-		// 有 BIMI、DMARC reject
-		"default._bimi.shop.cn": {"v=BIMI1; l=" + logo + "; a="},
-		"_dmarc.shop.cn":        {"v=DMARC1; p=reject; rua=mailto:d@shop.cn"},
-		// DMARC 只是 none
-		"default._bimi.loose.cn": {"v=BIMI1; l=" + logo},
-		"_dmarc.loose.cn":        {"v=DMARC1; p=none"},
-		// quarantine 但只作用于一半邮件
-		"default._bimi.half.cn": {"v=BIMI1; l=" + logo},
-		"_dmarc.half.cn":        {"v=DMARC1; p=quarantine; pct=50"},
-		// DMARCbis 的测试模式
-		"default._bimi.trial.cn": {"v=BIMI1; l=" + logo},
-		"_dmarc.trial.cn":        {"v=DMARC1; p=reject; t=y"},
-		// 子域退到母域的 BIMI 与 DMARC, 子域策略看 sp
-		"default._bimi.parent.cn": {"v=BIMI1; l=" + logo},
-		"_dmarc.parent.cn":        {"v=DMARC1; p=reject; sp=none"},
-		// 子域自己声明不用徽标, 不再退到母域
-		"default._bimi.news.brand.cn": {"v=BIMI1; l="},
-		"default._bimi.brand.cn":      {"v=BIMI1; l=" + logo},
-		"_dmarc.brand.cn":             {"v=DMARC1; p=reject"},
-		// 只给 http 地址
-		"default._bimi.plain.cn": {"v=BIMI1; l=http://brand.example/logo.svg"},
-		"_dmarc.plain.cn":        {"v=DMARC1; p=reject"},
-		// 两条 BIMI 记录视为没有
-		"default._bimi.dup.cn": {"v=BIMI1; l=" + logo, "v=BIMI1; l=" + logo},
-		"_dmarc.dup.cn":        {"v=DMARC1; p=reject"},
-	})}
+func TestFetchBIMI(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/bimi/shop.cn":
+			w.Header().Set("Content-Type", "image/svg+xml")
+			_, _ = w.Write([]byte(testSVG))
+		case "/bimi/evil.cn":
+			_, _ = w.Write([]byte(`<svg><script>alert(1)</script></svg>`))
+		case "/bimi/down.cn":
+			w.WriteHeader(http.StatusBadGateway)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	old := bimiBase
+	bimiBase = srv.URL + "/bimi/"
+	defer func() { bimiBase = old }()
+	svc := &Service{client: srv.Client()}
+
 	cases := []struct {
-		domain, want string
+		domain     string
+		ok, hasSVG bool
 	}{
-		{"shop.cn", logo},
-		{"mail.shop.cn", logo}, // 子域没有自己的记录: BIMI 退到母域, DMARC 用母域的 p (未写 sp)
-		{"loose.cn", ""},
-		{"half.cn", ""},
-		{"trial.cn", ""},
-		{"mail.parent.cn", ""}, // 母域 sp=none, 子域不合格
-		{"news.brand.cn", ""},
-		{"brand.cn", logo},
-		{"plain.cn", ""},
-		{"dup.cn", ""},
-		{"nobimi.cn", ""},
+		{"shop.cn", true, true},
+		{"none.cn", true, false},  // 404: 确认没有, 写负缓存
+		{"evil.cn", true, false},  // 带脚本: 不收
+		{"down.cn", false, false}, // 上游出错: 不写负缓存
 	}
 	for _, c := range cases {
-		got, err := svc.bimiLogoURL(context.Background(), c.domain)
-		if err != nil {
-			t.Errorf("%s: %v", c.domain, err)
+		img, ok := svc.fetchBIMI(context.Background(), c.domain)
+		if ok != c.ok {
+			t.Errorf("%s: ok = %v, want %v", c.domain, ok, c.ok)
 		}
-		if got != c.want {
-			t.Errorf("%s: logo = %q, want %q", c.domain, got, c.want)
+		got := img != nil && !img.Missing
+		if got != c.hasSVG {
+			t.Errorf("%s: image = %v, want %v", c.domain, got, c.hasSVG)
 		}
-	}
-
-	// DNS 超时不能当作没有 BIMI (否则断网时写一天的负缓存)。
-	if _, ok := svc.fetchBIMI(context.Background(), "timeout.example.cn"); ok {
-		t.Error("dns timeout should not be cached as missing")
+		if got && img.ContentType != "image/svg+xml" {
+			t.Errorf("%s: type %q", c.domain, img.ContentType)
+		}
 	}
 }
 
@@ -84,8 +59,8 @@ func TestIsBIMISVG(t *testing.T) {
 		data string
 		want bool
 	}{
-		{`<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" version="1.2" baseProfile="tiny-ps"><title>X</title></svg>`, true},
-		{`<!-- logo --><svg xmlns="http://www.w3.org/2000/svg"></svg>`, true},
+		{`<?xml version="1.0"?>` + testSVG, true},
+		{`<!-- logo -->` + testSVG, true},
 		{`<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>`, false},
 		{`<svg><foreignObject><div/></foreignObject></svg>`, false},
 		{`<html><body><svg></svg></body></html>`, false},
@@ -98,10 +73,14 @@ func TestIsBIMISVG(t *testing.T) {
 	}
 }
 
-func TestWarmSkipsBIMI(t *testing.T) {
-	for _, key := range warmKeys("noreply@mail.shop.cn") {
-		if strings.HasPrefix(key, "b:") || strings.HasPrefix(key, "s:") {
-			t.Errorf("warm should not contact the sender: %s", key)
+func TestWarmIncludesBIMI(t *testing.T) {
+	first, rest := rounds("noreply@mail.shop.cn")
+	if !strings.HasPrefix(first[1], "b:") {
+		t.Errorf("BIMI should be in the first round: %v", first)
+	}
+	for _, key := range rest {
+		if !strings.HasPrefix(key, "s:") {
+			t.Errorf("only direct site icons belong to the second round: %v", rest)
 		}
 	}
 }

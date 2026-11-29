@@ -75,8 +75,6 @@ type Service struct {
 
 	// fetchKey 拉取一个候选的上游, 默认是 fetch; 测试替换它以免打真实网络。
 	fetchKey func(ctx context.Context, key string) (*store.CachedAvatar, bool)
-	// txt 查 DNS TXT 记录 (BIMI 与 DMARC), 测试替换。
-	txt func(ctx context.Context, name string) ([]string, error)
 }
 
 type call struct {
@@ -98,7 +96,6 @@ func New(st func() *store.Store, enabled func() bool, log *slog.Logger) *Service
 		refreshed: map[string]time.Time{},
 	}
 	s.fetchKey = s.fetch
-	s.txt = txtResolver().LookupTXT
 	return s
 }
 
@@ -149,24 +146,11 @@ func rounds(email string) (first, rest []string) {
 	return first, rest
 }
 
-// warmKeys 是预热时查的候选: 第一轮里去掉 BIMI —— 徽标地址由发件方指定,
-// 常常就在它自己的服务器上, 与直连网站首页一样等用户看到邮件再取。
-func warmKeys(email string) []string {
-	first, _ := rounds(email)
-	keys := first[:0:0]
-	for _, key := range first {
-		if !strings.HasPrefix(key, "b:") {
-			keys = append(keys, key)
-		}
-	}
-	return keys
-}
-
 // warmLimit 是一次预热最多处理的地址数: 一轮同步里来了大批邮件时只顾最新的一批。
 const warmLimit = 50
 
 // Warm 在后台为这些地址预先取好头像, 新邮件出现在列表里时头像已在缓存里。
-// 只查 Gravatar 与聚合图标服务: 用户还没看到这封邮件, 不直连发件方的服务器,
+// 只查第一轮 (i.czl.net 与聚合图标服务): 用户还没看到这封邮件, 不直连发件方网站,
 // 否则对方能从访问记录知道邮件已送达一台开着的客户端。逐个串行, 不和界面抢带宽。
 func (s *Service) Warm(emails []string) {
 	if s.enabled != nil && !s.enabled() {
@@ -190,7 +174,8 @@ func (s *Service) Warm(emails []string) {
 				return
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-			s.firstHit(ctx, warmKeys(email))
+			first, _ := rounds(email)
+			s.firstHit(ctx, first)
 			cancel()
 		}
 	}()
@@ -246,7 +231,7 @@ func candidates(email string) []string {
 	domain := email[strings.LastIndex(email, "@")+1:]
 	if root, err := publicsuffix.EffectiveTLDPlusOne(domain); err == nil {
 		if !personalDomains[root] && domainPattern.MatchString(root) && domainPattern.MatchString(domain) {
-			// BIMI 按完整发件域查: 子域可以有自己的徽标, 没有时 fetchBIMI 自己退到母域。
+			// BIMI 按完整发件域查: 子域可以有自己的徽标, 没有时服务端退到母域。
 			// 图标用可注册域: newsletter.example.com 与 example.com 是同一家发件方,
 			// 分开查只会多一次请求且子域通常没有自己的图标。
 			keys = append(keys, "b:"+domain, "f:"+root, "s:"+root)
