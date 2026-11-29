@@ -30,6 +30,43 @@ func (s *Syncer) FillMailboxPage(ctx context.Context, accountID, mailboxID strin
 	return err
 }
 
+// FillUnreadPage 让服务端按「未读」的条件 (在这些文件夹里、没有 $seen) 取按收件时间倒序的第 [position, position+limit) 封,
+// 本地没有的补元数据进缓存。本地「未读」只读缓存, 大文件夹里窗口之外的旧未读邮件只有经这里才会出现在列表里。
+// 同 FillMailboxPage: 不写 state、不拿同步锁。
+func (s *Syncer) FillUnreadPage(ctx context.Context, accountID string, mailboxIDs []string, position, limit int) error {
+	if len(mailboxIDs) == 0 {
+		return nil
+	}
+	in := make([]email.Filter, 0, len(mailboxIDs))
+	for _, id := range mailboxIDs {
+		in = append(in, &email.FilterCondition{InMailbox: jmap.ID(id)})
+	}
+	var where email.Filter = in[0]
+	if len(in) > 1 {
+		where = &email.FilterOperator{Operator: jmap.OperatorOR, Conditions: in}
+	}
+	req := &jmap.Request{Context: ctx}
+	req.Invoke(&email.Query{
+		Account: s.server(accountID),
+		Filter: &email.FilterOperator{Operator: jmap.OperatorAND, Conditions: []email.Filter{
+			where, &email.FilterCondition{NotKeyword: "$seen"},
+		}},
+		Sort:     []*email.SortComparator{{Property: "receivedAt", IsAscending: false}},
+		Position: int64(position),
+		Limit:    uint64(limit),
+	})
+	resp, err := s.do(req)
+	if err != nil {
+		return err
+	}
+	q, ok := resp.Responses[0].Args.(*email.QueryResponse)
+	if !ok {
+		return &Error{Code: CodeUnhandled, Msg: "unexpected response to Email/query"}
+	}
+	_, err = s.cacheMissing(ctx, accountID, q.IDs)
+	return err
+}
+
 // PullProgress 是整夹拉取的进度。
 type PullProgress struct {
 	Scanned int `json:"scanned"`

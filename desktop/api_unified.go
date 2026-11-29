@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"strings"
@@ -32,7 +33,8 @@ var unreadSkipKinds = []string{store.KindJunk, store.KindTrash, store.KindSent, 
 // 各账号的文件夹本地都可能只缓存了一部分。按文件夹视图的做法先让每个账号补齐自己的
 // [offset, offset+limit) 页: 从第一页依次翻下来时, 每个账号的前 offset+limit 封都已在本地,
 // 合并后的这一页只会取自这些邮件, 不会因为某个账号缓存得少而漏掉中间的邮件。
-// 未读视图不补取(服务端没有对应的单个文件夹可翻), 只看本地缓存。
+// 未读视图按账号让服务端按「这些文件夹里没有 $seen」补齐同一段 (fillUnreadPage), 否则大文件夹里窗口之外的旧未读
+// 算进了角标 (服务端的 unreadEmails) 却不出现在列表里。
 func (a *App) ListUnified(view string, limit, offset int) ([]store.EmailSummary, error) {
 	st, err := a.currentStore()
 	if err != nil {
@@ -55,13 +57,21 @@ func (a *App) ListUnified(view string, limit, offset int) ([]store.EmailSummary,
 	if only != "" {
 		boxes = slices.DeleteFunc(boxes, func(b store.MailboxRef) bool { return b.AccountID != only })
 	}
-	if view != unifiedUnread {
-		var wg sync.WaitGroup
+	var wg sync.WaitGroup
+	if view == unifiedUnread {
+		byAccount := map[string][]string{}
+		for _, b := range boxes {
+			byAccount[b.AccountID] = append(byAccount[b.AccountID], b.MailboxID)
+		}
+		for acc, ids := range byAccount {
+			wg.Go(func() { a.fillUnreadPage(st, acc, ids, limit, offset) })
+		}
+	} else {
 		for _, b := range boxes {
 			wg.Go(func() { a.fillMailboxPage(st, b.AccountID, b.MailboxID, limit, offset) })
 		}
-		wg.Wait()
 	}
+	wg.Wait()
 	return st.EmailsInMailboxes(a.ctx, boxes, view == unifiedUnread, limit, offset)
 }
 
@@ -166,4 +176,39 @@ func (a *App) searchAllAccounts(
 		merged = merged[:limit]
 	}
 	return merged, nil
+}
+
+// fillUnreadPage 让服务端补齐一个账号「未读」的 [offset, offset+limit)。只问本地没缓存全、又有未读的文件夹:
+// 缓存全了的文件夹里的未读本地都有, 都缓存全时不发请求。从第一页依次翻下来时, 这些文件夹的前 offset+limit 封未读都已在本地,
+// 合并后的这一页不会漏。离线或超时退回本地结果。
+func (a *App) fillUnreadPage(st *store.Store, accountID string, mailboxIDs []string, limit, offset int) {
+	all, err := st.Mailboxes(a.ctx, accountID)
+	if err != nil {
+		return
+	}
+	unread := map[string]int64{}
+	for _, b := range all {
+		unread[b.ID] = b.UnreadEmails
+	}
+	var partial []string
+	for _, id := range mailboxIDs {
+		if unread[id] == 0 {
+			continue
+		}
+		if local, total, err := st.MailboxCoverage(a.ctx, accountID, id); err == nil && local < total {
+			partial = append(partial, id)
+		}
+	}
+	if len(partial) == 0 {
+		return
+	}
+	s, err := a.syncerFor(accountID)
+	if err != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(a.ctx, fillPageTimeout)
+	defer cancel()
+	if err := s.FillUnreadPage(ctx, accountID, partial, offset, limit); err != nil {
+		a.log.Warn("fill unread page", "account", accountID, "offset", offset, "err", err)
+	}
 }
