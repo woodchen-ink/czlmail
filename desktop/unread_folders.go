@@ -73,13 +73,42 @@ func (a *App) unreadFolders(st *store.Store) UnreadFolders {
 	return normalizeUnreadFolders(u)
 }
 
-// GetUnreadFolders 返回「未读」里与默认不同的文件夹。
+// pruneUnreadFolders 去掉已经不存在的账号与文件夹 (文件夹被删、共享被撤销), 否则设置里的「去掉 N 个」一直算着它们。
+// 账号还没有文件夹 (没同步完) 时保留它的条目; 读不了缓存时原样返回。
+func (a *App) pruneUnreadFolders(st *store.Store, u UnreadFolders) UnreadFolders {
+	accounts, err := st.Accounts(a.ctx)
+	if err != nil {
+		return u
+	}
+	boxes := map[string]map[string]bool{}
+	for _, acc := range accounts {
+		list, err := st.Mailboxes(a.ctx, acc.ID)
+		if err != nil {
+			return u
+		}
+		ids := map[string]bool{}
+		for _, b := range list {
+			ids[b.ID] = true
+		}
+		boxes[acc.ID] = ids
+	}
+	gone := func(k string) bool {
+		acc, box, _ := strings.Cut(k, "/")
+		ids, ok := boxes[acc]
+		return !ok || (len(ids) > 0 && !ids[box])
+	}
+	u.Include = slices.DeleteFunc(u.Include, gone)
+	u.Exclude = slices.DeleteFunc(u.Exclude, gone)
+	return u
+}
+
+// GetUnreadFolders 返回「未读」里与默认不同、而且还存在的文件夹。
 func (a *App) GetUnreadFolders() (UnreadFolders, error) {
 	st, err := a.currentStore()
 	if err != nil {
 		return UnreadFolders{Include: []string{}, Exclude: []string{}}, err
 	}
-	return a.unreadFolders(st), nil
+	return a.pruneUnreadFolders(st, a.unreadFolders(st)), nil
 }
 
 // SetUnreadFolders 保存「未读」里与默认不同的文件夹; 两边都空即恢复默认。
@@ -89,7 +118,7 @@ func (a *App) SetUnreadFolders(u UnreadFolders) error {
 	if err != nil {
 		return err
 	}
-	u = normalizeUnreadFolders(u)
+	u = a.pruneUnreadFolders(st, normalizeUnreadFolders(u))
 	raw := ""
 	if len(u.Include) > 0 || len(u.Exclude) > 0 {
 		b, _ := json.Marshal(u)

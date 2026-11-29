@@ -590,18 +590,18 @@ export function MailSidebar({
                     row.accountRows?.map(({ account, count }) => {
                       const view = viewForAccount(row.view, account.id);
                       const button = (
-                          <FolderButton
-                            icon={row.icon}
-                            depth={1}
-                            leading={<AccountDot color={accountColor(account.id, looks)} slot />}
-                            label={accountName(account, looks)}
-                            title={`${row.label} · ${account.name}`}
-                            selected={unified === view}
-                            onClick={() => onSelectUnified(view)}
-                            unread={count}
-                            badge={row.badge}
-                            quiet={muted.has(account.id)}
-                          />
+                      <FolderButton
+                        icon={row.icon}
+                        depth={1}
+                        leading={<AccountDot color={accountColor(account.id, looks)} slot />}
+                        label={accountName(account, looks)}
+                        title={`${row.label} · ${account.name}`}
+                        selected={unified === view}
+                        onClick={() => onSelectUnified(view)}
+                        unread={count}
+                        badge={row.badge}
+                        quiet={muted.has(account.id)}
+                      />
                       );
                       return (
                         <div key={view} className="flex items-center">

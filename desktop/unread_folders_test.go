@@ -29,8 +29,9 @@ func TestUnreadFolders(t *testing.T) {
 	}
 
 	if err := a.SetUnreadFolders(UnreadFolders{
-		Include: []string{"c/junk", "c/junk", "", "bez-lomitka"},
-		Exclude: []string{"c/in", "s2~g/arch"},
+		// c/gone 是已删掉的文件夹, zz 是已不在的账号: 保存时去掉。
+		Include: []string{"c/junk", "c/junk", "", "bez-lomitka", "c/gone"},
+		Exclude: []string{"c/in", "s2~g/arch", "zz/in"},
 	}); err != nil {
 		t.Fatal(err)
 	}

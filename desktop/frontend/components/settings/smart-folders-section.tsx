@@ -107,30 +107,32 @@ export function SmartFoldersSection({ active }: { active: boolean }) {
       </Card>
       <SmartFolderDialog folder={editing} accounts={accounts} onClose={() => setEditing(null)} />
 
-      {accounts.length > 1 && (<>
-      <SectionTitle title={t("未读")} small />
-      <Card>
-        <Row
-          title={t("「未读」包含的文件夹")}
-          desc={
-            unreadFoldersCustomized(unreadFolders)
-              ? t("已调整：去掉 {0} 个、加入 {1} 个文件夹", unreadFolders.exclude.length, unreadFolders.include.length)
-              : t("除已发送、草稿、垃圾邮件与已删除外的全部文件夹（默认）")
-          }
-        >
-          <Button size="sm" variant="outline" onClick={() => setUnreadEdit(true)}>
-            <ListChecks className="size-4" />
-            {t("选择文件夹…")}
-          </Button>
-        </Row>
-      </Card>
-      <UnreadFoldersDialog
-        open={unreadEdit}
-        accounts={accounts.filter((a) => !excluded.includes(a.id))}
-        value={unreadFolders}
-        onClose={() => setUnreadEdit(false)}
-      />
-      </>)}
+      {accounts.length > 1 && (
+        <>
+          <SectionTitle title={t("未读")} small />
+          <Card>
+            <Row
+              title={t("「未读」包含的文件夹")}
+              desc={
+                unreadFoldersCustomized(unreadFolders)
+                  ? t("已调整：去掉 {0} 个、加入 {1} 个文件夹", unreadFolders.exclude.length, unreadFolders.include.length)
+                  : t("除已发送、草稿、垃圾邮件与已删除外的全部文件夹（默认）")
+              }
+            >
+              <Button size="sm" variant="outline" onClick={() => setUnreadEdit(true)}>
+                <ListChecks className="size-4" />
+                {t("选择文件夹…")}
+              </Button>
+            </Row>
+          </Card>
+          <UnreadFoldersDialog
+            open={unreadEdit}
+            accounts={accounts.filter((a) => !excluded.includes(a.id))}
+            value={unreadFolders}
+            onClose={() => setUnreadEdit(false)}
+          />
+        </>
+      )}
     </>
   );
 }

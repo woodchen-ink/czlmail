@@ -3,7 +3,7 @@
 import { t } from "@/lib/i18n";
 import { useI18n } from "@/components/locale-provider";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -39,21 +39,27 @@ function UnreadFoldersForm({ accounts, mailboxesByAccount, value, onClose }: Pro
   const [draft, setDraft] = useState<UnreadFolders>(() => ({ include: [...value.include], exclude: [...value.exclude] }));
   const [loaded, setLoaded] = useState<Record<string, Mailbox[]>>({});
   const [busy, setBusy] = useState(false);
+  // 已经去读过文件夹的账号: 父组件每次渲染都传新的 accounts 数组, 不记下会反复请求。
+  const requested = useRef(new Set<string>());
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   useEffect(() => {
-    let cancelled = false;
     for (const acc of accounts) {
-      if (mailboxesByAccount?.[acc.id]) continue;
+      if (mailboxesByAccount?.[acc.id] || requested.current.has(acc.id)) continue;
+      requested.current.add(acc.id);
       api
         .listMailboxes(acc.id)
         .then((boxes) => {
-          if (!cancelled) setLoaded((cur) => ({ ...cur, [acc.id]: boxes ?? [] }));
+          if (mounted.current) setLoaded((cur) => ({ ...cur, [acc.id]: boxes ?? [] }));
         })
-        .catch(() => {});
+        .catch(() => requested.current.delete(acc.id));
     }
-    return () => {
-      cancelled = true;
-    };
   }, [accounts, mailboxesByAccount]);
 
   const boxesOf = (acc: string) => mailboxesByAccount?.[acc] ?? loaded[acc];
@@ -105,7 +111,7 @@ function UnreadFoldersForm({ accounts, mailboxesByAccount, value, onClose }: Pro
         <DialogHeader>
           <DialogTitle>{t("「未读」包含的文件夹")}</DialogTitle>
           <DialogDescription>
-            {t("勾选的文件夹里的未读邮件显示在「未读」里；查找范围为“同「未读」”的筛选文件夹也按这里。默认是除已发送、草稿、垃圾邮件与已删除外的全部文件夹，以后新建的文件夹也按默认处理。只对这台设备生效。")}
+            {t("勾选的文件夹里的未读邮件显示在「未读」里；查找范围为“同「未读」”的筛选文件夹也按这里。默认是除已发送、草稿、垃圾邮件与已删除外的全部文件夹，以后新建的文件夹也按默认处理。只对这台设备生效：筛选文件夹会同步到别的设备，但在那边按那台设备的选择。")}
           </DialogDescription>
         </DialogHeader>
 
