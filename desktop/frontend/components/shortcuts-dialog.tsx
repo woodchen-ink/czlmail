@@ -15,14 +15,15 @@ import { send } from "@/lib/app-bus";
 import { isNative } from "@/lib/native-bridge";
 import { SHORTCUT_ACTIONS, formatKeys, sendShortcutText, shortcutLabel, useShortcuts } from "@/lib/shortcuts";
 
-/** 键位来自 lib/shortcuts (mail-shell 按同一张表处理按键); Esc 是固定的。 */
+/** 键位来自 lib/shortcuts (mail-shell 与写信面板按同一张表处理按键); Esc、Alt+F10 是固定的。 */
 export function ShortcutsDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   useI18n();
   const keys = useShortcuts();
   const rows = [
-    ...SHORTCUT_ACTIONS.map((action) => ({ id: action, keys: formatKeys(keys[action]), action: shortcutLabel(action) })),
+    // 「发送」只在写邮件时有用, 放在下面写邮件的几行里。
+    ...SHORTCUT_ACTIONS.filter((action) => action !== "send").map((action) => ({ id: action, keys: formatKeys(keys[action]), action: shortcutLabel(action) })),
     { id: "escape", keys: "Esc", action: t("退出全屏阅读 / 关闭对话框") },
-    { id: "send", keys: sendShortcutText(), action: t("写邮件时发送") },
+    { id: "send", keys: sendShortcutText(keys.send), action: shortcutLabel("send") },
     { id: "toolbar", keys: "Alt+F10", action: t("写邮件时跳到格式工具条") },
   ];
   return (

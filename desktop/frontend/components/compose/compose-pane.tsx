@@ -69,7 +69,7 @@ import {
   type UploadedAttachment,
 } from "@/lib/api";
 import { fileSize } from "@/lib/format";
-import { isSendShortcut, sendShortcutText } from "@/lib/shortcuts";
+import { isSendShortcut, sendAriaKeys, sendShortcutText, useShortcuts } from "@/lib/shortcuts";
 import { editorHtmlToEmail, htmlToText, isHtmlEmpty, sanitizeInline, textToEditorHtml } from "@/lib/html";
 import { allowDraftLeave, hasDraftContent } from "@/lib/draft-transition";
 import { onFileDrop } from "@/lib/file-drop";
@@ -190,6 +190,8 @@ export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourc
   // 键盘布局纠正只对捷克语用户有用, 设置里关着 (非捷克语界面的默认) 时不出现。每次渲染读一次, 设置改了下次渲染生效。
   const keyboardFix = czechLayoutSetting(getLocale()) !== "off";
   const spell = useSpellcheck(editor);
+  // 「发送」的键位, 用户可以在设置里改 (lib/shortcuts); 按键时 isSendShortcut 读同一份。
+  const sendKeys = useShortcuts().send;
   // 打开写信面板时光标落在第一个空着的地方, 不用先点鼠标: 新邮件、转发 → 收件人,
   // 从通讯录写信 → 主题, 回复 → 正文开头 (引用在下面)。
   const initialFocus = !draft.to.trim() ? "to" : !draft.subject.trim() ? "subject" : "body";
@@ -982,12 +984,12 @@ export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourc
                 className={cn(maxDelay > 0 && "rounded-r-none")}
                 onClick={() => checks(() => send())}
                 disabled={sending || uploading}
-                aria-keyshortcuts="Control+Shift+Enter Meta+Shift+Enter"
+                aria-keyshortcuts={sendAriaKeys(sendKeys)}
               >
                 {sending ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />}
                 {t("发送")}</Button>
             </TooltipTrigger>
-            <TooltipContent>{`${t("发送")} (${sendShortcutText()})`}</TooltipContent>
+            <TooltipContent>{sendKeys.length > 0 ? `${t("发送")} (${sendShortcutText(sendKeys)})` : t("发送")}</TooltipContent>
           </Tooltip>
           {maxDelay > 0 && (
             <DropdownMenu>

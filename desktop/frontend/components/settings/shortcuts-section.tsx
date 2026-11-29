@@ -45,6 +45,8 @@ export function ShortcutsSection({ active }: { active: boolean }) {
       const taken = addShortcutKey(action, key);
       if (taken === "reserved") {
         toast.error(t("「{0}」不能用作快捷键", formatKey(key)));
+      } else if (taken === "sendNeedsModifier") {
+        toast.error(t("「发送」要用带 Ctrl、Alt 或 ⌘ 的组合键（或 F1–F12），否则写邮件时一打字就会发出去"));
       } else if (taken) {
         toast.info(t("「{0}」原来用于「{1}」，现在用于「{2}」", formatKey(key), shortcutLabel(taken), shortcutLabel(action)));
       }
