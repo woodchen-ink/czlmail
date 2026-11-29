@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"github.com/woodchen-ink/czlmail/desktop/internal/capability"
 	"github.com/woodchen-ink/czlmail/desktop/internal/jmapx"
 	"github.com/woodchen-ink/czlmail/desktop/internal/store"
+	"github.com/woodchen-ink/czlmail/desktop/internal/upstream"
 )
 
 // Draft 是一封待发送或待保存的邮件。
@@ -601,6 +603,14 @@ func toJMAPAddresses(in []store.Address) []*mail.Address {
 	return out
 }
 
+// ErrIdentityReadOnly 表示服务器不让改这个发件身份 (共享邮箱的身份常常如此)。
+var ErrIdentityReadOnly = errors.New("identity is read-only")
+
+// identityReadOnly 报告 Identity/set 的错误类型是不是没有权限。
+func identityReadOnly(typ string) bool {
+	return typ == "forbidden" || typ == "accountReadOnly"
+}
+
 // UpdateSignature 修改发件身份的签名。签名存在服务端, 所有客户端共用。
 func (s *Syncer) UpdateSignature(ctx context.Context, accountID, identityID, text, html string) error {
 	req := &jmap.Request{Context: ctx}
@@ -612,6 +622,11 @@ func (s *Syncer) UpdateSignature(ctx context.Context, accountID, identityID, tex
 	})
 	resp, err := s.do(req)
 	if err != nil {
+		if resp != nil && len(resp.Responses) > 0 {
+			if _, typ, ok := upstream.MethodErrorOf(resp.Responses[0].Args); ok && identityReadOnly(typ) {
+				return ErrIdentityReadOnly
+			}
+		}
 		return err
 	}
 	set, ok := resp.Responses[0].Args.(*identity.SetResponse)
@@ -619,6 +634,9 @@ func (s *Syncer) UpdateSignature(ctx context.Context, accountID, identityID, tex
 		return &Error{Code: CodeUnhandled, Msg: "unexpected response to Identity/set"}
 	}
 	if e, ok := set.NotUpdated[jmap.ID(identityID)]; ok {
+		if identityReadOnly(e.Type) {
+			return ErrIdentityReadOnly
+		}
 		desc := ""
 		if e.Description != nil {
 			desc = *e.Description

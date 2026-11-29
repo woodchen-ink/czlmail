@@ -2295,7 +2295,9 @@ async function uploadFileParts(d: ComposeDraft): Promise<ComposeDraft> {
 
 /** 打开已有草稿继续编辑。 */
 function draftFromEmail(email: EmailDetail, accountId: string): ComposeDraft {
-  const { body, quote } = email.bodyHtml ? splitDraftHtml(email.bodyHtml) : { body: textToEditorHtml(email.bodyText || ""), quote: "" };
+  const { body, quote, signature } = email.bodyHtml
+    ? splitDraftHtml(email.bodyHtml)
+    : { body: textToEditorHtml(email.bodyText || ""), quote: "", signature: undefined };
   return {
     to: addressesOf(email.to),
     cc: addressesOf(email.cc),
@@ -2303,6 +2305,7 @@ function draftFromEmail(email: EmailDetail, accountId: string): ComposeDraft {
     subject: email.subject,
     html: body,
     quoteHtml: quote || undefined,
+    signatureHtml: signature,
     inReplyTo: email.inReplyTo || undefined,
     attachments: (email.attachments ?? [])
       .filter((a) => !a.inline)

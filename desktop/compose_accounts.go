@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
+	"sync"
 
 	"github.com/woodchen-ink/czlmail/desktop/internal/accountid"
 	"github.com/woodchen-ink/czlmail/desktop/internal/store"
@@ -52,6 +54,57 @@ func (a *App) ListComposeIdentities(accountID string) ([]ComposeIdentityGroup, e
 			Username: si.Username, Server: si.Server, Primary: acc.SignIn == accountid.Primary,
 			Identities: ids,
 		})
+	}
+	return out, nil
+}
+
+// SignatureOption 是写信时可以借用的签名: 某个发件身份上已经设好的签名。
+type SignatureOption struct {
+	AccountID     string `json:"accountId"`
+	AccountName   string `json:"accountName"`
+	IdentityID    string `json:"identityId"`
+	Name          string `json:"name"`
+	Email         string `json:"email"`
+	TextSignature string `json:"textSignature"`
+	HTMLSignature string `json:"htmlSignature"`
+}
+
+// ListSignatures 列出所有登录、所有能发信的账号 (含共享邮箱) 里已设签名的发件身份, 按账号顺序。
+// 写信时用别的身份的签名 (比如用共享邮箱回信时带上自己的签名); 取不到身份的账号跳过。
+func (a *App) ListSignatures() ([]SignatureOption, error) {
+	accounts, err := a.ListAccounts()
+	if err != nil {
+		return nil, err
+	}
+	// 每个账号一次 Identity/get, 并行取。
+	found := make([][]SignatureOption, len(accounts))
+	var wg sync.WaitGroup
+	for i, acc := range accounts {
+		if !acc.Features.Submission {
+			continue
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ids, err := a.ListIdentities(acc.ID)
+			if err != nil {
+				return
+			}
+			for _, id := range ids {
+				if strings.TrimSpace(id.HTMLSignature) == "" && strings.TrimSpace(id.TextSignature) == "" {
+					continue
+				}
+				found[i] = append(found[i], SignatureOption{
+					AccountID: acc.ID, AccountName: acc.Name, IdentityID: id.ID, Name: id.Name, Email: id.Email,
+					TextSignature: id.TextSignature, HTMLSignature: id.HTMLSignature,
+				})
+			}
+		}()
+	}
+	wg.Wait()
+	out := []SignatureOption{}
+	for _, list := range found {
+		out = append(out, list...)
 	}
 	return out, nil
 }

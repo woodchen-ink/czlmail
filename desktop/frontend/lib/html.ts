@@ -83,11 +83,11 @@ export function isHtmlEmpty(html: string): boolean {
 }
 
 /**
- * 把本应用保存的草稿 HTML 拆回「正文 / 引用」。
+ * 把本应用保存的草稿 HTML 拆回「正文 / 签名 / 引用」。
  * 发送与存草稿时签名包在 div.signature 里、引用包在 div.czl-quote 里, 重新打开草稿时
- * 去掉签名(写信面板会按当前身份重新附上)并取出引用, 避免签名与引用叠加进编辑器。
+ * 取出签名与引用, 避免叠加进编辑器; 签名与身份自己的不同时 (这一封借用的签名), 写信面板照草稿里的用。
  */
-export function splitDraftHtml(html: string): { body: string; quote: string } {
+export function splitDraftHtml(html: string): { body: string; quote: string; signature?: string } {
   const doc = new DOMParser().parseFromString(html, "text/html");
   const quoteEl = doc.body.querySelector("div.czl-quote");
   const quote = quoteEl?.outerHTML ?? "";
@@ -98,5 +98,5 @@ export function splitDraftHtml(html: string): { body: string; quote: string } {
     if (prev?.tagName === "P" && prev.textContent?.trim() === "--") prev.remove();
     sig.remove();
   }
-  return { body: emailHtmlToEditor(doc.body.innerHTML), quote };
+  return { body: emailHtmlToEditor(doc.body.innerHTML), quote, signature: sig?.innerHTML };
 }

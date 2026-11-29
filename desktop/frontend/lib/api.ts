@@ -20,6 +20,7 @@ export type EmailDetail = store.EmailDetail;
 export type Address = store.Address;
 export type Identity = main.Identity;
 export type ComposeIdentityGroup = main.ComposeIdentityGroup;
+export type SignatureOption = main.SignatureOption;
 export type SessionStatus = main.SessionStatus;
 export type SignInInfo = main.SignInInfo;
 export type SignInSyncStatus = main.SignInSyncStatus;
@@ -185,6 +186,7 @@ export const api = {
 
   listIdentities: guard(App.ListIdentities),
   listComposeIdentities: guard(App.ListComposeIdentities),
+  listSignatures: guard(App.ListSignatures),
   ownAddresses: guard(App.OwnAddresses),
   transferAttachments: guard(App.TransferAttachments),
   sendEmail: guard(App.SendEmail),
@@ -383,6 +385,7 @@ const ERROR_MESSAGES: Record<string, () => string> = {
   "2023": () => t("这个账号已经登录过了。"),
   "2024": () => t("这里登录的是另一个账号。要使用另一个账号，请把它作为新的登录添加。"),
   "2441": () => t("附件超过了所选发件人服务器的上传上限。"),
+  "2442": () => t("服务器不允许修改这个发件身份的签名。"),
   "2450": () => t("这封邮件文件已经关闭，请重新打开。"),
   "2451": () => t("这个文件不是能识别的邮件 (.eml)。"),
   "2452": () => t("邮件文件太大或读取失败。"),

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"time"
 
@@ -375,7 +376,7 @@ func (a *App) UpdateSignature(accountID, identityID, textSignature string) error
 		return err
 	}
 	// 只改纯文本时保留 HTML 签名会出现两份不一致的签名; 由调用方决定两者。
-	return s.UpdateSignature(a.ctx, accountID, identityID, textSignature, "")
+	return signatureError(s.UpdateSignature(a.ctx, accountID, identityID, textSignature, ""))
 }
 
 // UpdateSignatureHTML 同时保存 HTML 签名与由它生成的纯文本签名。
@@ -384,7 +385,15 @@ func (a *App) UpdateSignatureHTML(accountID, identityID, html, text string) erro
 	if err != nil {
 		return err
 	}
-	return s.UpdateSignature(a.ctx, accountID, identityID, text, html)
+	return signatureError(s.UpdateSignature(a.ctx, accountID, identityID, text, html))
+}
+
+// signatureError 把「服务器不让改这个身份」换成界面认得的错误码: 写信面板据此改为只用在这一封。
+func signatureError(err error) error {
+	if errors.Is(err, syncer.ErrIdentityReadOnly) {
+		return fmt.Errorf("2442 the server does not allow changing this identity's signature")
+	}
+	return err
 }
 
 // ScheduledItem 是定时邮件列表的一行。

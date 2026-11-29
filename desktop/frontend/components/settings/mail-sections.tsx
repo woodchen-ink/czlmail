@@ -7,7 +7,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { CalendarClock, Folder, FolderPlus, Loader2, MoreHorizontal, ShieldCheck, Star, Trash2, Upload, X } from "lucide-react";
 import { toast } from "sonner";
 
-import { RichEditor } from "@/components/compose/rich-editor";
+import { SignatureDialog } from "@/components/compose/signature-dialog";
 import { FolderDialog, type FolderAction } from "@/components/folder-dialog";
 import { mailboxLabel } from "@/components/mailbox-tree";
 import { AccountPicker, Card, Divider, Row, SectionTitle, useAccounts, useSettings } from "@/components/settings/ui";
@@ -21,7 +21,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { api, errorMessage, type Account, type Identity, type Mailbox, type ScheduledItem, type SigningCertificate, type Vacation } from "@/lib/api";
 import { withFeature } from "@/lib/account-features";
-import { editorHtmlToEmail, emailHtmlToEditor, htmlToText, isHtmlEmpty, sanitizeInline, textToEditorHtml } from "@/lib/html";
+import { htmlToText, sanitizeInline } from "@/lib/html";
 import { isNative } from "@/lib/native-bridge";
 import { main } from "@/wailsjs/go/models";
 
@@ -349,92 +349,6 @@ function SmimeDialog({
           <Button variant="outline" onClick={onClose}>
             {t("取消")}</Button>
           <Button disabled={!thumbprint} onClick={() => onSave({ thumbprint, auto })}>
-            {t("保存")}</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-function SignatureDialog({
-  accountId,
-  identity,
-  onClose,
-  onSaved,
-}: {
-  accountId: string;
-  identity: Identity;
-  onClose: () => void;
-  onSaved: () => void;
-}) {
-  useI18n();
-  const initial = identity.htmlSignature?.trim() ? identity.htmlSignature : identity.textSignature ? textToEditorHtml(identity.textSignature) : "";
-  // 带内联样式的签名(常见于从其它客户端复制的 HTML 签名)用可视化编辑会丢样式, 默认进源码模式。
-  // 可视化编辑保存时给段落写的 margin:0 (editorHtmlToEmail) 不算。
-  const ownStyle = initial.replace(/ style="margin: 0px;"/g, "");
-  const [mode, setMode] = useState<"visual" | "source">(/style=|<table/i.test(ownStyle) ? "source" : "visual");
-  const [html, setHtml] = useState(initial);
-  const [busy, setBusy] = useState(false);
-
-  async function save() {
-    setBusy(true);
-    try {
-      // 可视化编辑的签名与正文一样: 段落不留间距、空段落占一行, 发出去照此写成内联样式, 收件人看到的与编辑器一致。
-      const clean = isHtmlEmpty(html) ? "" : sanitizeInline(mode === "visual" ? editorHtmlToEmail(html) : html);
-      await api.updateSignatureHTML(accountId, identity.id, clean, htmlToText(clean));
-      toast.success(t("签名已保存"));
-      onSaved();
-    } catch (err) {
-      toast.error(errorMessage(err));
-      setBusy(false);
-    }
-  }
-
-  return (
-    <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="sm:max-w-2xl">
-        <DialogHeader>
-          <DialogTitle>{t("编辑签名")}</DialogTitle>
-        </DialogHeader>
-        <div className="flex items-center gap-2">
-          <p className="text-muted-foreground min-w-0 flex-1 truncate text-sm">{identity.email}</p>
-          <div className="bg-muted flex rounded-md p-0.5 text-xs">
-            {(
-              [
-                ["visual", t("可视化")],
-                ["source", t("HTML 源码")],
-              ] as const
-            ).map(([k, label]) => (
-              <button
-                key={k}
-                type="button"
-                onClick={() => setMode(k)}
-                className={cn("rounded-sm px-2.5 py-1", mode === k ? "bg-card shadow-xs" : "text-muted-foreground")}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-        </div>
-        {mode === "visual" ? (
-          <div className="border-border h-72 overflow-hidden rounded-md border">
-            <RichEditor key="visual" content={emailHtmlToEditor(html)} placeholder={t("签名内容")} onChange={setHtml} className="h-full" />
-          </div>
-        ) : (
-          <div className="grid gap-2">
-            <Textarea rows={8} value={html} onChange={(e) => setHtml(e.target.value)} className="font-mono text-xs" spellCheck={false} />
-            <p className="text-muted-foreground text-xs">{t("预览")}</p>
-            <div
-              className="czl-signature border-border max-h-48 overflow-auto rounded-md border p-3 text-sm"
-              dangerouslySetInnerHTML={{ __html: sanitizeInline(html) }}
-            />
-          </div>
-        )}
-        <DialogFooter>
-          <Button variant="outline" onClick={onClose}>
-            {t("取消")}</Button>
-          <Button onClick={save} disabled={busy}>
-            {busy && <Loader2 className="size-4 animate-spin" />}
             {t("保存")}</Button>
         </DialogFooter>
       </DialogContent>

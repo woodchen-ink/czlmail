@@ -24,6 +24,7 @@ import {
 import { toast } from "sonner";
 
 import { RichEditor } from "@/components/compose/rich-editor";
+import { SignatureMenu, SignaturePreview, signatureOf, type SignatureOverride } from "@/components/compose/signature-block";
 import { SpellLanguageButton, SpellMenu, useSpellcheck } from "@/components/compose/spellcheck-ui";
 import { fixKeyboardLayout, isKeyboardFixShortcut, KeyboardFixButton, KeyboardFixHint } from "@/components/compose/keyboard-fix";
 import { czechLayoutSetting } from "@/lib/keyboard-layout";
@@ -69,7 +70,7 @@ import {
 } from "@/lib/api";
 import { fileSize } from "@/lib/format";
 import { isSendShortcut, sendShortcutText } from "@/lib/shortcuts";
-import { editorHtmlToEmail, htmlToText, isHtmlEmpty, sanitizeInline, textToEditorHtml, textToHtml } from "@/lib/html";
+import { editorHtmlToEmail, htmlToText, isHtmlEmpty, sanitizeInline, textToEditorHtml } from "@/lib/html";
 import { allowDraftLeave, hasDraftContent } from "@/lib/draft-transition";
 import { onFileDrop } from "@/lib/file-drop";
 import { main, store } from "@/wailsjs/go/models";
@@ -83,6 +84,8 @@ export interface ComposeDraft {
   html: string;
   /** 回复/转发时附在签名之后的引用内容(HTML), 不进编辑器。 */
   quoteHtml?: string;
+  /** 续编草稿时草稿里的签名 (HTML); 与所选身份自己的签名不同时照它用 (当时借用了别的签名)。 */
+  signatureHtml?: string;
   inReplyTo?: string;
   references?: string[];
   attachments?: UploadedAttachment[];
@@ -151,6 +154,8 @@ export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourc
   // 发件账号: 起初是写信账号, 选了别的账号的身份后跟着换; 草稿、发送、附件都落在这里。
   const [sendAccount, setSendAccount] = useState(accountId);
   const [identityId, setIdentityId] = useState("");
+  // 这一封不用所选身份自己的签名时用的签名 (借用别的身份的, 或服务器不让改身份时只用在这一封的), 换发件人也不变。
+  const [sigOverride, setSigOverride] = useState<SignatureOverride | null>(null);
   const identities = useMemo(() => groups.find((g) => g.accountId === sendAccount)?.identities ?? [], [groups, sendAccount]);
   // 原邮件的内嵌部件 (回复、转发), 换发件账号时随附件一起搬过去。
   const [inlineParts, setInlineParts] = useState<InlinePart[]>(draft.inlineParts ?? []);
@@ -265,9 +270,12 @@ export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourc
       const login = first?.username?.toLowerCase() ?? "";
       const byAddress = (addr: string) => list.find((i) => i.email.toLowerCase() === addr.toLowerCase());
       const matched = (draft.fromCandidates ?? []).map(byAddress).find(Boolean);
-      setIdentityId(
-        (matched ?? list.find((i) => i.id === preferred) ?? byAddress(login) ?? list[0])?.id ?? "",
-      );
+      const chosen = matched ?? list.find((i) => i.id === preferred) ?? byAddress(login) ?? list[0];
+      setIdentityId(chosen?.id ?? "");
+      // 续编草稿: 草稿里的签名与身份自己的不同 (当时借用了别的签名) 就照草稿里的用。
+      const saved = draft.signatureHtml ? sanitizeInline(draft.signatureHtml) : "";
+      const squash = (h: string) => h.replace(/\s+/g, " ").trim();
+      if (squash(saved) && squash(saved) !== squash(signatureOf(chosen))) setSigOverride({ html: saved });
       // 自己的地址: 所有登录的登录名与发件身份, 回复时据此不发给自己、从抄送里去掉自己。
       const own = new Set([login, ...list.map((i) => i.email.toLowerCase()), ...(ownList ?? [])].filter(Boolean));
       const orig = draft.original;
@@ -301,12 +309,8 @@ export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourc
   }, [sendAccount]);
 
   const identity = identities.find((i) => i.id === identityId);
-  const signatureHtml = useMemo(() => {
-    if (!identity) return "";
-    if (identity.htmlSignature?.trim()) return sanitizeInline(identity.htmlSignature);
-    if (identity.textSignature?.trim()) return textToHtml(identity.textSignature.trim());
-    return "";
-  }, [identity]);
+  const ownSignature = useMemo(() => signatureOf(identity), [identity]);
+  const signatureHtml = sigOverride ? sigOverride.html : ownSignature;
   const separator = settings?.signatureSeparator ?? true;
   const smime = identity ? settings?.smimeSigning?.[identity.email.toLowerCase()] : undefined;
   // S/MIME 签名开关只在所选发件地址配置了证书时出现, 默认值取该地址的「写信时默认签名」。
@@ -861,12 +865,7 @@ export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourc
             </div>
           )}
 
-          {signatureHtml && (
-            <div className="text-muted-foreground px-4 pb-3 text-sm">
-              {separator && <p>--</p>}
-              <div className="czl-signature" dangerouslySetInnerHTML={{ __html: signatureHtml }} />
-            </div>
-          )}
+          <SignaturePreview html={signatureHtml} separator={separator} override={sigOverride} />
           {draft.quoteHtml && (
             <details className="text-muted-foreground px-4 pb-4 text-sm">
               <summary className="cursor-pointer select-none">{t("显示引用的原邮件")}</summary>
@@ -906,6 +905,28 @@ export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourc
         <IconBtn label={uploading ? t("上传中") : t("添加附件")} onClick={addAttachments} disabled={uploading}>
           {uploading ? <Loader2 className="animate-spin" /> : <Paperclip />}
         </IconBtn>
+        <SignatureMenu
+          accountId={sendAccount}
+          identity={identity}
+          override={sigOverride}
+          onOverride={(o) => {
+            setSigOverride(o);
+            markDirty();
+          }}
+          onIdentitySaved={(h, text) => {
+            setGroups((gs) =>
+              gs.map((g) =>
+                g.accountId !== sendAccount
+                  ? g
+                  : main.ComposeIdentityGroup.createFrom({
+                      ...g,
+                      identities: g.identities.map((i) => (i.id === identityId ? main.Identity.createFrom({ ...i, htmlSignature: h, textSignature: text }) : i)),
+                    }),
+              ),
+            );
+            markDirty();
+          }}
+        />
         <DropdownMenu>
           <Tooltip>
             <TooltipTrigger asChild>
@@ -926,11 +947,15 @@ export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourc
                 {t.category && <span className="text-muted-foreground text-xs">{t.category}</span>}
               </DropdownMenuItem>
             ))}
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onSelect={saveAsTemplate}>
+              <BookmarkPlus className="size-4" />
+              {t("存为模板")}
+            </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
-        <IconBtn label={t("存为模板")} onClick={saveAsTemplate}>
-          <BookmarkPlus />
-        </IconBtn>
+        {/* 左边往信里加东西, 右边是这封信的发送选项 (开关, 打开时高亮)。 */}
+        <div aria-hidden className="bg-border mx-1 h-4 w-px" />
         <IconBtn label={receipt ? t("已请求已读回执") : t("请求已读回执")} active={receipt} onClick={() => (setReceipt(!receipt), markDirty())}>
           <MailCheck />
         </IconBtn>
