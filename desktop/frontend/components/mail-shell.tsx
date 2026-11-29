@@ -2021,9 +2021,10 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
                   if (openDraft.current !== draft) return;
                   ++intent.current;
                   // 从列表打开的草稿: 发送或保存过 (保存是建新删旧) 之后, 这个 id 的草稿已经删掉;
-                  // 还选中它的话阅读栏会去读它, 显示 "record not found"。
-                  if (draft.draftId && draft.accountId && selectedKey === emailKey({ accountId: draft.accountId, id: draft.draftId })) {
-                    setSelectedKey("");
+                  // 还选中它的话阅读栏会去读它, 显示 "record not found"。发送要等请求返回才关闭, 按当前选中比较。
+                  if (draft.draftId && draft.accountId) {
+                    const key = emailKey({ accountId: draft.accountId, id: draft.draftId });
+                    setSelectedKey((cur) => (cur === key ? "" : cur));
                   }
                   commitDraft(null);
                 }}
