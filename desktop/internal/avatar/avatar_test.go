@@ -31,9 +31,10 @@ func TestCandidates(t *testing.T) {
 		}
 		got := ""
 		if len(keys) > 1 {
-			got = strings.TrimPrefix(keys[1], "f:")
-			if len(keys) != 3 || keys[2] != "s:"+got {
-				t.Errorf("%s: 直连图标 key 缺失, 实际 %v", c.email, keys)
+			domain := c.email[strings.LastIndex(c.email, "@")+1:]
+			got = strings.TrimPrefix(keys[2], "f:")
+			if len(keys) != 4 || keys[1] != "b:"+domain || keys[3] != "s:"+got {
+				t.Errorf("%s: 候选顺序应为 Gravatar / BIMI / 图标 / 直连, 实际 %v", c.email, keys)
 			}
 		}
 		if got != c.wantDomain {
