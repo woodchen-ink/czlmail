@@ -893,10 +893,13 @@ function htmlDocument(
   /* href 已被清洗移到 data 属性上，浏览器不再把它当链接，手形光标要自己补。 */
   a[data-external-href] { cursor: pointer; }
   /* 被拦下的图片留一个占位，否则排版会塌陷，用户也看不出这里原本有图。 */
+  /* 占位图 (sanitize-email 的 blockedImagePlaceholder) 没有自身尺寸: 写了宽高属性的按它们留框,
+     没写高度的只留一行, 否则会撑成 150px 高的空框。边框压过邮件自己的 border:0, 一眼看出是占位。 */
   img[data-blocked-src] {
-    display: inline-block; min-width: 24px; min-height: 24px;
-    border: 1px dashed ${c.border}; border-radius: 4px;
+    display: inline-block; box-sizing: border-box; min-width: 24px; min-height: 24px;
+    vertical-align: middle; border: 1px dashed ${c.border} !important; border-radius: 4px !important;
   }
+  img[data-blocked-src]:not([height]) { height: 32px !important; }
 </style>
 </head><body>${body}${bridgeScript(nonce)}</body></html>`;
 }

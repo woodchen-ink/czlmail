@@ -219,9 +219,34 @@ function stripRemoteImage(node: Element): boolean {
   // 内嵌图片（data: 与邮件自带的 cid:）不外发请求，不必拦。
   if (!src || /^(data:|cid:)/i.test(src)) return false;
 
-  node.removeAttribute("src");
+  const alt = (node.getAttribute("alt") ?? "").trim();
+  node.setAttribute("src", blockedImagePlaceholder(alt));
   node.setAttribute("data-blocked-src", src);
+  if (alt && !node.hasAttribute("title")) node.setAttribute("title", alt);
   return true;
+}
+
+/**
+ * 被拦下的远程图片的占位图: 「图片已屏蔽」图标加 alt 文字。
+ * 只去掉 src 时浏览器画的是裂图图标, 看起来像邮件坏了(转发的新闻信里视频缩略图全是裂图, 其实只是被屏蔽)。
+ * SVG 不带自身尺寸, img 照邮件写的宽高留框, 图标靠左不缩放。屏蔽远程图片时 CSP 仍放行 data: 图片。
+ */
+function blockedImagePlaceholder(alt: string): string {
+  const text = alt.slice(0, 200).replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
+  const color = "#8A94A6";
+  const svg =
+    `<svg xmlns="http://www.w3.org/2000/svg">` +
+    `<svg x="4" y="50%" overflow="visible"><g transform="translate(0,-8) scale(0.6667)" fill="none"` +
+    ` stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">` +
+    `<path d="M2 2l20 20M10.41 10.41a2 2 0 1 1-2.83-2.83M13.5 13.5L6 21M18 12l3 3"/>` +
+    `<path d="M3.59 3.59A1.99 1.99 0 0 0 3 5v14a2 2 0 0 0 2 2h14c.55 0 1.052-.22 1.41-.59M21 15V5a2 2 0 0 0-2-2H9"/>` +
+    `</g></svg>` +
+    (text
+      ? `<text x="26" y="50%" dominant-baseline="central" fill="${color}" font-size="13"` +
+        ` font-family="Segoe UI, system-ui, sans-serif">${text}</text>`
+      : "") +
+    `</svg>`;
+  return `data:image/svg+xml,${encodeURIComponent(svg)}`;
 }
 
 /**

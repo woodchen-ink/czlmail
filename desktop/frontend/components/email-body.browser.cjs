@@ -40,6 +40,12 @@ const imageCases = [
     style="width:150px;height:150px" src="${svg(150, 150)}"></td></tr></table>`, ["100x100"]],
 ];
 
+// 被屏蔽的远程图片: 占位图要真的加载出来(不是裂图), 写了宽高的照比例留框(边框算在宽度里, 高多 1px), 没写高度的只占一行。
+const blockedMail = `<a href="https://example.com/video"><img alt="Play the video" width="584"
+  style="display:block;width:100%;max-width:584px;height:auto" src="https://example.com/thumb.jpg"></a>
+  <img width="300" height="150" src="http://example.com/banner.png"><img width="1" height="1" src="https://example.com/p.gif">`;
+const blockedSizes = ["584x32", "300x151", "24x24"];
+
 // Outlook 发出的 HTML 骨架: 样式表整段包在注释记号里。
 const outlookMail = `<html><head><style><!--
 p.MsoNormal, li.MsoNormal {margin:0cm; font-size:11.0pt; font-family:"Calibri",sans-serif;}
@@ -110,9 +116,22 @@ async function main() {
             images.push([name, sizes]);
             f.remove();
           }
+          const blocked = sanitizeEmailHtml(${json(blockedMail)}, false);
+          const bf = document.createElement('iframe');
+          bf.width = '680';
+          bf.height = '400';
+          bf.srcdoc = htmlDocument(blocked.html, 'regression', false, 'light');
+          document.body.append(bf);
+          await settle();
+          const blockedImages = [blocked.blockedImages, ...[...bf.contentDocument.images].map((img) => {
+            const r = img.getBoundingClientRect();
+            const loaded = img.complete && img.naturalWidth > 0 && img.src.startsWith('data:image/svg+xml,');
+            return Math.round(r.width) + 'x' + Math.round(r.height) + (loaded ? '' : ' broken') + (img.title ? ' ' + img.title : '');
+          })];
+          bf.remove();
           // Outlook (Word) 把样式表包在 <!-- --> 里: 清洗后规则要留下, 否则 MsoNormal 段落都多出 1em 间距。
           const outlook = sanitizeEmailHtml(${json(outlookMail)}, false).html;
-          await fetch('/result', { method: 'POST', body: JSON.stringify({ heights, images, outlook }) });
+          await fetch('/result', { method: 'POST', body: JSON.stringify({ heights, images, outlook, blockedImages }) });
         })();
       </script>`);
     }
@@ -123,7 +142,7 @@ async function main() {
     `--user-data-dir=${dir}`, `http://127.0.0.1:${server.address().port}`], { stdio: "ignore" });
   let timer;
   try {
-    const { heights, images, outlook } = await Promise.race([result, new Promise((_, reject) => {
+    const { heights, images, outlook, blockedImages } = await Promise.race([result, new Promise((_, reject) => {
       timer = setTimeout(() => reject(new Error("Timed out waiting for Chromium")), 12000);
       child.once("error", reject);
     })]);
@@ -132,11 +151,13 @@ async function main() {
     } else {
       assert.deepEqual(heights, [600, 750, 600]);
       assert.deepEqual(images, imageCases.map(([name, , , sizes]) => [name, sizes]));
+      assert.deepEqual(blockedImages, [3, `${blockedSizes[0]} Play the video`, ...blockedSizes.slice(1)]);
     }
     assert.match(outlook, /p\.MsoNormal[^{]*\{[^}]*margin:\s*0cm/, "Outlook style rules were dropped");
     assert.doesNotMatch(outlook, /<!--|-->/);
     console.log("Email body heights (normal, enlarged, restored):", heights.join(", "));
     for (const [name, sizes] of images) console.log(`Images (${name}):`, sizes.join(", "));
+    if (blockedImages) console.log("Blocked images:", blockedImages.join(", "));
   } finally {
     clearTimeout(timer);
     server.close();
