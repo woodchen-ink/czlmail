@@ -1567,5 +1567,7 @@
   "编辑 {0} 的签名": "Upravit podpis {0}",
   "给 {0} 添加签名": "Přidat podpis k {0}",
   "把这一封的签名设为 {0} 的签名": "Nastavit podpis této zprávy jako podpis {0}",
-  "这一封使用其它签名": "Použít v této zprávě jiný podpis"
+  "这一封使用其它签名": "Použít v této zprávě jiný podpis",
+  "搜索设置": "Hledat v nastavení",
+  "没有匹配的设置": "Žádné odpovídající nastavení"
 }

@@ -1567,5 +1567,7 @@
   "编辑 {0} 的签名": "Edit the signature of {0}",
   "给 {0} 添加签名": "Add a signature to {0}",
   "把这一封的签名设为 {0} 的签名": "Make this message's signature the signature of {0}",
-  "这一封使用其它签名": "Use another signature in this message"
+  "这一封使用其它签名": "Use another signature in this message",
+  "搜索设置": "Search settings",
+  "没有匹配的设置": "No matching settings"
 }
