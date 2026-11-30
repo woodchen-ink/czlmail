@@ -424,6 +424,8 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
 
   // 列表的最新值, 供乐观更新与静默刷新在回调里读取, 不必把 emails 列进依赖。
   const emailsRef = useRef(emails);
+  // reload 定义在后面, 前面的 effect 经 ref 调它。
+  const reloadRef = useRef(() => {});
   useEffect(() => {
     emailsRef.current = emails;
   }, [emails]);
@@ -436,6 +438,33 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
     const view = `${unified}|${accountId}|${mailboxId}`;
     if (listView.current === view && emails.length > 0) rememberList(view, emails, hasMore);
   }, [emails, hasMore, unified, accountId, mailboxId]);
+
+  // 只列未读的视图里, 正打开的那封被标为已读 (打开时自动标记) 后, 重新加载的结果里就没有它了。
+  // 把它留在原处直到选中移走 (同 Outlook、Gmail): 否则它在阅读时从列表里消失, 再按 ↓ 又从头开始。
+  const keepState = useRef({ key: "", unreadOnly: false });
+  useEffect(() => {
+    const before = keepState.current;
+    keepState.current = { key: selectedKey, unreadOnly };
+    // 选中移走了: 留着的那封该离开列表, 重读一次 (下一封若被自动标为已读, 它的重读也会做到, 这里管不标记的情况)。
+    if (!before.unreadOnly || !unreadOnly || !before.key || before.key === selectedKey) return;
+    const left = emailsRef.current.find((e) => emailKey(e) === before.key);
+    if (left && !left.isUnread) reloadRef.current();
+  }, [selectedKey, unreadOnly]);
+  /** 重新加载到的 list 里补上正打开的那封; view 是这次加载的视图, 列表里原来装的不是它时不补。 */
+  const keepOpen = useCallback((list: EmailSummary[], view: string) => {
+    const { key, unreadOnly: only } = keepState.current;
+    if (!key || !only || listView.current !== view || hiddenIds.current.has(key)) return list;
+    if (list.some((e) => emailKey(e) === key)) return list;
+    const prev = emailsRef.current;
+    const at = prev.findIndex((e) => emailKey(e) === key);
+    // 只留本机已经标为已读的: 还是未读却不在结果里, 是在别处被删除或移走了。
+    if (at < 0 || prev[at].isUnread) return list;
+    // 放回原来的位置: 排在它后面、这次还在的第一封之前。
+    const index = new Map(list.map((e, i) => [emailKey(e), i]));
+    const after = prev.slice(at + 1).find((e) => index.has(emailKey(e)));
+    const i = after ? index.get(emailKey(after))! : list.length;
+    return [...list.slice(0, i), prev[at], ...list.slice(i)];
+  }, []);
 
   // 当前视图的一页: 某个账号的文件夹, 或统一视图。
   const fetchPage = useCallback(
@@ -457,8 +486,9 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
         const page = await fetchPage(PAGE_SIZE, offset);
         if (token !== loadToken.current) return;
         const list = page ?? [];
-        const shown = overlay(list);
-        listView.current = `${unified}|${accountId}|${mailboxId}`;
+        const view = `${unified}|${accountId}|${mailboxId}`;
+        const shown = offset === 0 ? keepOpen(overlay(list), view) : overlay(list);
+        listView.current = view;
         setEmails((prev) => {
           if (offset === 0) return shown;
           // 乐观移除的邮件让 offset 比服务端少算几封, 下一页开头可能与已有的重叠。
@@ -472,7 +502,7 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
         if (token === loadToken.current) setLoading(false);
       }
     },
-    [unified, accountId, mailboxId, fetchPage, overlay],
+    [unified, accountId, mailboxId, fetchPage, overlay, keepOpen],
   );
 
   // 当前看的是哪个列表。撤销删除时只在同一个列表里把选中放回恢复的那封。
@@ -505,8 +535,10 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
           out.push(...page);
           if (page.length < n) break;
         }
-        listView.current = `${unified}|${accountId}|${mailboxId}`;
-        setEmails(overlay(out));
+        const view = `${unified}|${accountId}|${mailboxId}`;
+        const shown = keepOpen(overlay(out), view);
+        listView.current = view;
+        setEmails(shown);
         setHasMore(out.length >= want);
       } catch (err) {
         if (token === loadToken.current) toast.error(errorMessage(err));
@@ -515,7 +547,7 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
         if (token === loadToken.current) setLoading(false);
       }
     },
-    [unified, accountId, mailboxId, fetchPage, overlay],
+    [unified, accountId, mailboxId, fetchPage, overlay, keepOpen],
   );
 
   // 定位到某封邮件后列表至少要加载这么深(切换文件夹时归零)。
@@ -620,6 +652,9 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
     loadToken.current += 1;
     refreshLoadedRef.current(loadToken.current);
   }, []);
+  useEffect(() => {
+    reloadRef.current = reload;
+  }, [reload]);
 
   // 预取当前邮件后面几封的正文, 按 j/↓ 翻下一封时不用等网络。
   // 统一视图里只预取与当前邮件同一账号的。
@@ -2001,7 +2036,11 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
                 }
                 hasMore={hasMore && !searching}
                 onSelect={selectEmail}
-                onLoadMore={() => loadPage(emails.length, loadToken.current)}
+                onLoadMore={() =>
+                  // 只列未读的视图里, 留着的已读邮件 (正打开的那封) 服务端的结果里没有, 不计入翻页的起点;
+                  // 少算只会与已有的重叠 (loadPage 会去重), 多算会漏掉一封。
+                  loadPage(unreadOnly ? emails.filter((e) => e.isUnread).length : emails.length, loadToken.current)
+                }
                 onToggleFlag={toggleFlag}
                 onDelete={(email) => trashIds([emailKey(email)])}
                 overlay={overlay}
