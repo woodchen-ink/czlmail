@@ -49,6 +49,15 @@ export function isMixedView(view: string): boolean {
   return base === "unread" || base.startsWith(SMART_VIEW_PREFIX) || account !== "";
 }
 
+/**
+ * 只列未读邮件的视图 (「未读」、带「未读」条件的筛选文件夹, 以及它们按账号展开的行): 标为已读的邮件不再属于它。
+ */
+export function isUnreadOnlyView(view: string, folders: SmartFolder[]): boolean {
+  if (splitViewAccount(view).base === "unread") return true;
+  const id = smartIdOf(view);
+  return id !== null && folders.some((f) => f.id === id && f.unread);
+}
+
 export type SmartFlag = "" | "flagged" | "completed";
 export type SmartScope = "" | "inbox" | "all";
 

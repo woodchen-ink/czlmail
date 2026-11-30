@@ -313,12 +313,21 @@ export function EmailList({
   // 点过某一行后焦点留在那一行上; 选中换到别处时焦点跟过去, 否则焦点框停在旧行上,
   // 下一次按 Enter 也会打开旧行。焦点不在列表的行上 (搜索框、阅读栏) 时不抢焦点。
   const focusedFor = useRef("");
+  // 最近得到焦点的行。它被移出列表 (删除、移动、在「未读」里标为已读) 时焦点落到 body 上, 不会有事件,
+  // 焦点同样要跟到新选中的行, 否则接下来的 Enter、Tab 不在列表里。
+  const focusedRow = useRef<HTMLElement | null>(null);
+  const onRowFocus = useCallback((e: React.FocusEvent) => {
+    if (e.target instanceof HTMLElement && e.target.dataset.emailKey) focusedRow.current = e.target;
+  }, []);
   useEffect(() => {
-    if (!selectedKey || focusedFor.current === selectedKey) return;
-    const root = scrollRef.current;
+    if (!selectedKey) return;
     const active = document.activeElement;
+    // 移走的也可能只是多选里有焦点的那一行, 选中没变: 焦点回到选中的行。
+    const rowGone = (!active || active === document.body) && !!focusedRow.current && !focusedRow.current.isConnected;
+    if (focusedFor.current === selectedKey && !rowGone) return;
+    const root = scrollRef.current;
     const inList = active instanceof HTMLElement && !!active.dataset.emailKey && !!root?.contains(active);
-    if (!root || (!inList && !keyboardInList.current)) {
+    if (!root || (!inList && !rowGone && !keyboardInList.current)) {
       focusedFor.current = selectedKey;
       keyboardInList.current = false;
       return;
@@ -358,7 +367,7 @@ export function EmailList({
 
   return (
     <ScrollArea ref={setScrollEl} onScroll={reportScroll} className="h-full overflow-x-hidden">
-      <ul className="flex flex-col">
+      <ul className="flex flex-col" onFocus={onRowFocus}>
         {rows.map(({ head: email, unread }) => {
           const key = emailKey(email);
           const tk = threadKey(email);

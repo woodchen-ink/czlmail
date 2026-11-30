@@ -42,7 +42,7 @@ import { EmailContextMenu, type EmailMenuActions } from "@/components/email-cont
 import { EmailList, type ListNav } from "@/components/email-list";
 import { EmailView } from "@/components/email-view";
 import { MailSidebar, UNIFIED_UNREAD } from "@/components/mail-sidebar";
-import { isMixedView, smartIdOf, splitViewAccount, useSmartFolders } from "@/lib/smart-folders";
+import { isMixedView, isUnreadOnlyView, smartIdOf, splitViewAccount, useSmartFolders } from "@/lib/smart-folders";
 import { MailSyncState } from "@/components/mail-sync-state";
 import { UpstreamState } from "@/components/upstream-status";
 import { upstreamOK } from "@/lib/upstream";
@@ -106,6 +106,11 @@ interface Mutation {
   keys: string[];
   op: (accountId: string, ids: string[]) => Promise<unknown>;
   remove?: boolean;
+  /**
+   * patch 之后邮件不再符合当前视图的条件 (在「未读」里标为已读): 像 remove 一样离开列表、选中跳到下一封,
+   * 但邮件还在原来的文件夹里, 撤销按 patch 改回。
+   */
+  leave?: boolean;
   patch?: Partial<EmailSummary>;
   done?: string;
   /** 能否撤销, 默认能。彻底删除、打开邮件时自动标为已读传 false。 */
@@ -288,6 +293,8 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
       : unified
     : (mailboxes.find((m) => m.id === mailboxId)?.kind ?? "");
   const selected = parseEmailKey(selectedKey);
+  // 只列未读的视图: 标为已读的邮件随之离开列表。搜索结果不按未读筛。
+  const unreadOnly = !searching && isUnreadOnlyView(unified, smartFolders.folders);
   // 新写的信从哪个账号发: 在看某个账号的文件夹时用它, 统一视图里用个人账号。
   const flatList = !searching && ["drafts", "scheduled"].includes(currentKind);
   // 只看一个账号的统一视图 (按账号展开的行) 里用那个账号。
@@ -828,9 +835,10 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
         }
       };
 
-      if (m.remove) {
+      if (m.remove || m.leave) {
         for (const key of keys) hiddenIds.current.set(key, seq);
-        adjust((e) => (e.isUnread ? -1 : 0));
+        // leave 的未读数由下面的 patch 调整。
+        if (m.remove) adjust((e) => (e.isUnread ? -1 : 0));
         // 阅读栏不突然变空: 选中的邮件被移走时, 跳到它后面(没有则前面)第一封没被移走的。
         setSelectedKey((cur) => {
           if (!keySet.has(cur)) return cur;
@@ -940,6 +948,8 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
           });
         }
         toast.success(t("已撤销"));
+        // 离开了列表的 (「未读」里标为已读) 改回后重新列出, 选中放回刚才那封, 同撤销删除。
+        if (m.leave && wasSelected && viewRef.current === view) setSelectedKey(wasSelected);
       };
 
       // 没有任何一封真正变化(如把已读的标为已读)时不记, 免得盖掉上一步真正的操作。
@@ -1053,8 +1063,16 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
   /** undoable 为 false 用于打开邮件时自动标为已读: 那不是用户的操作, 不该占掉 Ctrl+Z。 */
   const markReadIds = useCallback(
     (keys: string[], read: boolean, undoable = true) =>
-      mutate({ keys, patch: { isUnread: !read }, undoable, op: (acc, ids) => api.markRead(acc, ids, read) }),
-    [mutate],
+      mutate({
+        keys,
+        patch: { isUnread: !read },
+        // 在「未读」里由用户标为已读的移出列表, 选中跳到下一封, 同删除。自动标记 (打开、回复) 的不移:
+        // 否则跳到的下一封又被自动标为已读, 一路标下去。
+        leave: read && undoable && unreadOnly,
+        undoable,
+        op: (acc, ids) => api.markRead(acc, ids, read),
+      }),
+    [mutate, unreadOnly],
   );
 
   /**
