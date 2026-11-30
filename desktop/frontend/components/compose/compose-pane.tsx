@@ -691,6 +691,14 @@ export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourc
         if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragging(false);
       }}
       onDrop={() => setDragging(false)}
+      onKeyDownCapture={(e) => {
+        // 正文里的「发送」在捕获阶段拿走, 不交给编辑器: 键位可以改成编辑器自己也用的键
+        // (Ctrl+Enter 是换行, Ctrl+B 是加粗), 等冒泡上来时编辑器已经先执行了, 发出去的信里会多一个换行。
+        if (!editor?.view.dom.contains(e.target as Node) || !isSendShortcut(e.nativeEvent)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        setTimeout(() => sendNow.current());
+      }}
       onKeyDown={(e) => {
         if (keyboardFix && editor && isKeyboardFixShortcut(e.nativeEvent) && editor.view.dom.contains(e.target as Node)) {
           e.preventDefault();
