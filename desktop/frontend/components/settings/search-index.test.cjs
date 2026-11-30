@@ -6,41 +6,14 @@ const vm = require("node:vm");
 const { test } = require("node:test");
 const ts = require("typescript");
 
+const { scan } = require("./build-search-index.cjs");
+
 const dir = __dirname;
 const i18nDir = path.resolve(dir, "../../lib/i18n");
 const dictionaries = {
   en: require(path.join(i18nDir, "en.json")),
   cs: require(path.join(i18nDir, "cs.json")),
   ru: require(path.join(i18nDir, "ru.json")),
-};
-
-/** The settings component that renders a row decides which section a search hit must open. */
-const COMPONENT_SECTION = {
-  AccountSection: "account",
-  ImageCacheCard: "account",
-  MailboxesCard: "account",
-  AppearanceSection: "appearance",
-  NotificationsSection: "notifications",
-  IntegrationSection: "integration",
-  ReadingSection: "reading",
-  ComposeSection: "compose",
-  SpellcheckLanguageRow: "compose",
-  CzechKeyboardRow: "compose",
-  ShortcutsSection: "shortcuts",
-  NotesSection: "notes",
-  AISection: "ai",
-  IdentitiesSection: "identities",
-  VacationSection: "vacation",
-  FiltersSection: "filters",
-  TemplateSection: "templates",
-  FoldersSection: "folders",
-  TagsSection: "tags",
-  SmartFoldersSection: "smartFolders",
-  ScheduledSection: "scheduled",
-  PrivacySection: "privacy",
-  CalendarsSection: "calendars",
-  AddressBooksSection: "addressbooks",
-  AboutSection: "about",
 };
 
 /** Load search-index.ts with the real dictionaries but without Next.js, React or Wails. */
@@ -53,6 +26,8 @@ function loadIndex(locale = "cs") {
   const stubs = {
     "@/lib/i18n": { CONTEXT_SEPARATOR: "|", getLocale: () => locale, translate },
     "@/lib/shortcuts": { SHORTCUT_ACTIONS: ["trash"], shortcutLabel: () => translate(locale, "删除") },
+    // The generated file is not in the repository; build it from the components the same way pnpm dev / build does.
+    "@/components/settings/search-index.generated.json": { default: scan() },
   };
   const compiled = { exports: {} };
   vm.runInNewContext(output, {
@@ -66,57 +41,27 @@ function loadIndex(locale = "cs") {
   return compiled.exports;
 }
 
-/** Literal t("…") / tContext("…", "…") sources inside a node. */
-function literals(node) {
-  const found = [];
-  const visit = (n) => {
-    if (ts.isCallExpression(n) && ts.isIdentifier(n.expression)) {
-      const name = n.expression.text;
-      const arg = name === "t" ? n.arguments[0] : name === "tContext" ? n.arguments[1] : undefined;
-      if (arg && ts.isStringLiteral(arg)) found.push(arg.text);
-    }
-    ts.forEachChild(n, visit);
-  };
-  visit(node);
-  return found;
-}
-
-/** Every <Row> and <SectionTitle> with a literal title in the settings components. */
-function renderedRows() {
-  const rows = [];
-  for (const name of fs.readdirSync(dir).filter((f) => f.endsWith(".tsx"))) {
-    const source = ts.createSourceFile(name, fs.readFileSync(path.join(dir, name), "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-    const visit = (n) => {
-      if ((ts.isJsxOpeningElement(n) || ts.isJsxSelfClosingElement(n)) && ["Row", "SectionTitle"].includes(n.tagName.getText())) {
-        const attr = (key) => n.attributes.properties.find((p) => ts.isJsxAttribute(p) && p.name.getText() === key);
-        const [title] = attr("title") ? literals(attr("title")) : [];
-        if (title) {
-          let owner = n.parent;
-          while (owner && !(ts.isFunctionDeclaration(owner) && owner.name)) owner = owner.parent;
-          const component = owner?.name.text ?? "?";
-          rows.push({ where: `${name} ${component}`, component, title, desc: attr("desc") ? literals(attr("desc")) : [] });
-        }
-      }
-      ts.forEachChild(n, visit);
-    };
-    visit(source);
-  }
-  return rows;
-}
-
-test("Every settings row and heading is searchable in the section that shows it", () => {
-  const { SETTINGS_INDEX } = loadIndex();
-  const rows = renderedRows();
+test("Rows and headings of the settings components are indexed under the section that shows them", () => {
+  const rows = scan();
   assert.ok(rows.length > 50, "the source scan found the settings rows");
-  for (const row of rows) {
-    const section = COMPONENT_SECTION[row.component];
-    assert.ok(section, `${row.where}: add the component to COMPONENT_SECTION in search-index.test.cjs`);
-    const entry = SETTINGS_INDEX.find((e) => e.title === row.title && e.section === section);
-    assert.ok(entry, `${row.where}: add "${row.title}" (section ${section}) to SETTINGS_INDEX`);
-    for (const desc of row.desc) {
-      assert.ok(entry.desc?.includes(desc), `${row.where}: add the description "${desc}" to the SETTINGS_INDEX entry "${row.title}"`);
-    }
-  }
+  const has = (section, title) => rows.some((r) => r.section === section && r.title === title);
+  assert.ok(has("account", "账户"), "a section heading");
+  assert.ok(has("account", "图片缓存"), "a row in a card component used by the section");
+  assert.ok(has("compose", "拼写检查语言"), "a row component from another file");
+  assert.ok(!has("appearance", "图片缓存"), "rows stay in their own section");
+  assert.equal(rows.find((r) => r.title === "文件夹")?.context, "heading", "tContext headings keep their context");
+  const notify = rows.find((r) => r.section === "notifications" && r.title === "通知");
+  assert.equal(notify.desc.length, 2, "every wording of a description that depends on state is indexed");
+});
+
+test("Entries written by hand are merged into the generated ones", () => {
+  const { SETTINGS_INDEX } = loadIndex();
+  const find = (title) => SETTINGS_INDEX.filter((e) => e.title === title);
+  assert.equal(find("删除所有数据并退出").length, 1);
+  assert.equal(find("删除所有数据并退出")[0].desktop, true);
+  assert.ok(find("删除所有数据并退出")[0].desc.length > 0, "the generated description is kept");
+  assert.ok(find("界面主题")[0].desc.includes("暗色"));
+  assert.equal(find("测试连接")[0].section, "ai");
 });
 
 test("Every indexed text is a real translated string", () => {
