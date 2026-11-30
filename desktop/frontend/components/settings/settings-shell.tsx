@@ -3,7 +3,7 @@
 import { t, tContext } from "@/lib/i18n";
 import { useI18n } from "@/components/locale-provider";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AppWindow,
   ChevronLeft,
@@ -31,6 +31,7 @@ import {
   Plus,
   RefreshCw,
   ScrollText,
+  Search,
   ShieldCheck,
   Sparkles,
   Tag,
@@ -92,11 +93,12 @@ import { AddressBooksSection, CalendarsSection } from "@/components/settings/pim
 import { Card, Divider, Row, SectionTitle, useSettings } from "@/components/settings/ui";
 import { SignInsCard } from "@/components/settings/sign-ins-section";
 import { MailboxesCard } from "@/components/settings/mailboxes-card";
+import { searchSettings, type SettingsHit } from "@/components/settings/search-index";
 import { store } from "@/wailsjs/go/models";
 import { listen } from "@/lib/app-bus";
 import { clearSessionCaches } from "@/lib/session-caches";
 
-type Section =
+export type Section =
   | "account"
   | "appearance"
   | "notifications"
@@ -182,6 +184,9 @@ const allGroups: () => ({ title: string; items: { id: Section; label: string; ic
   },
 ]);
 
+/** 搜索跳到某一行后短暂描出它的边框。 */
+const FOUND_FLASH = ["rounded-sm", "outline-2", "outline-offset-4", "outline-primary/60"];
+
 export const GITHUB_URL = "https://github.com/woodchen-ink/czlmail";
 export const FORUM_URL = "https://sunai.net/t/topic/1485";
 // 版本说明写在带注释的 tag 里, CI 发布时作为 Release 正文, 见 CLAUDE.md「版本」。
@@ -221,6 +226,89 @@ export function SettingsShell({ active, onSignedOut }: { active: boolean; onSign
   const showNav = !compact || !mobileOpen;
   const showContent = !compact || mobileOpen;
 
+  // 搜索: 有输入时侧栏换成结果列表, 选中一项就切到它的分区并把那一行滚到眼前、闪一下边框。
+  const [query, setQuery] = useState("");
+  const [picked, setPicked] = useState(0);
+  const [target, setTarget] = useState<{ anchor: string } | null>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const labels = new Map(groups.flatMap((g) => g.items.map((i) => [i.id, i.label] as const)));
+  // 索引只有一百来项, 每次输入重新匹配即可, 换界面语言时结果也跟着变。
+  const hits = query.trim() ? searchSettings(query, new Set(labels.keys()), isNative()) : null;
+  const openHit = (hit: SettingsHit) => {
+    setSection(hit.section);
+    // 再选同一项也要重新定位, 所以每次换一个新对象。
+    setTarget({ anchor: hit.anchor });
+  };
+
+  useEffect(() => {
+    if (!target) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let recheck: ReturnType<typeof setTimeout> | undefined;
+    let flashed: HTMLElement | null = null;
+    let tries = 0;
+    const find = () => {
+      const root = contentRef.current;
+      const el = root
+        ? [...root.querySelectorAll<HTMLElement>("h2, p, label, button, span")].find((n) => n.textContent?.trim() === target.anchor)
+        : undefined;
+      // 分区的内容常常要等数据载入才出现, 最多等 2 秒; 找不到时停在分区顶部。
+      if (!el) {
+        if (tries++ < 20) timer = setTimeout(find, 100);
+        return;
+      }
+      flashed = el.closest<HTMLElement>("[data-settings-item]") ?? (el.tagName === "LABEL" ? el.parentElement : el);
+      if (!flashed) return;
+      flashed.scrollIntoView({ block: "center", behavior: "smooth" });
+      flashed.classList.add(...FOUND_FLASH);
+      const box = flashed;
+      // 分区里别的数据载入后行会往下挪 (例如「账户」里的登录列表), 挪出视野时再滚一次。
+      recheck = setTimeout(() => {
+        const view = root?.getBoundingClientRect();
+        const rect = box.getBoundingClientRect();
+        if (view && (rect.top < view.top || rect.bottom > view.bottom)) box.scrollIntoView({ block: "center" });
+      }, 600);
+      timer = setTimeout(() => box.classList.remove(...FOUND_FLASH), 1800);
+    };
+    find();
+    return () => {
+      clearTimeout(timer);
+      clearTimeout(recheck);
+      flashed?.classList.remove(...FOUND_FLASH);
+    };
+  }, [target]);
+
+  // 用上下键选到列表外的结果时, 把它滚到眼前。
+  useEffect(() => {
+    if (!query) return;
+    document.querySelector("#settings-search-results [data-picked]")?.scrollIntoView({ block: "nearest" });
+  }, [picked, query]);
+
+  // Ctrl+F (macOS ⌘F) 在设置页里聚焦搜索框。
+  useEffect(() => {
+    if (!active) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== "f") return;
+      // 弹窗、菜单开着时不抢: 搜索框在它们后面, 聚焦不了, 窄屏下还会把后面的页面退回导航。
+      if (document.querySelector("[role=dialog], [role=alertdialog], [role=menu]")) return;
+      e.preventDefault();
+      setMobileOpen(false);
+      requestAnimationFrame(() => {
+        searchRef.current?.focus();
+        searchRef.current?.select();
+      });
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [active]);
+
+  const navItem = (selected: boolean) =>
+    cn(
+      "flex items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm transition-colors",
+      "hover:bg-secondary focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none",
+      selected && "bg-muted font-medium",
+    );
+
   return (
     <div className="flex h-full">
       <nav
@@ -232,7 +320,76 @@ export function SettingsShell({ active, onSignedOut }: { active: boolean; onSign
         aria-label={t("设置")}
       >
         <h1 className="px-2 py-2 text-base font-semibold">{t("设置")}</h1>
-        {groups.map((g) => (
+        <div className="relative mb-2 px-0.5">
+          <Search className="text-muted-foreground pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2" />
+          <Input
+            ref={searchRef}
+            type="search"
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setPicked(0);
+            }}
+            onKeyDown={(e) => {
+              // 输入法合成中的 Enter (上屏)、上下键 (选候选字) 是给输入法的。
+              if (e.nativeEvent.isComposing) return;
+              if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                if (!hits?.length) return;
+                e.preventDefault();
+                setPicked((p) => (e.key === "ArrowDown" ? Math.min(p + 1, hits.length - 1) : Math.max(p - 1, 0)));
+              } else if (e.key === "Enter") {
+                const hit = hits?.[picked];
+                if (hit) openHit(hit);
+              } else if (e.key === "Escape" && query) {
+                e.preventDefault();
+                e.stopPropagation();
+                setQuery("");
+              }
+            }}
+            placeholder={t("搜索设置")}
+            aria-label={t("搜索设置")}
+            aria-controls="settings-search-results"
+            className="h-8 pr-8 pl-8 [&::-webkit-search-cancel-button]:hidden"
+          />
+          {query && (
+            <button
+              type="button"
+              onClick={() => {
+                setQuery("");
+                searchRef.current?.focus();
+              }}
+              aria-label={t("清除搜索")}
+              className="text-muted-foreground hover:text-foreground absolute top-1/2 right-2.5 -translate-y-1/2"
+            >
+              <X className="size-3.5" />
+            </button>
+          )}
+        </div>
+        {hits && (
+          <div id="settings-search-results" className="flex flex-col gap-0.5">
+            {hits.length === 0 && <p className="text-muted-foreground px-2 py-4 text-center text-sm">{t("没有匹配的设置")}</p>}
+            {hits.map((hit, i) => (
+              <button
+                key={hit.key}
+                type="button"
+                onClick={() => {
+                  setPicked(i);
+                  openHit(hit);
+                }}
+                data-picked={i === picked || undefined}
+                className={cn(navItem(i === picked), "flex-col items-stretch gap-0")}
+              >
+                <span className="[overflow-wrap:anywhere]">{hit.title}</span>
+                {/* 命中的就是分区标题时不重复写分区名。 */}
+                {labels.get(hit.section) !== hit.title && (
+                  <span className="text-muted-foreground truncate text-xs font-normal">{labels.get(hit.section)}</span>
+                )}
+                {hit.desc && <span className="text-muted-foreground line-clamp-2 text-xs font-normal">{hit.desc}</span>}
+              </button>
+            ))}
+          </div>
+        )}
+        {!hits && groups.map((g) => (
           <div key={g.title} className="mb-2 flex flex-col gap-0.5">
             <p className="text-muted-foreground px-2 pt-1 pb-0.5 text-xs">{g.title}</p>
             {g.items.map((s) => (
@@ -240,11 +397,7 @@ export function SettingsShell({ active, onSignedOut }: { active: boolean; onSign
                 key={s.id}
                 type="button"
                 onClick={() => setSection(s.id)}
-                className={cn(
-                  "flex items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm transition-colors",
-                  "hover:bg-secondary focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none",
-                  current === s.id && "bg-muted font-medium",
-                )}
+                className={navItem(current === s.id)}
               >
                 <s.icon className="text-muted-foreground size-4" />
                 {s.label}
@@ -267,7 +420,7 @@ export function SettingsShell({ active, onSignedOut }: { active: boolean; onSign
             </Button>
           </div>
         )}
-      <div className="czl-scroll min-w-0 flex-1 overflow-y-auto">
+      <div ref={contentRef} className="czl-scroll min-w-0 flex-1 overflow-y-auto">
         <div className={cn("mx-auto flex max-w-3xl flex-col gap-6", compact ? "p-4" : "p-8")}>
           {current === "account" && <AccountSection active={on("account")} onSignedOut={onSignedOut} />}
           {current === "appearance" && <AppearanceSection active={on("appearance")} />}

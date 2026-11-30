@@ -15,7 +15,7 @@ import { main } from "@/wailsjs/go/models";
 export function SectionTitle({ title, desc, small }: { title: string; desc?: React.ReactNode; small?: boolean }) {
   useI18n();
   return (
-    <div>
+    <div data-settings-item>
       <h2 className={cn("font-semibold", small ? "text-sm" : "text-lg")}>{title}</h2>
       {desc && <p className="text-muted-foreground mt-1 text-sm leading-relaxed">{desc}</p>}
     </div>
@@ -35,7 +35,7 @@ export function Divider() {
 export function Row({ title, desc, children }: { title: React.ReactNode; desc?: React.ReactNode; children: React.ReactNode }) {
   useI18n();
   return (
-    <div className="flex items-center gap-4">
+    <div data-settings-item className="flex items-center gap-4">
       <div className="min-w-0 flex-1">
         <p className="text-sm font-medium">{title}</p>
         {desc && <p className="text-muted-foreground mt-0.5 text-xs leading-relaxed">{desc}</p>}
