@@ -187,7 +187,7 @@ const allGroups: () => ({ title: string; items: { id: Section; label: string; ic
 /** 搜索跳到某一行后短暂描出它的边框。 */
 const FOUND_FLASH = ["rounded-sm", "outline-2", "outline-offset-4", "outline-primary/60"];
 
-export const GITHUB_URL ="https://github.com/woodchen-ink/czlmail";
+export const GITHUB_URL = "https://github.com/woodchen-ink/czlmail";
 export const FORUM_URL = "https://sunai.net/t/topic/1485";
 // 版本说明写在带注释的 tag 里, CI 发布时作为 Release 正文, 见 CLAUDE.md「版本」。
 export const CHANGELOG_URL = `${GITHUB_URL}/releases`;
@@ -278,11 +278,19 @@ export function SettingsShell({ active, onSignedOut }: { active: boolean; onSign
     };
   }, [target]);
 
+  // 用上下键选到列表外的结果时, 把它滚到眼前。
+  useEffect(() => {
+    if (!query) return;
+    document.querySelector("#settings-search-results [data-picked]")?.scrollIntoView({ block: "nearest" });
+  }, [picked, query]);
+
   // Ctrl+F (macOS ⌘F) 在设置页里聚焦搜索框。
   useEffect(() => {
     if (!active) return;
     const onKey = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== "f") return;
+      // 弹窗、菜单开着时不抢: 搜索框在它们后面, 聚焦不了, 窄屏下还会把后面的页面退回导航。
+      if (document.querySelector("[role=dialog], [role=alertdialog], [role=menu]")) return;
       e.preventDefault();
       setMobileOpen(false);
       requestAnimationFrame(() => {
@@ -323,6 +331,8 @@ export function SettingsShell({ active, onSignedOut }: { active: boolean; onSign
               setPicked(0);
             }}
             onKeyDown={(e) => {
+              // 输入法合成中的 Enter (上屏)、上下键 (选候选字) 是给输入法的。
+              if (e.nativeEvent.isComposing) return;
               if (e.key === "ArrowDown" || e.key === "ArrowUp") {
                 if (!hits?.length) return;
                 e.preventDefault();
@@ -366,6 +376,7 @@ export function SettingsShell({ active, onSignedOut }: { active: boolean; onSign
                   setPicked(i);
                   openHit(hit);
                 }}
+                data-picked={i === picked || undefined}
                 className={cn(navItem(i === picked), "flex-col items-stretch gap-0")}
               >
                 <span className="[overflow-wrap:anywhere]">{hit.title}</span>

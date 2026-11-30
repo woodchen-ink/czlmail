@@ -43,6 +43,9 @@ jobs:
       - name: Test notes interactions and Markdown rendering
         working-directory: desktop/frontend
         run: pnpm test:notes
+      - name: Check that every settings row is in the search index
+        working-directory: desktop/frontend
+        run: pnpm test:settings-search
       - name: Lint notes changes
         working-directory: desktop/frontend
         run: pnpm exec eslint components/notes lib/notes components/settings/notes-section.tsx
