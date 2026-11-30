@@ -21,6 +21,7 @@ export const SHORTCUT_ACTIONS = [
   "expandThread",
   "collapseThread",
   "compose",
+  "send",
   "reply",
   "replyAll",
   "forward",
@@ -46,6 +47,8 @@ export const DEFAULT_SHORTCUTS: ShortcutMap = {
   expandThread: ["ArrowRight"],
   collapseThread: ["ArrowLeft"],
   compose: ["c"],
+  // 写信面板里的「发送」。不用 Ctrl+Enter: 有人习惯用它换行, 误触会直接把信发出去; Shift+Meta+Enter 是 macOS 的 ⌘⇧↩。
+  send: ["Ctrl+Shift+Enter", "Shift+Meta+Enter"],
   reply: ["r"],
   replyAll: ["a"],
   forward: ["f"],
@@ -74,6 +77,8 @@ export function shortcutLabel(action: ShortcutAction): string {
       return t("收起会话");
     case "compose":
       return t("写邮件");
+    case "send":
+      return t("写邮件时发送");
     case "reply":
       return t("回复");
     case "replyAll":
@@ -107,6 +112,8 @@ const STORAGE_KEY = "czlmail.shortcuts";
 const CHANGE_EVENT = "czlmail:shortcuts";
 const MODIFIERS = ["Ctrl", "Alt", "Shift", "Meta"] as const;
 const MODIFIER_PREFIX = /^(?:(?:Ctrl|Alt|Shift|Meta)\+)*/;
+/** 写信时另有用途的键, 不能给「发送」: Alt+F10 跳到格式工具条, Ctrl/⌘+Shift+K 纠正键盘布局。 */
+const COMPOSE_RESERVED = new Set(["Alt+F10", "Ctrl+Shift+k", "Shift+Meta+k"]);
 /** 只按下修饰键、输入法合成中的按键, 不构成键位。 */
 const IGNORED_KEYS = new Set(["Shift", "Control", "Alt", "Meta", "AltGraph", "CapsLock", "NumLock", "ScrollLock", "Dead", "Process", "Unidentified", "OS", "Fn"]);
 /**
@@ -143,6 +150,22 @@ export function isReservedKey(key: string): boolean {
   return RESERVED.has(key);
 }
 
+/** 不能绑定的原因: 保留键, 或「发送」用了不带 Ctrl / Alt / ⌘ 的键。 */
+export type ShortcutRefusal = "reserved" | "sendNeedsModifier";
+
+/**
+ * 「发送」在正文和输入框里也要认 (别的动作只在邮件列表里), 所以只能用带 Ctrl、Alt 或 ⌘ 的组合键
+ * 或 F1–F12, 否则写信时一打字就会发出去。
+ */
+function refusalOf(action: ShortcutAction, key: string): ShortcutRefusal | null {
+  if (!key || RESERVED.has(key)) return "reserved";
+  if (action !== "send") return null;
+  if (COMPOSE_RESERVED.has(key)) return "reserved";
+  const prefix = MODIFIER_PREFIX.exec(key)?.[0] ?? "";
+  if (/(?:Ctrl|Alt|Meta)\+/.test(prefix) || /^F\d{1,2}$/.test(key.slice(prefix.length))) return null;
+  return "sendNeedsModifier";
+}
+
 const KEY_NAMES: Record<string, string> = {
   ArrowUp: "↑",
   ArrowDown: "↓",
@@ -167,19 +190,39 @@ export function formatKeys(keys: readonly string[]): string {
   return keys.map(formatKey).join(" / ");
 }
 
-/**
- * 写信面板的「发送」: Ctrl+Shift+Enter (macOS 上 ⌘+Shift+Enter), 两种修饰键在各平台都认。
- * 不用 Ctrl+Enter: 有人习惯用它换行, 误触会直接把信发出去。固定不可改, 不进 SHORTCUT_ACTIONS
- * (那张表是邮件列表的动作, 输入框里不处理)。
- */
-export function isSendShortcut(e: Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "shiftKey" | "altKey" | "isComposing">): boolean {
-  return e.key === "Enter" && e.shiftKey && (e.ctrlKey || e.metaKey) && !e.altKey && !e.isComposing;
+/** 写信面板里这次按键是不是「发送」, 键位跟着设置。 */
+export function isSendShortcut(e: KeyboardEvent): boolean {
+  const key = keyOf(e);
+  return !!key && getShortcuts().send.includes(key);
 }
 
-/** 发送快捷键的显示形式, 只显示本平台的修饰键。 */
-export function sendShortcutText(): string {
+/**
+ * 「发送」键位的显示形式。同一个键既有 Ctrl 又有 ⌘ 的一组 (如默认的两组) 只显示本平台用的那个,
+ * macOS 上 Meta 写成 ⌘。
+ */
+export function sendShortcutText(keys: readonly string[]): string {
   const mac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.userAgent);
-  return mac ? "⌘+Shift+Enter" : "Ctrl+Shift+Enter";
+  const [mine, other] = mac ? (["Meta", "Ctrl"] as const) : (["Ctrl", "Meta"] as const);
+  return keys
+    .filter((k) => !(hasModifier(k, other) && keys.includes(swapModifier(k, other, mine))))
+    .map((k) => (mac && hasModifier(k, "Meta") ? "⌘+" + formatKey(k.replace("Meta+", "")) : formatKey(k)))
+    .join(" / ");
+}
+
+function hasModifier(key: string, m: (typeof MODIFIERS)[number]): boolean {
+  return (MODIFIER_PREFIX.exec(key)?.[0] ?? "").includes(`${m}+`);
+}
+
+/** 把键位里的一个修饰键换成另一个, 修饰键仍按固定顺序排。 */
+function swapModifier(key: string, from: (typeof MODIFIERS)[number], to: (typeof MODIFIERS)[number]): string {
+  const prefix = MODIFIER_PREFIX.exec(key)?.[0] ?? "";
+  const held = new Set(prefix.split("+").filter(Boolean).map((m) => (m === from ? to : m)));
+  return MODIFIERS.filter((m) => held.has(m)).map((m) => `${m}+`).join("") + key.slice(prefix.length);
+}
+
+/** 「发送」键位写成 aria-keyshortcuts 的形式 (Ctrl 写作 Control), 没有键位时为 undefined。 */
+export function sendAriaKeys(keys: readonly string[]): string | undefined {
+  return keys.length > 0 ? keys.map((k) => k.replace(/^Ctrl\+/, "Control+")).join(" ") : undefined;
 }
 
 /** 存储里只放与默认不同的动作; 损坏或过时的内容按没改过处理。 */
@@ -193,7 +236,7 @@ function parse(raw: string | null): ShortcutMap {
     for (const action of SHORTCUT_ACTIONS) {
       const keys = (saved as Record<string, unknown>)[action];
       if (!Array.isArray(keys)) continue;
-      next[action] = keys.filter((k): k is string => typeof k === "string" && k !== "" && !RESERVED.has(k));
+      next[action] = keys.filter((k): k is string => typeof k === "string" && refusalOf(action, k) === null);
     }
     // 一个键只能属于一个动作: 用户改过的动作优先, 默认键位让出来。
     for (const action of SHORTCUT_ACTIONS) {
@@ -268,10 +311,11 @@ function store(map: ShortcutMap) {
 
 /**
  * 把 key 绑到 action 上。这个键原来属于别的动作时从那边拿走, 返回被拿走的动作。
- * 保留键不能绑, 返回 "reserved"。
+ * 不能绑时返回原因 ("reserved" / "sendNeedsModifier", 见 refusalOf)。
  */
-export function addShortcutKey(action: ShortcutAction, key: string): ShortcutAction | "reserved" | null {
-  if (!key || RESERVED.has(key)) return "reserved";
+export function addShortcutKey(action: ShortcutAction, key: string): ShortcutAction | ShortcutRefusal | null {
+  const refused = refusalOf(action, key);
+  if (refused) return refused;
   const current = getShortcuts();
   if (current[action].includes(key)) return null;
   const previous = SHORTCUT_ACTIONS.find((a) => current[a].includes(key)) ?? null;
