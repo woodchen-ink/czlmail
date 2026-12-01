@@ -17,6 +17,18 @@ import { api, errorMessage, type Calendar, type TaskItem } from "@/lib/api";
 import { parseLocalDateTime, toDateInput, toTimeInput } from "@/lib/date";
 import { main } from "@/wailsjs/go/models";
 
+/** 编辑栏里可选的状态; 别的客户端写的 failed / cancelled 原样保留, 只在当前值是它时列出。 */
+export const getProgressOptions = (current: string) => {
+  const base: [string, string][] = [
+    ["needs-action", t("待处理")],
+    ["in-process", t("进行中")],
+    ["completed", t("已完成")],
+  ];
+  if (current === "cancelled") base.push(["cancelled", t("已取消")]);
+  if (current === "failed") base.push(["failed", t("未完成")]);
+  return base;
+};
+
 // iCalendar 的优先级: 1 最高, 9 最低, 0 未设置。
 const getPriorityOptions = () => ([
   ["0", t("无")],
@@ -46,6 +58,7 @@ export function TaskEditor({
     due && !task.dueAllDay ? toTimeInput(due) : "",
   );
   const [priority, setPriority] = useState(task.priority);
+  const [progress, setProgress] = useState(task.progress || "needs-action");
   const [calendar, setCalendar] = useState(
     calendarKey(task.accountId, task.calendarId),
   );
@@ -70,7 +83,8 @@ export function TaskEditor({
           due: dueDate ? `${dueDate}T${dueTime || "00:00"}:00` : "",
           dueAllDay: !!dueDate && !dueTime,
           priority,
-          completed: task.completed,
+          completed: progress === "completed" || progress === "cancelled",
+          progress,
         }),
       );
       toast.success(t("已保存"));
@@ -157,6 +171,15 @@ export function TaskEditor({
               </Button>
             )}
           </div>
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <Label>{t("状态")}</Label>
+          <OptionSelect
+            value={progress}
+            onChange={setProgress}
+            options={getProgressOptions(task.progress)}
+            className="w-full"
+          />
         </div>
         <div className="flex flex-col gap-1.5">
           <Label>{t("优先级")}</Label>

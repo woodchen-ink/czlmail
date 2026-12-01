@@ -247,7 +247,7 @@ func (a *App) addTaskTools(server *mcp.Server) {
 			return nil, nil, err
 		}
 		ti := TaskInput{AccountID: t.AccountID, ID: t.ID, CalendarID: t.CalendarID, Title: t.Title, Description: t.Description,
-			Due: t.Due, DueAllDay: t.DueAllDay, Priority: t.Priority, Completed: t.Completed}
+			Due: t.Due, DueAllDay: t.DueAllDay, Priority: t.Priority, Completed: t.Completed, Progress: t.Progress}
 		setIf(&ti.Title, in.Title)
 		setIf(&ti.Description, in.Description)
 		setIf(&ti.Due, in.Due)

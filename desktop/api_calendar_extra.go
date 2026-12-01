@@ -155,8 +155,10 @@ type TaskItem struct {
 	Due       string `json:"due"`
 	DueAllDay bool   `json:"dueAllDay"`
 	Completed bool   `json:"completed"`
-	Priority  int    `json:"priority"`
-	Updated   string `json:"updated"`
+	// Progress 是 JSCalendar 的 progress: needs-action / in-process / completed / failed / cancelled (看板按它分列)。
+	Progress string `json:"progress"`
+	Priority int    `json:"priority"`
+	Updated  string `json:"updated"`
 	// Recurring 表示任务按规则重复; Due 是今天起的下一次截止 (都过了时是最后一次), 不是第一次。
 	Recurring bool `json:"recurring"`
 }
@@ -182,6 +184,7 @@ func (a *App) ListTasks() ([]TaskItem, error) {
 			Priority: e.Priority, Updated: e.Updated, DueAllDay: e.ShowWithoutTime,
 			// 取消了的任务与完成的一样不再待办 (也不提醒, 见 task_reminders.go)。
 			Completed: e.Done(),
+			Progress:  taskProgressOf(e),
 			Recurring: e.IsRecurring(),
 		}
 		if ids := e.CalendarIDList(); len(ids) > 0 {
@@ -224,6 +227,9 @@ type TaskInput struct {
 	DueAllDay   bool   `json:"dueAllDay"`
 	Priority    int    `json:"priority"`
 	Completed   bool   `json:"completed"`
+	// Progress 非空时优先于 Completed; 空时按 Completed 取 completed / needs-action。
+	// 编辑表单带回原状态, 否则保存一次「进行中」就变回「待处理」。
+	Progress string `json:"progress"`
 }
 
 // SaveTask 新建或修改任务。Stalwart 把任务存为 @type=Task 的 CalendarEvent。
@@ -255,7 +261,13 @@ func (a *App) SaveTask(in TaskInput) (string, error) {
 			}
 		}
 	}
-	setTaskProgress(props, in.Completed)
+	progress := in.Progress
+	if progress == "" {
+		progress = progressFromCompleted(in.Completed)
+	}
+	if err := setTaskProgress(props, progress); err != nil {
+		return "", err
+	}
 	extra := map[string]any{"sendSchedulingMessages": false}
 
 	if in.ID == "" {
@@ -276,31 +288,62 @@ func (a *App) SaveTask(in TaskInput) (string, error) {
 		}
 		return created["task"], nil
 	}
+	// 编辑栏里换了清单: calendarIds 整体替换, 任务移到同一账号的另一个日历。
+	if in.CalendarID != "" {
+		props["calendarIds"] = map[string]bool{in.CalendarID: true}
+	}
 	_, err = s.SetPIM(a.ctx, in.AccountID, jmapx.CalendarEvent, nil, map[string]map[string]any{in.ID: props}, nil, extra)
 	return in.ID, err
 }
 
-// SetTaskCompleted 勾选或取消完成。
+// SetTaskCompleted 勾选或取消完成。取消完成回到「待处理」。
 func (a *App) SetTaskCompleted(accountID, id string, completed bool) error {
+	return a.SetTaskProgress(accountID, id, progressFromCompleted(completed))
+}
+
+// SetTaskProgress 改任务状态 (看板里拖动卡片): needs-action / in-process / completed / cancelled。
+func (a *App) SetTaskProgress(accountID, id, progress string) error {
 	s, err := a.syncerFor(accountID)
 	if err != nil {
 		return err
 	}
 	props := map[string]any{}
-	setTaskProgress(props, completed)
+	if err := setTaskProgress(props, progress); err != nil {
+		return err
+	}
 	_, err = s.SetPIM(a.ctx, accountID, jmapx.CalendarEvent, nil, map[string]map[string]any{id: props}, nil,
 		map[string]any{"sendSchedulingMessages": false})
 	return err
 }
 
-func setTaskProgress(props map[string]any, completed bool) {
+func progressFromCompleted(completed bool) string {
 	if completed {
-		props["progress"] = "completed"
-		props["percentComplete"] = 100
-	} else {
-		props["progress"] = "needs-action"
-		props["percentComplete"] = 0
+		return "completed"
 	}
+	return "needs-action"
+}
+
+// taskProgressOf 取任务状态; 没写 progress 的任务 (别的客户端建的) 按 needs-action, 与 Event.Done 的判断一致。
+func taskProgressOf(e *pim.Event) string {
+	if e.Progress != nil && *e.Progress != "" {
+		return *e.Progress
+	}
+	return "needs-action"
+}
+
+// setTaskProgress 写 progress, 待处理与完成时一并写 percentComplete (0 / 100), 进行中不动它 (保留其它客户端记的进度)。
+func setTaskProgress(props map[string]any, progress string) error {
+	switch progress {
+	case "completed":
+		props["percentComplete"] = 100
+	case "needs-action":
+		props["percentComplete"] = 0
+	case "in-process", "failed", "cancelled":
+	default:
+		return fmt.Errorf("2115 invalid task progress %q", progress)
+	}
+	props["progress"] = progress
+	return nil
 }
 
 // DeleteTask 删除任务。

@@ -1570,5 +1570,20 @@
   "把这一封的签名设为 {0} 的签名": "Nastavit podpis této zprávy jako podpis {0}",
   "这一封使用其它签名": "Použít v této zprávě jiný podpis",
   "搜索设置": "Hledat v nastavení",
-  "没有匹配的设置": "Žádné odpovídající nastavení"
+  "没有匹配的设置": "Žádné odpovídající nastavení",
+  "新建清单": "Nový seznam",
+  "编辑清单": "Upravit seznam",
+  "清单名称": "Název seznamu",
+  "已创建清单": "Seznam vytvořen",
+  "删除清单": "Smazat seznam",
+  "确定删除清单「{0}」？它就是日历里的同名日历，其中的全部任务与日程会一并从服务器删除，无法恢复。": "Smazat seznam „{0}“? Je to stejnojmenný kalendář a všechny úkoly a události v něm budou smazány ze serveru. Tuto akci nelze vrátit.",
+  "已删除清单": "Seznam smazán",
+  "待处理": "K vyřízení",
+  "进行中": "Probíhá",
+  "显示全部 {0} 项": "Zobrazit všech {0}",
+  "已取消": "Zrušeno",
+  "状态": "Stav",
+  "列表": "Seznam",
+  "看板": "Nástěnka",
+  "没有打了旗标的邮件。": "Žádné e-maily s příznakem."
 }

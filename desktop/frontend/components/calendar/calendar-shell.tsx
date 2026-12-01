@@ -41,24 +41,7 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
-import {
-  Dialog,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
+import { CalendarDialog, DeleteCalendarDialog } from "@/components/calendar/calendar-dialog";
 import { MobileNavButton, PaneLayout } from "@/components/pane-layout";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -749,142 +732,15 @@ export function CalendarShell({ active }: { active: boolean }) {
         onClose={() => setCalDialog(null)}
         onSaved={loadCalendars}
       />
-      <AlertDialog
-        open={deleteCal !== null}
-        onOpenChange={(o) => !o && setDeleteCal(null)}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t("删除日历")}</AlertDialogTitle>
-            <AlertDialogDescription>{t("确定删除「{0}」？其中的全部日程与任务会一并从服务器删除，无法恢复。", deleteCal?.name)}</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{t("取消")}</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              onClick={async () => {
-                const c = deleteCal;
-                if (!c) return;
-                try {
-                  await api.deleteCalendar(c.accountId, c.id);
-                  toast.success(t("已删除日历"));
-                  loadCalendars();
-                  loadEvents();
-                } catch (err) {
-                  toast.error(errorMessage(err));
-                }
-              }}
-            >
-              {t("删除")}</AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <DeleteCalendarDialog
+        calendar={deleteCal}
+        onClose={() => setDeleteCal(null)}
+        onDeleted={() => {
+          loadCalendars();
+          loadEvents();
+        }}
+      />
     </>
-  );
-}
-
-const CALENDAR_COLORS = [
-  "#5B7FA6",
-  "#6E9A8A",
-  "#9D6877",
-  "#B08D57",
-  "#7D6B91",
-  "#5E8FA0",
-  "#8A8F5E",
-  "#A0725B",
-];
-
-function CalendarDialog({
-  target,
-  onClose,
-  onSaved,
-}: {
-  target: { accountId: string; calendar?: Calendar } | null;
-  onClose: () => void;
-  onSaved: () => void;
-}) {
-  useI18n();
-  const [name, setName] = useState("");
-  const [color, setColor] = useState("");
-  const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    if (!target) return;
-    setName(target.calendar?.name ?? "");
-    setColor(target.calendar?.color || CALENDAR_COLORS[0]);
-    setBusy(false);
-  }, [target]);
-
-  if (!target) return null;
-
-  async function submit() {
-    if (!target || !name.trim() || busy) return;
-    setBusy(true);
-    try {
-      await api.saveCalendar(
-        target.accountId,
-        target.calendar?.id ?? "",
-        name,
-        color,
-      );
-      toast.success(target.calendar ? t("已保存") : t("已创建日历"));
-      onSaved();
-      onClose();
-    } catch (err) {
-      toast.error(errorMessage(err));
-      setBusy(false);
-    }
-  }
-
-  return (
-    <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="sm:max-w-sm">
-        <DialogHeader>
-          <DialogTitle>{target.calendar ? t("编辑日历") : t("新建日历")}</DialogTitle>
-        </DialogHeader>
-        <form
-          className="flex flex-col gap-4"
-          onSubmit={(e) => {
-            e.preventDefault();
-            submit();
-          }}
-        >
-          <Input
-            autoFocus
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder={t("日历名称")}
-          />
-          {/* 日历颜色是存到服务器的用户数据, 各客户端共用, 因此以色值保存。 */}
-          <div className="flex flex-wrap gap-2">
-            {CALENDAR_COLORS.map((c) => (
-              <button
-                key={c}
-                type="button"
-                aria-label={c}
-                onClick={() => setColor(c)}
-                className={`size-7 rounded-full border-2 ${color.toLowerCase() === c.toLowerCase() ? "border-foreground" : "border-transparent"}`}
-                style={{ background: c }}
-              />
-            ))}
-            <input
-              type="color"
-              value={/^#[0-9a-f]{6}$/i.test(color) ? color : "#5B7FA6"}
-              onChange={(e) => setColor(e.target.value)}
-              className="size-7 cursor-pointer rounded-full bg-transparent"
-              aria-label={t("自定义颜色")}
-            />
-          </div>
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={onClose}>
-              {t("取消")}</Button>
-            <Button type="submit" disabled={!name.trim() || busy}>
-              {busy && <Loader2 className="size-4 animate-spin" />}
-              {t("确定")}</Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
   );
 }
 

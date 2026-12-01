@@ -339,6 +339,7 @@ export const api = {
   setAutostart: guard(App.SetAutostart),
   setFileFavorite: guard(App.SetFileFavorite),
   setTaskCompleted: guard(App.SetTaskCompleted),
+  setTaskProgress: guard(App.SetTaskProgress),
   startAI: guard(App.StartAI),
   takeOpenRequests: guard(App.TakeOpenRequests),
   testAI: guard(App.TestAI),
