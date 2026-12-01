@@ -78,7 +78,7 @@ export function SmartFoldersSection({ active }: { active: boolean }) {
         desc={t("按条件（未读、待办旗标、标签、附件、发件人、账号）汇总各账号的邮件，显示在邮件侧栏「全部账号」的「未读」下面，并通过个人网盘同步到你的其它设备。")}
       />
       <Card className="gap-2">
-        {folders.length === 0 && <p className="text-muted-foreground text-sm">{t("还没有筛选文件夹")}</p>}
+        {folders.length === 0 && <p className="text-muted-foreground text-sm">{t("还没有筛选文件夹。按未读、旗标、标签等条件，把邮件集中到一处查看。")}</p>}
         {folders.map((f) => (
           <div key={f.id} className={cn("relative flex items-center gap-2", dragging === f.id && "opacity-50")} {...target(f.id)}>
             <DropLine at={dropAt(f.id)} />

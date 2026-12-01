@@ -486,7 +486,7 @@ export function ContactsShell({ active }: { active: boolean }) {
             <Loader2 className="size-4 animate-spin" />
             {t("载入中")}</div>
         ) : contacts.length === 0 ? (
-          <p className="text-muted-foreground py-10 text-center text-sm">{query ? t("没有匹配的联系人") : t("没有联系人")}</p>
+          <p className="text-muted-foreground py-10 text-center text-sm">{query ? t("没有找到匹配的联系人，换个关键词试试") : t("通讯录里还没有联系人")}</p>
         ) : (
           sections.map(([initial, items]) => (
             <section key={initial}>
@@ -1076,7 +1076,7 @@ function ContactDetailPane({
             <section className="border-border flex flex-col gap-2 border-t pt-5">
               <h2 className="text-muted-foreground text-xs font-medium">{t("近期日程")}</h2>
               {events.length === 0 ? (
-                <p className="text-muted-foreground text-sm">{t("没有即将到来的日程")}</p>
+                <p className="text-muted-foreground text-sm">{t("近期没有日程安排")}</p>
               ) : (
                 events.map((o) => (
                   <button

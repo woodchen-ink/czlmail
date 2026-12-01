@@ -342,7 +342,7 @@ export function TodoShell({ active }: { active: boolean }) {
       )}
       {empty && !loading ? (
         <p className="text-muted-foreground px-6 py-12 text-center text-sm leading-relaxed">
-          {scope.kind === "emails" ? t("没有打了旗标的邮件。") : t("没有待办。")}
+          {scope.kind === "emails" ? t("还没有打了旗标的邮件。给邮件打上旗标，它会出现在这里。") : t("这里还没有待办。")}
           {scope.kind === "all" && !taskFlags && (
             <>
               <br />

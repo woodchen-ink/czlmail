@@ -1,0 +1,106 @@
+{
+ "palette": {
+  "B": "#2EA7E0",
+  "W": "#FFFFFF",
+  "K": "#0B0F3A",
+  "F": "#F06A4E"
+ },
+ "frames": {
+  "idle": [
+   "..B.............",
+   ".BBB........BBBB",
+   ".BBBB......BBBB.",
+   ".BBBBBBWWBBBBBB.",
+   "BBBBBBBWWBBBBBBB",
+   "BBBKKBBWWBBKKBBB",
+   "BBBKKBWWWWBKKBBB",
+   "BBBBBWWWWWWBBBBB",
+   ".BBBWWWKKWWWBBB.",
+   ".BBBWWWWWWWWBBB.",
+   "..BBBBWWWWBBBB..",
+   "...BBWWWWWWBB...",
+   "...BWWWWWWWWB...",
+   "...BBWWWWWWBB...",
+   "...BBBBBBBBBB...",
+   "...BB.BB.BB.BB.."
+  ],
+  "blink": [
+   "..B.............",
+   ".BBB........BBBB",
+   ".BBBB......BBBB.",
+   ".BBBBBBWWBBBBBB.",
+   "BBBBBBBWWBBBBBBB",
+   "BBBBBBBWWBBBBBBB",
+   "BBBKKBWWWWBKKBBB",
+   "BBBBBWWWWWWBBBBB",
+   ".BBBWWWKKWWWBBB.",
+   ".BBBWWWWWWWWBBB.",
+   "..BBBBWWWWBBBB..",
+   "...BBWWWWWWBB...",
+   "...BWWWWWWWWB...",
+   "...BBWWWWWWBB...",
+   "...BBBBBBBBBB...",
+   "...BB.BB.BB.BB.."
+  ],
+  "perk": [
+   "..B..........B..",
+   ".BBB........BBB.",
+   ".BBBB......BBBB.",
+   ".BBBBBBWWBBBBBB.",
+   "BBBBBBBWWBBBBBBB",
+   "BBBKKBBWWBBKKBBB",
+   "BBBKKBWWWWBKKBBB",
+   "BBBBBWWWWWWBBBBB",
+   ".BBBWWWKKWWWBBB.",
+   ".BBBWWWWWWWWBBB.",
+   "..BBBBWWWWBBBB..",
+   "...BBWWWWWWBB...",
+   "...BWWWWWWWWB...",
+   "...BBWWWWWWBB...",
+   "...BBBBBBBBBB...",
+   "...BB.BB.BB.BB.."
+  ],
+  "look-right": [
+   "..B.............",
+   ".BBB........BBBB",
+   ".BBBB......BBBB.",
+   ".BBBBBBWWBBBBBB.",
+   "BBBBBBBWWBBBBBBB",
+   "BBBBKKBWWBBBKKBB",
+   "BBBBKKWWWWBBKKBB",
+   "BBBBBWWWWWWBBBBB",
+   ".BBBWWWKKWWWBBB.",
+   ".BBBWWWWWWWWBBB.",
+   "..BBBBWWWWBBBB..",
+   "...BBWWWWWWBB...",
+   "...BWWWWWWWWB...",
+   "...BBWWWWWWBB...",
+   "...BBBBBBBBBB...",
+   "...BB.BB.BB.BB.."
+  ],
+  "happy": [
+   "..B.............",
+   ".BBB........BBBB",
+   ".BBBB......BBBB.",
+   ".BBBBBBWWBBBBBB.",
+   "BBBBBBBWWBBBBBBB",
+   "BBBKBBBWWBBBKBBB",
+   "BBKBKBWWWWBKBKBB",
+   "BBBBBWWWWWWBBBBB",
+   ".BBBWWWKKWWWBBB.",
+   ".BBBWWWWWWWWBBB.",
+   "..BBBBWWWWBBBB..",
+   "...BBWWWWWWBB...",
+   "...BWWWWWWWWB...",
+   "...BBWWWWWWBB...",
+   "...BBBBBBBBBB...",
+   "...BB.BB.BB.BB.."
+  ]
+ },
+ "props": {
+  "frisbee": [
+   ".FFF.",
+   "FFFFF"
+  ]
+ }
+}

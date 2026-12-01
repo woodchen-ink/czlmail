@@ -13,7 +13,7 @@ export function NoteSearchResults({ entries, query, trash, selectedId, disabled,
   onOpen: (entry: NoteEntry) => void; onRestore: (entry: NoteEntry) => void;
 }) {
   useI18n();
-  if (!entries.length) return <p className="text-muted-foreground px-2 py-6 text-center text-sm">{trash ? t("回收站是空的") : t("没有找到匹配的笔记")}</p>;
+  if (!entries.length) return <p className="text-muted-foreground px-2 py-6 text-center text-sm">{trash ? t("回收站是空的") : t("没有找到匹配的笔记，换个关键词试试")}</p>;
   return <div className="flex flex-col gap-0.5">
     {entries.map((entry) => {
       const Icon = entry.directory ? Folder : entry.attachment ? Paperclip : FileText;

@@ -43,6 +43,7 @@ import { EmailList, type ListNav } from "@/components/email-list";
 import { EmailView } from "@/components/email-view";
 import { MailSidebar, UNIFIED_UNREAD } from "@/components/mail-sidebar";
 import { isMixedView, isUnreadOnlyView, smartIdOf, splitViewAccount, useSmartFolders } from "@/lib/smart-folders";
+import { MailEmptyState } from "@/components/mail-empty-state";
 import { MailSyncState } from "@/components/mail-sync-state";
 import { UpstreamState } from "@/components/upstream-status";
 import { upstreamOK } from "@/lib/upstream";
@@ -2032,7 +2033,9 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
                     <UpstreamState name={viewedAccount.name} info={viewedUpstream} />
                   ) : syncStatus && viewPending && !searching && (firstSyncRunning || syncStatus.error) ? (
                     <MailSyncState status={syncStatus} retrying={retryingSync} onRetry={retryFirstSync} />
-                  ) : undefined
+                  ) : (
+                    <MailEmptyState kind={currentKind} searching={searching} unreadOnly={unreadOnly} />
+                  )
                 }
                 hasMore={hasMore && !searching}
                 onSelect={selectEmail}

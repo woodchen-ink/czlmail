@@ -213,7 +213,7 @@ export function FiltersSection({ active }: { active: boolean }) {
           )}
           <Card className="gap-0 p-0">
             {rules.length === 0 ? (
-              <p className="text-muted-foreground py-8 text-center text-sm">{t("还没有过滤规则")}</p>
+              <p className="text-muted-foreground py-8 text-center text-sm">{t("还没有过滤规则。新建规则后，符合条件的新邮件会自动处理。")}</p>
             ) : (
               rules.map((r, i) => (
                 <div key={r.id || i} className={cn("flex items-center gap-3 px-4 py-2.5", i > 0 && "border-border border-t")}>

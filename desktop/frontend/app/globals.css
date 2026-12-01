@@ -260,3 +260,74 @@
   .mac-titlebar { display: none; }
   html.mac .mac-titlebar { display: flex; }
 }
+
+/* 试验 (exp/warm-ui 分支, 不合并): 暖灰中性色板, 只覆盖亮色模式的中性 token。
+   开关见 lib/ui-experiments.ts (?theme-warm=1 / 右下角试验面板); 品牌蓝、主按钮、强调与语义色不动。
+   取值按与冷灰相近的亮度挑: 页面/卡片 1.08:1、页面/侧栏 1.10:1, 弱化字色在各表面 ≥ 4.2:1。 */
+html.theme-warm:not(.dark) {
+  --background: #F6F6F4;
+  --card: #FFFFFF;
+  --popover: #FFFFFF;
+  --primary-foreground: #F6F6F4;
+  --secondary: #EDECE8;
+  --secondary-foreground: #2E2B27;
+  --muted: #E1DFDA;
+  --muted-foreground: #6B6761;
+  --accent-foreground: #F6F6F4;
+  --border: #DBD9D4;
+  --input: #DBD9D4;
+  --sidebar: #ECEBE7;
+  --sidebar-foreground: #2E2B27;
+  --sidebar-primary-foreground: #F6F6F4;
+  --sidebar-accent: #E1DFDA;
+  --sidebar-border: #DBD9D4;
+}
+
+/* 试验: 柔和进出场 (?motion-soft=1)。弹窗、菜单、浮层、Toast 的进场放慢到 200ms 并用减速曲线,
+   退场 140ms 加速曲线; 缩放 0.95 → 0.98、滑入 8px → 4px, 减少"弹出来"的硬切感。
+   不用回弹曲线; hover / 按下的交互反馈不在这里, 照旧极快。 */
+html.motion-soft :is(
+  [data-slot="dialog-content"], [data-slot="dialog-overlay"],
+  [data-slot="alert-dialog-content"], [data-slot="alert-dialog-overlay"],
+  [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"],
+  [data-slot="context-menu-content"], [data-slot="context-menu-sub-content"],
+  [data-slot="popover-content"], [data-slot="select-content"],
+  [data-slot="hover-card-content"], [data-slot="tooltip-content"]
+) {
+  --tw-duration: 200ms;
+  --tw-ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --tw-enter-scale: 0.98;
+  --tw-exit-scale: 0.98;
+  animation-duration: 200ms;
+  animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+}
+html.motion-soft :is(
+  [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"],
+  [data-slot="context-menu-content"], [data-slot="context-menu-sub-content"],
+  [data-slot="popover-content"], [data-slot="select-content"],
+  [data-slot="hover-card-content"], [data-slot="tooltip-content"]
+)[data-side] {
+  --tw-enter-translate-x: 0;
+  --tw-enter-translate-y: 0;
+}
+html.motion-soft :is([data-slot="dropdown-menu-content"], [data-slot="context-menu-content"], [data-slot="popover-content"], [data-slot="select-content"])[data-side="bottom"] { --tw-enter-translate-y: -4px; }
+html.motion-soft :is([data-slot="dropdown-menu-content"], [data-slot="context-menu-content"], [data-slot="popover-content"], [data-slot="select-content"])[data-side="top"] { --tw-enter-translate-y: 4px; }
+html.motion-soft :is(
+  [data-slot="dialog-content"], [data-slot="dialog-overlay"],
+  [data-slot="alert-dialog-content"], [data-slot="alert-dialog-overlay"],
+  [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"],
+  [data-slot="context-menu-content"], [data-slot="context-menu-sub-content"],
+  [data-slot="popover-content"], [data-slot="select-content"],
+  [data-slot="hover-card-content"], [data-slot="tooltip-content"]
+):is([data-closed], [data-state="closed"]) {
+  --tw-duration: 140ms;
+  --tw-ease: cubic-bezier(0.4, 0, 1, 1);
+  animation-duration: 140ms;
+  animation-timing-function: cubic-bezier(0.4, 0, 1, 1);
+}
+/* Toast: sonner 默认 400ms 线性偏 ease, 改成减速曲线, 进场位移从整条高度降到 40%。 */
+html.motion-soft [data-sonner-toast] {
+  transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+}
+html.motion-soft [data-sonner-toast][data-y-position="bottom"]:not([data-mounted="true"]) { --y: translateY(40%); }
+html.motion-soft [data-sonner-toast][data-y-position="top"]:not([data-mounted="true"]) { --y: translateY(-40%); }

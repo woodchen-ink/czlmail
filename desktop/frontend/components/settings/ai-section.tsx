@@ -112,7 +112,7 @@ export function AISection({ active }: { active: boolean }) {
     try {
       if (key.trim() || cfg) await save(undefined);
       const reply = await api.testAI();
-      setTestResult(reply || t("连接成功"));
+      setTestResult(reply || t("连接正常，可以开始使用了"));
     } catch (err) {
       toast.error(errorMessage(err));
     } finally {

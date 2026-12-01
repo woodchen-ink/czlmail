@@ -367,7 +367,7 @@ export function SettingsShell({ active, onSignedOut }: { active: boolean; onSign
         </div>
         {hits && (
           <div id="settings-search-results" className="flex flex-col gap-0.5">
-            {hits.length === 0 && <p className="text-muted-foreground px-2 py-4 text-center text-sm">{t("没有匹配的设置")}</p>}
+            {hits.length === 0 && <p className="text-muted-foreground px-2 py-4 text-center text-sm">{t("没有找到相关设置，换个说法试试")}</p>}
             {hits.map((hit, i) => (
               <button
                 key={hit.key}
@@ -542,7 +542,7 @@ function PrivacySection({ active }: { active: boolean }) {
         </div>
         {senders.length > 8 && <Input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder={t("在 {0} 个地址中筛选", senders.length)} />}
         {shown.length === 0 ? (
-          <p className="text-muted-foreground py-4 text-center text-sm">{senders.length ? t("没有匹配的地址") : t("还没有信任的发件人")}</p>
+          <p className="text-muted-foreground py-4 text-center text-sm">{senders.length ? t("没有匹配的地址") : t("还没有信任的发件人。打开邮件时选择「始终信任此发件人」，就会记在这里。")}</p>
         ) : (
           <ul className="border-border max-h-96 overflow-y-auto rounded-md border">
             {shown.map((addr, i) => (
@@ -634,7 +634,7 @@ function TemplateSection({ active }: { active: boolean }) {
 
       {templates.length === 0 ? (
         <Card>
-          <p className="text-muted-foreground py-6 text-center text-sm">{t("还没有模板")}</p>
+          <p className="text-muted-foreground py-6 text-center text-sm">{t("还没有模板。常用的内容存成模板后，写信时可以直接插入。")}</p>
         </Card>
       ) : (
         <Card className="gap-0 p-0">
@@ -953,7 +953,7 @@ function AboutSection({ active }: { active: boolean }) {
     try {
       const res = await api.checkForUpdate();
       setInfo(res);
-      if (!res.available) toast.success(res.release ? t("已是最新版本") : t("暂无发布版本"));
+      if (!res.available) toast.success(res.release ? t("已是最新版本") : t("还没有发布版本"));
     } catch (err) {
       toast.error(errorMessage(err));
     } finally {
