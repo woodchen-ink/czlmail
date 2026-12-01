@@ -82,6 +82,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
+import { SELECTED_NAV, SELECTED_ROW } from "@/lib/selection";
 import {
   Events,
   api,
@@ -668,7 +669,7 @@ export function FilesShell({ active }: { active: boolean }) {
                         className={cn(
                           "group border-border relative flex cursor-default flex-col items-center gap-2 rounded-md border px-2 pt-5 pb-3 text-center text-sm",
                           "hover:bg-secondary focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none",
-                          isSel && "bg-muted border-accent",
+                          isSel && SELECTED_ROW,
                         )}
                       >
                         <span
@@ -727,7 +728,7 @@ export function FilesShell({ active }: { active: boolean }) {
                       className={cn(
                         "border-border grid cursor-default grid-cols-[40px_minmax(0,1fr)_40px] @lg:grid-cols-[40px_minmax(0,1fr)_110px_170px_40px] items-center border-b px-2 py-2 text-sm",
                         "hover:bg-secondary focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none",
-                        selected.has(n.id) && "bg-muted",
+                        selected.has(n.id) && SELECTED_ROW,
                       )}
                     >
                       <Checkbox
@@ -952,7 +953,7 @@ function ToolBtn({
       onClick={onClick}
       className={cn(
         "size-8 [&_svg]:size-4",
-        active && "bg-muted text-foreground",
+        active && SELECTED_NAV,
       )}
     >
       {children}

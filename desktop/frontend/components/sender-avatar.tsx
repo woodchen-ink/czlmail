@@ -14,6 +14,7 @@ import {
   subscribeAvatarCache,
   whenVisible,
 } from "@/lib/avatar-cache";
+import { avatarColorStyle } from "@/lib/avatar-color";
 import { initials } from "@/lib/format";
 
 interface Props {
@@ -74,9 +75,10 @@ export function SenderAvatar({ email, name, className }: Props) {
     <span
       ref={ref}
       className={cn(
-        "bg-muted text-muted-foreground relative inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full text-xs font-medium select-none",
+        "relative inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full text-xs font-medium select-none",
         className,
       )}
+      style={avatarColorStyle(key || name || "")}
       aria-hidden
     >
       {label}

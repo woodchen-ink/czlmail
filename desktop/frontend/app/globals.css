@@ -17,6 +17,8 @@
   --color-folder-trash: var(--folder-trash);
   --color-brand-from: var(--brand-from);
   --color-brand-to: var(--brand-to);
+  --color-brand-soft: var(--brand-soft);
+  --color-brand-strong: var(--brand-strong);
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   /* 只用设备本地字体, 不引网络字体; 末尾保留通用族, 防止整栈落空时退回衬线体。 */
@@ -90,6 +92,9 @@
   /* 品牌渐变, 仅用于 logo / 核心标题 / 激活指示条, 禁止大面积铺 */
   --brand-from: #1D2088;
   --brand-to: #2EA7E0;
+  /* 选中态 (列表选中行、侧栏 / 导航当前项): 品牌浅底 + 品牌深字, 与中性的 hover 底分开。 */
+  --brand-soft: #E0F1FA;
+  --brand-strong: #0B6A99;
   /* 亮色邮件正文的纸面色。两个主题下都是白色: 多数邮件按白底设计。 */
   --paper: #FFFFFF;
   /* 未读角标。整体低饱和, 只有这里用醒目的红: 它的作用就是在别的模块里也能一眼看到。 */
@@ -118,6 +123,20 @@
   --account-violet: var(--event-4);
   --account-red: var(--event-5);
   --account-gray: var(--folder-trash);
+  /* 发件人头像 (没有真实头像时): 按地址哈希取 1-6 (lib/avatar-color.ts), 色相取自 --event-*。
+     亮色是浅底深字; 暗色在 .dark 里改成深底亮字, 不出现浅色亮块。 */
+  --avatar-1: color-mix(in oklab, var(--event-1) 16%, #FFFFFF);
+  --avatar-2: color-mix(in oklab, var(--event-2) 16%, #FFFFFF);
+  --avatar-3: color-mix(in oklab, var(--event-3) 16%, #FFFFFF);
+  --avatar-4: color-mix(in oklab, var(--event-4) 16%, #FFFFFF);
+  --avatar-5: color-mix(in oklab, var(--event-5) 16%, #FFFFFF);
+  --avatar-6: color-mix(in oklab, var(--event-6) 16%, #FFFFFF);
+  --avatar-1-foreground: color-mix(in oklab, var(--event-1) 80%, #000000);
+  --avatar-2-foreground: color-mix(in oklab, var(--event-2) 72%, #000000);
+  --avatar-3-foreground: color-mix(in oklab, var(--event-3) 68%, #000000);
+  --avatar-4-foreground: color-mix(in oklab, var(--event-4) 80%, #000000);
+  --avatar-5-foreground: color-mix(in oklab, var(--event-5) 78%, #000000);
+  --avatar-6-foreground: color-mix(in oklab, var(--event-6) 72%, #000000);
   --radius: 0.5rem;
   --sidebar: #E7ECF2;
   --sidebar-foreground: #2A313A;
@@ -155,6 +174,8 @@
   --chart-5: #2B3B57;
   --brand-from: #1D2088;
   --brand-to: #2EA7E0;
+  --brand-soft: #16354A;
+  --brand-strong: #8CD0F2;
   --paper: #FFFFFF;
   --unread: #D9534A;
   --unread-foreground: #FFFFFF;
@@ -171,6 +192,18 @@
   --event-4: #A898D6;
   --event-5: #D48C93;
   --event-6: #74B3D0;
+  --avatar-1: color-mix(in oklab, var(--event-1) 24%, #10141C);
+  --avatar-2: color-mix(in oklab, var(--event-2) 24%, #10141C);
+  --avatar-3: color-mix(in oklab, var(--event-3) 24%, #10141C);
+  --avatar-4: color-mix(in oklab, var(--event-4) 24%, #10141C);
+  --avatar-5: color-mix(in oklab, var(--event-5) 24%, #10141C);
+  --avatar-6: color-mix(in oklab, var(--event-6) 24%, #10141C);
+  --avatar-1-foreground: var(--event-1);
+  --avatar-2-foreground: var(--event-2);
+  --avatar-3-foreground: var(--event-3);
+  --avatar-4-foreground: var(--event-4);
+  --avatar-5-foreground: var(--event-5);
+  --avatar-6-foreground: var(--event-6);
   --sidebar: #171C25;
   --sidebar-foreground: #D5DCE5;
   --sidebar-primary: #2A367A;
@@ -261,26 +294,27 @@
   html.mac .mac-titlebar { display: flex; }
 }
 
-/* 试验 (exp/warm-ui 分支, 不合并): 暖灰中性色板, 只覆盖亮色模式的中性 token。
-   开关见 lib/ui-experiments.ts (?theme-warm=1 / 右下角试验面板); 品牌蓝、主按钮、强调与语义色不动。
-   取值按与冷灰相近的亮度挑: 页面/卡片 1.08:1、页面/侧栏 1.10:1, 弱化字色在各表面 ≥ 4.2:1。 */
+/* 试验 (exp/warm-ui 分支, 不合并): 暖灰中性色板, 只覆盖亮色模式。开关见 lib/ui-experiments.ts。
+   暖味只留在页面底, 色相比第一轮收一半; 下沉面 (侧栏) 是纯中性灰; 中间调 (hover、secondary、muted、边框) 回到近纯中性,
+   第一轮整体暖化后这些比页面深一两档的灰发黄发旧。页面/卡片 1.08:1、页面/侧栏 1.10:1, 弱化字色在各表面 ≥ 4.1:1。 */
 html.theme-warm:not(.dark) {
-  --background: #F6F6F4;
+  --background: #F6F6F5;
   --card: #FFFFFF;
   --popover: #FFFFFF;
-  --primary-foreground: #F6F6F4;
-  --secondary: #EDECE8;
-  --secondary-foreground: #2E2B27;
-  --muted: #E1DFDA;
-  --muted-foreground: #6B6761;
-  --accent-foreground: #F6F6F4;
-  --border: #DBD9D4;
-  --input: #DBD9D4;
-  --sidebar: #ECEBE7;
-  --sidebar-foreground: #2E2B27;
-  --sidebar-primary-foreground: #F6F6F4;
-  --sidebar-accent: #E1DFDA;
-  --sidebar-border: #DBD9D4;
+  --primary-foreground: #F6F6F5;
+  --secondary: #EDEDEC;
+  --secondary-foreground: #2D2D2E;
+  --muted: #E1E1E0;
+  --muted-foreground: #6A6A6B;
+  --accent-foreground: #F6F6F5;
+  --border: #DBDBDA;
+  --input: #DBDBDA;
+  /* 下沉面 (图标栏、文件夹栏) 用纯中性灰: 比页面底深一档, 同样的暖色相在这个明度下发黄。与页面底 1.09:1。 */
+  --sidebar: #ECECEC;
+  --sidebar-foreground: #2D2D2E;
+  --sidebar-primary-foreground: #F6F6F5;
+  --sidebar-accent: #E1E1E0;
+  --sidebar-border: #DBDBDA;
 }
 
 /* 试验: 柔和进出场 (?motion-soft=1)。弹窗、菜单、浮层、Toast 的进场放慢到 200ms 并用减速曲线,

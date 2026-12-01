@@ -13,6 +13,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { shortDate } from "@/lib/date";
 import type { Calendar, EmailSummary, TaskItem } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { SELECTED_ROW } from "@/lib/selection";
 
 export interface TaskActions {
   calendars: Calendar[];
@@ -136,7 +137,7 @@ function TaskGroup({
           return (
             <li
               key={`${task.accountId}/${task.id}`}
-              className={cn("hover:bg-secondary flex cursor-default items-center gap-3 px-4 py-2", selected && "bg-muted")}
+              className={cn("hover:bg-secondary flex cursor-default items-center gap-3 px-4 py-2", selected && SELECTED_ROW)}
               onClick={() => onOpen(task)}
             >
               <span onClick={(e) => e.stopPropagation()} className="flex">

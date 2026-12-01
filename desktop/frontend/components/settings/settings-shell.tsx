@@ -59,6 +59,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { cn } from "@/lib/utils";
+import { SELECTED_NAV } from "@/lib/selection";
 import { canSelfUpdate, isNative, nativePlatform } from "@/lib/native-bridge";
 import { useCompact } from "@/lib/use-compact";
 import { useEdgeSwipe } from "@/lib/use-edge-swipe";
@@ -306,7 +307,7 @@ export function SettingsShell({ active, onSignedOut }: { active: boolean; onSign
     cn(
       "flex items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm transition-colors",
       "hover:bg-secondary focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none",
-      selected && "bg-muted font-medium",
+      selected && cn(SELECTED_NAV, "font-medium"),
     );
 
   return (

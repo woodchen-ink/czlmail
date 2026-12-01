@@ -27,6 +27,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { AttachmentChips, OtpChip } from "@/components/email-chips";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
+import { SELECTED_ROW } from "@/lib/selection";
 import { displayAddressList, listDate } from "@/lib/format";
 import { api, type EmailSummary } from "@/lib/api";
 import { emailKey } from "@/lib/email-key";
@@ -428,7 +429,7 @@ export function EmailList({
                   className={cn(
                     "group border-border relative flex w-full cursor-default gap-2 border-b px-3 py-2.5 text-left transition-colors",
                     "hover:bg-secondary focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none",
-                    ((highlightSelected && key === selectedKey) || isChecked) && "bg-muted",
+                    ((highlightSelected && key === selectedKey) || isChecked) && SELECTED_ROW,
                     childSelected && "bg-secondary",
                     dragging.has(key) && "opacity-40",
                   )}
@@ -626,7 +627,6 @@ export function EmailList({
                         <ThreadRail
                           first={i === 0}
                           last={i === members.length - 1}
-                          selected={highlightSelected && emailKey(m) === selectedKey}
                           inset={multi}
                         />
                         {/* 与会话行一样可以右键、加星标、删除; 行里有按钮, 所以外层不能是 button。 */}
@@ -653,7 +653,7 @@ export function EmailList({
                               multi ? "pl-[68px]" : "pl-12",
                               "focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none",
                               highlightSelected && emailKey(m) === selectedKey
-                                ? "bg-muted"
+                                ? SELECTED_ROW
                                 : "hover:bg-secondary",
                               dragging.has(emailKey(m)) && "opacity-40",
                             )}
@@ -752,12 +752,10 @@ export function EmailList({
 function ThreadRail({
   first,
   last,
-  selected,
   inset,
 }: {
   first: boolean;
   last: boolean;
-  selected: boolean;
   inset: boolean;
 }) {
   return (
@@ -772,15 +770,6 @@ function ThreadRail({
           last ? "bottom-1/2" : "bottom-0",
         )}
       />
-      {selected && (
-        <span
-          aria-hidden
-          className={cn(
-            "bg-accent pointer-events-none absolute top-1 bottom-1 w-[3px] rounded-full",
-            inset ? "left-[49px]" : "left-[29px]",
-          )}
-        />
-      )}
     </>
   );
 }

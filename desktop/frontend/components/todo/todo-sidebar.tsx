@@ -17,6 +17,7 @@ import {
 } from "@/components/ui/context-menu";
 import type { Account, Calendar } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { SELECTED_NAV } from "@/lib/selection";
 
 /**
  * 待办的侧栏: 全部 / 旗标邮件 / 各清单 (按账号分组)。清单就是日历, 在这里新建、改名、删除与日历模块里是同一个对象。
@@ -154,7 +155,7 @@ function SidebarItem({
       className={cn(
         "flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm transition-colors",
         "hover:bg-secondary focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none",
-        active && "bg-muted font-medium",
+        active && cn(SELECTED_NAV, "font-medium"),
       )}
     >
       {Icon ? (

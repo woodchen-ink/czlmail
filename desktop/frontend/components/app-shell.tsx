@@ -26,6 +26,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { UnreadBadge } from "@/components/unread-badge";
 import { useCompact } from "@/lib/use-compact";
 import { cn } from "@/lib/utils";
+import { SELECTED_NAV } from "@/lib/selection";
 import { toast } from "sonner";
 
 import { anyAccountSupports, useAccounts, type Feature } from "@/lib/account-features";
@@ -298,13 +299,9 @@ function RailButton({
           className={cn(
             "text-muted-foreground relative flex size-10 items-center justify-center rounded-md transition-colors",
             "hover:bg-secondary hover:text-foreground focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none",
-            active && "bg-muted text-foreground",
+            active && SELECTED_NAV,
           )}
         >
-          {/* 激活指示条用品牌渐变，这是规范允许的少数品牌点缀之一。 */}
-          {active && (
-            <span className="from-brand-from to-brand-to absolute top-2 bottom-2 -left-2 w-0.5 rounded-full bg-linear-to-b" />
-          )}
           <Icon className="size-5" />
           {count > 0 ? (
             <UnreadBadge count={count} className="ring-sidebar absolute top-0.5 right-0.5 ring-2" />
@@ -393,7 +390,7 @@ function BottomNav({
               <DropdownMenuItem
                 key={item.id}
                 onSelect={() => onSelect(item.id)}
-                className={cn("gap-3 py-2.5", module === item.id && "bg-muted")}
+                className={cn("gap-3 py-2.5", module === item.id && SELECTED_NAV)}
               >
                 <Icon className="size-4" />
                 <span className="flex-1">{item.label}</span>

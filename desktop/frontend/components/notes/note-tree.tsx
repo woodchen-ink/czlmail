@@ -4,6 +4,7 @@ import { useEffect, useState, type DragEvent } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
+import { SELECTED_NAV } from "@/lib/selection";
 import { t } from "@/lib/i18n";
 import { useI18n } from "@/components/locale-provider";
 import { errorMessage } from "@/lib/api";
@@ -109,7 +110,7 @@ function NoteTreeBranch({ vaultId, parentId, ancestors, tick, selectedId, disabl
         onDragLeave={drag.leave}
         onDrop={(event) => { if (entry.directory) { if (canDropNote(drag.entry, vaultId, entry.id, [...ancestors, entry.id], !!disabled)) expand(entry, true); drag.drop(event, entry.id, [...ancestors, entry.id]); } else { event.preventDefault(); event.stopPropagation(); drag.end(); } }}
         onClick={() => { if (entry.directory) { expand(entry, !expanded.has(entry.id)); onFolder(entry); } else onOpen(entry); }}
-        className={cn("text-muted-foreground hover:bg-secondary hover:text-foreground focus-visible:ring-ring flex min-h-9 w-full items-center gap-2 rounded-md px-1.5 py-1.5 text-left text-sm focus-visible:ring-2 focus-visible:outline-none", selectedId === entry.id && "bg-muted text-foreground font-medium", drag.target === entry.id && "bg-accent ring-ring ring-2 ring-inset")}>
+        className={cn("text-muted-foreground hover:bg-secondary hover:text-foreground focus-visible:ring-ring flex min-h-9 w-full items-center gap-2 rounded-md px-1.5 py-1.5 text-left text-sm focus-visible:ring-2 focus-visible:outline-none", selectedId === entry.id && cn(SELECTED_NAV, "font-medium"), drag.target === entry.id && "bg-accent ring-ring ring-2 ring-inset")}>
         {entry.directory
           ? expanded.has(entry.id) ? <ChevronDown aria-hidden className="size-4 shrink-0 opacity-60" /> : <ChevronRight aria-hidden className="size-4 shrink-0 opacity-60" />
           : <span className="size-4 shrink-0" aria-hidden />}

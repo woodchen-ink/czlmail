@@ -66,6 +66,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
+import { SELECTED_NAV, SELECTED_ROW } from "@/lib/selection";
 import {
   Events,
   api,
@@ -517,7 +518,7 @@ export function ContactsShell({ active }: { active: boolean }) {
                     className={cn(
                       "border-border flex w-full cursor-default items-center gap-2 border-b px-3 py-2 text-left",
                       "hover:bg-secondary focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none",
-                      (isSelected || isChecked) && "bg-muted",
+                      (isSelected || isChecked) && SELECTED_ROW,
                     )}
                   >
                     {checked.size > 0 && (
@@ -821,7 +822,7 @@ function SidebarItem({
       className={cn(
         "flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm transition-colors",
         "hover:bg-secondary focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none",
-        active && "bg-muted font-medium",
+        active && cn(SELECTED_NAV, "font-medium"),
       )}
     >
       <Icon className="text-muted-foreground size-4 shrink-0" />
