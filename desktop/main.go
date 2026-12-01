@@ -10,6 +10,7 @@ import (
 	"slices"
 
 	"github.com/wailsapp/wails/v2"
+	"github.com/wailsapp/wails/v2/pkg/logger"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
 	"github.com/wailsapp/wails/v2/pkg/options/mac"
@@ -89,6 +90,10 @@ func main() {
 		},
 
 		Bind: []any{app},
+
+		// Wails 自己的日志 (WebView2 渲染进程崩溃等) 进 czlmail.log, 崩溃后自动重载。见 wails_log.go。
+		Logger:             &wailsLogger{app: app},
+		LogLevelProduction: logger.WARNING,
 
 		Windows: &windows.Options{
 			// 邮件正文是任意来源的 HTML, 窗口本身不做背景半透明,
