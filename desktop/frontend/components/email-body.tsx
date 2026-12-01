@@ -78,6 +78,22 @@ function rememberHeight(key: string, h: number) {
   if (heights.size > MAX_HEIGHTS) heights.delete(heights.keys().next().value!);
 }
 
+/** 同一版式(文档 + 正文栏宽 + 缩放)里 iframe 宽度的变化: 只加宽、最多加宽几次。 */
+type WidthRun = { key: string; width: number; grows: number };
+const MAX_WIDTH_GROWS = 3;
+
+/**
+ * 正文比阅读栏宽时 iframe 跟着加宽, 而加宽会改变邮件自己的视口: 响应式邮件(FedEx 追踪通知)
+ * 窄时是手机版、比阅读栏宽, 加宽到 600px 以上切成桌面版、缩小后又放得下, 再缩回去又是手机版……
+ * 正文在两种版式之间来回闪。同一版式里只加宽不缩回(停在放得下的那个宽度), 加宽次数也有上限,
+ * 防止跟着视口一起变宽的内容(vw)无限撑大; 换文档、正文栏宽或缩放时重新计算。
+ */
+function nextContentWidth(run: WidthRun, key: string, want: number): WidthRun {
+  if (run.key !== key) return { key, width: want, grows: want ? 1 : 0 };
+  if (want <= run.width || run.grows >= MAX_WIDTH_GROWS) return run;
+  return { key, width: want, grows: run.grows + 1 };
+}
+
 function isEditable(target: EventTarget | null): boolean {
   const el = target instanceof HTMLElement ? target : null;
   return !!el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
@@ -130,6 +146,9 @@ export function EmailBody({
   }, [heightKey]);
   // 正文实际需要的宽度; 不比阅读栏宽时为 0, iframe 跟着容器宽。
   const [contentWidth, setContentWidth] = useState(0);
+  // 见 nextContentWidth; docRunRef 每换一次文档加一, 作为版式的一部分。
+  const widthRunRef = useRef<WidthRun>({ key: "", width: 0, grows: 0 });
+  const docRunRef = useRef(0);
   const rootRef = useRef<HTMLDivElement>(null);
   // 正文文字折行的宽度(阅读栏里的正文栏)。
   const viewRef = useRef(0);
@@ -285,6 +304,7 @@ export function EmailBody({
   useEffect(() => {
     readyRef.current = false;
     pendingRef.current = null;
+    docRunRef.current++;
   }, [doc]);
 
   useEffect(() => {
@@ -353,7 +373,10 @@ export function EmailBody({
         if (heightKeyRef.current) rememberHeight(heightKeyRef.current, h);
         if (typeof msg.width === "number") {
           const view = viewRef.current;
-          setContentWidth(view && msg.width > view + 1 ? Math.min(Math.ceil(msg.width), 20000) : 0);
+          const want = view && msg.width > view + 1 ? Math.min(Math.ceil(msg.width), 20000) : 0;
+          const key = `${docRunRef.current}|${view}|${wideRef2.current}|${zoomRef.current}`;
+          widthRunRef.current = nextContentWidth(widthRunRef.current, key, want);
+          setContentWidth(widthRunRef.current.width);
         }
       }
     }
@@ -878,6 +901,9 @@ function htmlDocument(
 <style nonce="${nonce}">
   :root { color-scheme: ${c.scheme}; }
   html, body { margin: 0; padding: 0; background: transparent; }
+  /* 关掉 iOS 的文字自动放大: 桥接脚本把宽版式缩小后它会放大其中的字, 字号一变又触发重新缩放,
+     两者来回切换, 正文一直闪(FedEx 追踪通知)。邮件自己多半写在 <body style> 上, 清洗时随 body 丢掉了。 */
+  html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   body {
     font: 14px/1.5 system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
     color: ${c.text};
@@ -908,6 +934,7 @@ function plainTextDocument(text: string, nonce: string, mode: "light" | "dark"):
 <style nonce="${nonce}">
   :root { color-scheme: ${c.scheme}; }
   html, body { margin: 0; padding: 0; background: transparent; }
+  html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   pre {
     margin: 0;
     font: 14px/1.7 ui-monospace, "Cascadia Code", Menlo, monospace;

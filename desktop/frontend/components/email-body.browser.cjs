@@ -15,8 +15,9 @@ assert.ok(chrome, "Set CHROME_BIN to a Chromium executable");
 // Use the production document generator without starting the React/Wails app.
 const source = fs.readFileSync(process.env.EMAIL_BODY_SOURCE || path.join(__dirname, "email-body.tsx"), "utf8");
 const ast = ts.createSourceFile("email-body.tsx", source, ts.ScriptTarget.Latest, true);
-const names = new Set(["htmlDocument", "bridgeScript", "contentSecurityPolicy", "palette"]);
-const helpers = ast.statements.filter((node) => ts.isFunctionDeclaration(node) && names.has(node.name?.text));
+const names = new Set(["htmlDocument", "bridgeScript", "contentSecurityPolicy", "palette", "nextContentWidth", "MAX_WIDTH_GROWS"]);
+const helpers = ast.statements.filter((node) => (ts.isFunctionDeclaration(node) && names.has(node.name?.text)) ||
+  (ts.isVariableStatement(node) && node.declarationList.declarations.some((d) => names.has(d.name.getText(ast)))));
 const compile = (code) => ts.transpileModule(code, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 const json = (value) => JSON.stringify(value).replaceAll("<", "\\u003c");
 
@@ -56,6 +57,12 @@ const outlookMail = `<html><head><style><!--
 p.MsoNormal, li.MsoNormal {margin:0cm; font-size:11.0pt; font-family:"Calibri",sans-serif;}
 --></style></head><body lang="CS"><div class="WordSection1"><p class="MsoNormal">Dobrý den,<o:p></o:p></p>
 <p class="MsoNormal"><o:p>&nbsp;</o:p></p><p class="MsoNormal">děkuji.<o:p></o:p></p></div></body></html>`;
+
+// iOS 文字自动放大与桥接脚本的缩放来回切换, 正文会一直闪; 文档必须自己关掉它。
+for (const doc of ["htmlDocument", "plainTextDocument"]) {
+  const fn = ast.statements.find((node) => ts.isFunctionDeclaration(node) && node.name?.text === doc);
+  assert.match(fn.getText(ast), /html \{ -webkit-text-size-adjust: 100%; text-size-adjust: 100%; \}/, doc);
+}
 
 async function main() {
   const fixture = process.argv[2];
@@ -134,9 +141,32 @@ async function main() {
             return Math.round(r.width) + 'x' + Math.round(r.height) + (loaded ? '' : ' broken') + (img.title ? ' ' + img.title : '');
           })];
           bf.remove();
+          // 跟着视口变宽的正文(vw): 父页面按上报的宽度加宽 iframe, 加宽又让正文更宽。
+          // 加宽次数有上限, 不能一路撑到上限 20000 (iPhone 上表现为正文一直闪)。
+          const gf = document.createElement('iframe');
+          gf.setAttribute('sandbox', 'allow-scripts');
+          gf.style.width = '360px';
+          gf.style.height = '400px';
+          let run = { key: '', width: 0, grows: 0 }, widths = [];
+          const onGrow = (event) => {
+            if (event.source !== gf.contentWindow) return;
+            if (event.data.type === 'ready') gf.contentWindow.postMessage({ type: 'czl-view', width: 360, text: 360 }, '*');
+            if (event.data.type !== 'height') return;
+            run = nextContentWidth(run, 'k', event.data.width > 361 ? Math.ceil(event.data.width) : 0);
+            gf.style.width = (run.width || 360) + 'px';
+            widths.push(run.width);
+          };
+          window.addEventListener('message', onGrow);
+          gf.srcdoc = htmlDocument('<div style="width:calc(100vw + 200px);font-size:14px">wide text that cannot be shrunk below a readable size</div>', 'regression', false, 'light');
+          document.body.append(gf);
+          await settle();
+          await settle();
+          window.removeEventListener('message', onGrow);
+          gf.remove();
+          const growth = [...new Set(widths.filter(Boolean))];
           // Outlook (Word) 把样式表包在 <!-- --> 里: 清洗后规则要留下, 否则 MsoNormal 段落都多出 1em 间距。
           const outlook = sanitizeEmailHtml(${json(outlookMail)}, false).html;
-          await fetch('/result', { method: 'POST', body: JSON.stringify({ heights, images, outlook, blockedImages }) });
+          await fetch('/result', { method: 'POST', body: JSON.stringify({ heights, images, outlook, blockedImages, growth }) });
         })();
       </script>`);
     }
@@ -147,7 +177,7 @@ async function main() {
     `--user-data-dir=${dir}`, `http://127.0.0.1:${server.address().port}`], { stdio: "ignore" });
   let timer;
   try {
-    const { heights, images, outlook, blockedImages } = await Promise.race([result, new Promise((_, reject) => {
+    const { heights, images, outlook, blockedImages, growth } = await Promise.race([result, new Promise((_, reject) => {
       timer = setTimeout(() => reject(new Error("Timed out waiting for Chromium")), 12000);
       child.once("error", reject);
     })]);
@@ -157,12 +187,14 @@ async function main() {
       assert.deepEqual(heights, [600, 750, 600]);
       assert.deepEqual(images, imageCases.map(([name, , , sizes]) => [name, sizes]));
       assert.deepEqual(blockedImages, [blockedSizes.length, ...blockedSizes]);
+      assert.ok(growth.length >= 1 && growth.length <= 3, "iframe kept widening: " + JSON.stringify(growth));
     }
     assert.match(outlook, /p\.MsoNormal[^{]*\{[^}]*margin:\s*0cm/, "Outlook style rules were dropped");
     assert.doesNotMatch(outlook, /<!--|-->/);
     console.log("Email body heights (normal, enlarged, restored):", heights.join(", "));
     for (const [name, sizes] of images) console.log(`Images (${name}):`, sizes.join(", "));
     if (blockedImages) console.log("Blocked images:", blockedImages.join(", "));
+    if (growth) console.log("Viewport-driven widths:", growth.join(", "));
   } finally {
     clearTimeout(timer);
     server.close();
