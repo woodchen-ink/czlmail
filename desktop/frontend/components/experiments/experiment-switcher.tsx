@@ -1,14 +1,14 @@
 "use client";
 
 // 试验对比面板 (exp/warm-ui 分支专用, 不合并): Wails 窗口没有地址栏, 用它在同一页面来回切换。
-// 快捷键 Ctrl+Alt+W 暖灰、Ctrl+Alt+M 柔和动效、Ctrl+Alt+E 显示 / 隐藏面板。
+// 快捷键 Ctrl+Alt+M 柔和动效、Ctrl+Alt+E 显示 / 隐藏面板。
 
 import { useEffect, useState } from "react";
 
 import { isExperimentOn, setExperiment, UI_EXPERIMENTS, type UiExperiment } from "@/lib/ui-experiments";
 import { cn } from "@/lib/utils";
 
-const HOTKEYS: Record<string, UiExperiment> = { w: "theme-warm", m: "motion-soft" };
+const HOTKEYS: Record<string, UiExperiment> = { m: "motion-soft" };
 
 export function ExperimentSwitcher() {
   const [state, setState] = useState<Record<UiExperiment, boolean> | null>(null);

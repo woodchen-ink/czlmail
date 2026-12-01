@@ -1,9 +1,9 @@
-// 试验开关 (exp/warm-ui 分支, 不合并 main): 暖灰色板与柔和进出场, 供同一页面来回对比。
-// URL 参数 ?theme-warm=1|0、?motion-soft=1|0 优先并写入 localStorage; 之后靠 localStorage 记住。
-// 开关以 <html> 上的 class 生效 (globals.css 的 html.theme-warm / html.motion-soft)。
+// 试验开关 (exp/warm-ui 分支, 不合并 main): 柔和进出场, 供同一页面来回对比。
+// 暖灰 / 冷灰已改成正式设置 (设置 → 外观 → 界面配色, lib/theme.ts)。
+// URL 参数 ?motion-soft=1|0 优先并写入 localStorage; 之后靠 localStorage 记住。
+// 开关以 <html> 上的 class 生效 (globals.css 的 html.motion-soft)。
 
 export const UI_EXPERIMENTS = [
-  { key: "theme-warm", label: "暖灰" },
   { key: "motion-soft", label: "柔和动效" },
 ] as const;
 

@@ -294,7 +294,7 @@
   html.mac .mac-titlebar { display: flex; }
 }
 
-/* 试验 (exp/warm-ui 分支, 不合并): 暖灰中性色板, 只覆盖亮色模式。开关见 lib/ui-experiments.ts。
+/* 暖灰中性色板 (默认), 只覆盖亮色模式; 设置 → 外观 → 界面配色可换回冷灰 (lib/theme.ts 的 palette)。
    暖味只留在页面底, 色相比第一轮收一半; 下沉面 (侧栏) 是纯中性灰; 中间调 (hover、secondary、muted、边框) 回到近纯中性,
    第一轮整体暖化后这些比页面深一两档的灰发黄发旧。页面/卡片 1.08:1、页面/侧栏 1.10:1, 弱化字色在各表面 ≥ 4.1:1。 */
 html.theme-warm:not(.dark) {

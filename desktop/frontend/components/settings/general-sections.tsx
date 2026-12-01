@@ -14,7 +14,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { OptionSelect } from "@/components/option-select";
 import { Card, Divider, Row, SectionTitle, useSettings } from "@/components/settings/ui";
 import { api, errorMessage, type Account, type IntegrationStatus } from "@/lib/api";
-import { useAppearance, type ThemePreference } from "@/lib/theme";
+import { useAppearance, type PalettePreference, type ThemePreference } from "@/lib/theme";
 import { isNative } from "@/lib/native-bridge";
 import { clearAvatarCache } from "@/lib/avatar-cache";
 import { primaryPersonal, useAccounts as useAllAccounts } from "@/lib/account-features";
@@ -25,7 +25,7 @@ import { czechLayoutSetting, setCzechLayout, type CzechLayoutSetting } from "@/l
 
 export function AppearanceSection({ active }: { active: boolean }) {
   useI18n();
-  const { theme, setTheme, bodyAppearance, setBodyAppearance } = useAppearance();
+  const { theme, setTheme, bodyAppearance, setBodyAppearance, palette, setPalette } = useAppearance();
   const { settings, save } = useSettings(active);
 
   return (
@@ -47,6 +47,13 @@ export function AppearanceSection({ active }: { active: boolean }) {
             <ToggleGroupItem value="dark" aria-label={t("暗色")}>
               <Moon className="size-4" />
             </ToggleGroupItem>
+          </ToggleGroup>
+        </Row>
+        <Divider />
+        <Row title={t("界面配色")} desc={t("暖灰更柔和，冷灰是之前的配色；只影响亮色主题")}>
+          <ToggleGroup type="single" variant="outline" size="sm" value={palette} onValueChange={(v) => v && setPalette(v as PalettePreference)}>
+            <ToggleGroupItem value="warm" className="px-3">{t("暖灰")}</ToggleGroupItem>
+            <ToggleGroupItem value="cool" className="px-3">{t("冷灰")}</ToggleGroupItem>
           </ToggleGroup>
         </Row>
         <Divider />
