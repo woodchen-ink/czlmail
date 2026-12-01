@@ -145,7 +145,7 @@ function UnreadFoldersForm({ accounts, mailboxesByAccount, value, onClose }: Pro
                     return (
                       <label
                         key={box.id}
-                        className="hover:bg-secondary/60 flex min-w-0 items-center gap-2 rounded-sm py-0.5 pr-1 text-sm"
+                        className="hover:bg-muted/60 flex min-w-0 items-center gap-2 rounded-sm py-0.5 pr-1 text-sm"
                         style={{ paddingLeft: `${box.depth * 1.25 + 0.25}rem` }}
                       >
                         <Checkbox checked={inUnread(draft, acc.id, box)} onCheckedChange={(v) => setBox(acc.id, box, v === true)} />

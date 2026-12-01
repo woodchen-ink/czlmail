@@ -438,7 +438,7 @@ export function MailSidebar({
                 onClick={() => setFolderAction({ kind: "create", accountId: acc.id })}
                 aria-label={t("在 {0} 中新建文件夹", accountName(acc, looks))}
                 title={t("在 {0} 中新建文件夹", accountName(acc, looks))}
-                className="text-muted-foreground hover:bg-secondary hover:text-foreground rounded-sm p-1 opacity-0 group-hover/acc:opacity-100 focus-visible:opacity-100"
+                className="text-muted-foreground hover:bg-muted hover:text-foreground rounded-sm p-1 opacity-0 group-hover/acc:opacity-100 focus-visible:opacity-100"
               >
                 <Plus className="size-3.5" />
               </button>
@@ -798,7 +798,7 @@ function Section({
           {...headerProps}
           onClick={onToggle}
           aria-expanded={open}
-          className="hover:bg-secondary flex min-w-0 flex-1 items-center gap-1.5 rounded-sm px-2 py-1 text-left text-sm font-semibold"
+          className="hover:bg-muted flex min-w-0 flex-1 items-center gap-1.5 rounded-sm px-2 py-1 text-left text-sm font-semibold"
         >
           <ChevronDown className={cn("size-3.5 shrink-0 transition-transform", !open && "-rotate-90")} />
           <AccountDot color={color} />
@@ -811,7 +811,7 @@ function Section({
             onClick={onAdd}
             aria-label={addLabel ?? t("新建文件夹")}
             title={addLabel ?? t("新建文件夹")}
-            className="text-muted-foreground hover:bg-secondary hover:text-foreground rounded-sm p-1 opacity-0 group-hover/section:opacity-100 focus-visible:opacity-100"
+            className="text-muted-foreground hover:bg-muted hover:text-foreground rounded-sm p-1 opacity-0 group-hover/section:opacity-100 focus-visible:opacity-100"
           >
             <Plus className="size-3.5" />
           </button>

@@ -305,7 +305,7 @@ export function AssistantShell({ active }: { active: boolean }) {
                 key={ex}
                 type="button"
                 onClick={() => navigator.clipboard?.writeText(ex).then(() => toast.success(t("已复制")))}
-                className="border-border hover:bg-secondary rounded-md border px-3 py-2.5 text-left text-sm"
+                className="border-border hover:bg-muted rounded-md border px-3 py-2.5 text-left text-sm"
               >
                 {ex}
               </button>

@@ -82,7 +82,7 @@ export function TimeGrid({ days, events, calendars, canWrite, onOpen, onCreate, 
           <button
             type="button"
             onClick={() => onShowDay(d)}
-            className="hover:bg-secondary flex w-full flex-col items-center py-1.5"
+            className="hover:bg-muted flex w-full flex-col items-center py-1.5"
           >
             <span className="text-muted-foreground text-xs">{getWeekdays()[weekdayIndex(d)]}</span>
             <span

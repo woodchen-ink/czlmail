@@ -60,7 +60,7 @@ export function NoteHeader({ note, dirty, failed, mode, busy, focusTitle, onMode
           if (event.key === "Enter") { event.preventDefault(); event.currentTarget.blur(); }
           if (event.key === "Escape") { event.currentTarget.value = stem; event.currentTarget.blur(); }
         }}
-        className="hover:bg-secondary focus-visible:bg-secondary min-w-0 flex-1 truncate rounded-md bg-transparent px-1.5 py-1 font-medium outline-none disabled:hover:bg-transparent" />
+        className="hover:bg-muted focus-visible:bg-secondary min-w-0 flex-1 truncate rounded-md bg-transparent px-1.5 py-1 font-medium outline-none disabled:hover:bg-transparent" />
     </div>
     <NoteSyncState note={note} dirty={dirty} failed={failed} onDiff={onDiff} onRetry={onRetry} iconOnly={compact} />
     {!compact && <>

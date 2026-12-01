@@ -87,7 +87,7 @@ export function FlaggedEmails({
       {emails.map((e) => (
         <li
           key={`${e.accountId}/${e.id}`}
-          className="hover:bg-secondary flex cursor-default items-center gap-3 px-4 py-2"
+          className="hover:bg-muted flex cursor-default items-center gap-3 px-4 py-2"
           onClick={() => onOpen(e)}
         >
           <span onClick={(ev) => ev.stopPropagation()} className="flex">
@@ -137,7 +137,7 @@ function TaskGroup({
           return (
             <li
               key={`${task.accountId}/${task.id}`}
-              className={cn("hover:bg-secondary flex cursor-default items-center gap-3 px-4 py-2", selected && SELECTED_ROW)}
+              className={cn("hover:bg-muted flex cursor-default items-center gap-3 px-4 py-2", selected && SELECTED_ROW)}
               onClick={() => onOpen(task)}
             >
               <span onClick={(e) => e.stopPropagation()} className="flex">

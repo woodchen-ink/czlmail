@@ -357,7 +357,7 @@ export function ContactsShell({ active }: { active: boolean }) {
                 aria-label={t("新建通讯录")}
                 title={t("新建通讯录")}
                 onClick={() => setBookDialog({ accountId })}
-                className="text-muted-foreground hover:bg-secondary hover:text-foreground rounded-sm p-1 opacity-0 group-hover/acc:opacity-100 focus-visible:opacity-100"
+                className="text-muted-foreground hover:bg-muted hover:text-foreground rounded-sm p-1 opacity-0 group-hover/acc:opacity-100 focus-visible:opacity-100"
               >
                 <Plus className="size-3.5" />
               </button>
@@ -517,7 +517,7 @@ export function ContactsShell({ active }: { active: boolean }) {
                     }}
                     className={cn(
                       "border-border flex w-full cursor-default items-center gap-2 border-b px-3 py-2 text-left",
-                      "hover:bg-secondary focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none",
+                      "hover:bg-muted focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none",
                       (isSelected || isChecked) && SELECTED_ROW,
                     )}
                   >
@@ -821,7 +821,7 @@ function SidebarItem({
       onClick={onClick}
       className={cn(
         "flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm transition-colors",
-        "hover:bg-secondary focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none",
+        "hover:bg-muted focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none",
         active && cn(SELECTED_NAV, "font-medium"),
       )}
     >
@@ -1016,7 +1016,7 @@ function ContactDetailPane({
                   key={m.id}
                   type="button"
                   onClick={() => onOpen(m.accountId, m.id)}
-                  className="hover:bg-secondary -mx-2 flex items-center gap-3 rounded-md px-2 py-1.5 text-left"
+                  className="hover:bg-muted -mx-2 flex items-center gap-3 rounded-md px-2 py-1.5 text-left"
                 >
                   <ContactAvatar c={m} className="size-8" />
                   <span className="min-w-0 flex-1 truncate text-sm">{m.displayName || m.email}</span>
@@ -1084,7 +1084,7 @@ function ContactDetailPane({
                     key={`${o.accountId}/${o.eventId}/${o.recurrenceId}`}
                     type="button"
                     onClick={() => send("navigate", { module: "calendar" })}
-                    className="hover:bg-secondary -mx-2 flex items-center gap-2 rounded-md px-2 py-1.5 text-left"
+                    className="hover:bg-muted -mx-2 flex items-center gap-2 rounded-md px-2 py-1.5 text-left"
                   >
                     <CalendarDays className="text-muted-foreground size-4 shrink-0" />
                     <span className="min-w-0 flex-1 truncate text-sm">{o.title || t("(无标题)")}</span>

@@ -320,7 +320,7 @@ export function FolderButton({
       aria-current={selected ? "page" : undefined}
       className={cn(
         "group flex w-full min-w-0 items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm transition-colors",
-        "hover:bg-secondary focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none",
+        "hover:bg-muted focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none",
         selected && cn(SELECTED_NAV, "font-medium"),
         // 目标文件夹整行铺强调色, 图标也跟着反白, 一眼看出会落到哪里。
         dropTarget && "bg-accent text-accent-foreground hover:bg-accent font-medium shadow-md [&_svg]:text-accent-foreground",

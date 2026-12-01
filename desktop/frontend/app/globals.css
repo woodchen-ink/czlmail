@@ -21,6 +21,7 @@
   --color-brand-strong: var(--brand-strong);
   --color-background: var(--background);
   --color-foreground: var(--foreground);
+  --color-foreground-subtle: var(--foreground-subtle);
   /* 只用设备本地字体, 不引网络字体; 末尾保留通用族, 防止整栈落空时退回衬线体。 */
   --font-sans: -apple-system, "PingFang SC", "Noto Sans SC", system-ui, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, "JetBrains Mono", "Cascadia Code", Consolas, "Liberation Mono", Menlo, monospace;
@@ -61,27 +62,40 @@
   --radius-2xl: calc(var(--radius) * 1.8);
   --radius-3xl: calc(var(--radius) * 2.2);
   --radius-4xl: calc(var(--radius) * 2.6);
+  /* 阴影颜色走 --shadow-rgb: 亮色 slate (15 23 42), 暗色纯黑; 透明度与 Tailwind 默认一致。 */
+  --shadow-2xs: 0 1px rgb(var(--shadow-rgb) / 0.05);
+  --shadow-xs: 0 1px 2px 0 rgb(var(--shadow-rgb) / 0.05);
+  --shadow-sm: 0 1px 3px 0 rgb(var(--shadow-rgb) / 0.1), 0 1px 2px -1px rgb(var(--shadow-rgb) / 0.1);
+  --shadow-md: 0 4px 6px -1px rgb(var(--shadow-rgb) / 0.1), 0 2px 4px -2px rgb(var(--shadow-rgb) / 0.1);
+  --shadow-lg: 0 10px 15px -3px rgb(var(--shadow-rgb) / 0.1), 0 4px 6px -4px rgb(var(--shadow-rgb) / 0.1);
+  --shadow-xl: 0 20px 25px -5px rgb(var(--shadow-rgb) / 0.1), 0 8px 10px -6px rgb(var(--shadow-rgb) / 0.1);
+  --shadow-2xl: 0 25px 50px -12px rgb(var(--shadow-rgb) / 0.25);
 }
 
 :root {
-  /* CZL 冷感中性色板, 见仓库 CLAUDE.md。组件中禁止硬编码颜色, 一律用这些 token。 */
-  --background: #F6F7F8;
-  --foreground: #10131A;
-  --card: #FCFCFD;
-  --card-foreground: #10131A;
-  --popover: #FCFCFD;
-  --popover-foreground: #10131A;
+  /* 中性色板对齐 czl-skill frontend-design (1-color.md), 按角色映射到本项目的 token; 组件中禁止硬编码颜色。
+     页面/卡片 1.09:1, 页面/下沉面 (--sidebar) 1.07:1; 次档字 (--muted-foreground) 各表面 ≥ 6.6:1, 弱档字 ≥ 3.6:1。 */
+  --background: #F4F5F7;
+  --foreground: #0A0A0A;
+  /* 弱档字色: 时间戳、计数、账号小标签这类不用于阅读的文字。 */
+  --foreground-subtle: #7A7A7A;
+  --card: #FFFFFF;
+  --card-foreground: #0A0A0A;
+  --popover: #FFFFFF;
+  --popover-foreground: #0A0A0A;
   --primary: #1B2152;
   --primary-foreground: #F6F7F8;
-  --secondary: #E9EEF5;
-  --secondary-foreground: #2A313A;
-  --muted: #D9E1EC;
-  --muted-foreground: #687280;
+  --secondary: #EEF0F2;
+  --secondary-foreground: #0A0A0A;
+  /* 本项目的 --muted 承担 hover / 按下 / 展开态的底 (ghost 按钮、列表与侧栏行), 也用于骨架屏与分段 Tab 容器,
+     所以取规范的 hover 值: 近黑 7% 透明度, 在页面、卡片、下沉面上都看得见。--accent 在本项目是蓝色强调, 不是 hover。 */
+  --muted: rgb(10 10 10 / 0.07);
+  --muted-foreground: #525252;
   --accent: #4B669A;
   --accent-foreground: #F6F7F8;
   --destructive: #9D6877;
-  --border: #D5DCE5;
-  --input: #D5DCE5;
+  --border: #E2E4E8;
+  --input: #E2E4E8;
   --ring: #4B669A;
   /* chart-1/2 为中性层级, 3=成功 4=喜爱 5=高亮底 (仅作背景标记, 禁止当文字色) */
   --chart-1: #4B669A;
@@ -93,8 +107,8 @@
   --brand-from: #1D2088;
   --brand-to: #2EA7E0;
   /* 选中态 (列表选中行、侧栏 / 导航当前项): 品牌浅底 + 品牌深字, 与中性的 hover 底分开。 */
-  --brand-soft: #E0F1FA;
-  --brand-strong: #0B6A99;
+  --brand-soft: #DCEFFA;
+  --brand-strong: #09669A;
   /* 亮色邮件正文的纸面色。两个主题下都是白色: 多数邮件按白底设计。 */
   --paper: #FFFFFF;
   /* 未读角标。整体低饱和, 只有这里用醒目的红: 它的作用就是在别的模块里也能一眼看到。 */
@@ -138,13 +152,15 @@
   --avatar-5-foreground: color-mix(in oklab, var(--event-5) 78%, #000000);
   --avatar-6-foreground: color-mix(in oklab, var(--event-6) 72%, #000000);
   --radius: 0.5rem;
-  --sidebar: #E7ECF2;
-  --sidebar-foreground: #2A313A;
+  --shadow-rgb: 15 23 42;
+  /* 下沉面: 图标栏、文件夹栏、设置导航。 */
+  --sidebar: #ECEEF1;
+  --sidebar-foreground: #0A0A0A;
   --sidebar-primary: #1B2152;
   --sidebar-primary-foreground: #F6F7F8;
-  --sidebar-accent: #D9E1EC;
-  --sidebar-accent-foreground: #10131A;
-  --sidebar-border: #D5DCE5;
+  --sidebar-accent: rgb(10 10 10 / 0.07);
+  --sidebar-accent-foreground: #0A0A0A;
+  --sidebar-border: #E2E4E8;
   --sidebar-ring: #4B669A;
 }
 
@@ -161,6 +177,8 @@
   --secondary-foreground: #D5DCE5;
   --muted: #253042;
   --muted-foreground: #95A0AE;
+  --foreground-subtle: #95A0AE;
+  --shadow-rgb: 0 0 0;
   --accent: #7B90BF;
   --accent-foreground: #10141C;
   --destructive: #C08998;
@@ -294,30 +312,7 @@
   html.mac .mac-titlebar { display: flex; }
 }
 
-/* 暖灰中性色板 (默认), 只覆盖亮色模式; 设置 → 外观 → 界面配色可换回冷灰 (lib/theme.ts 的 palette)。
-   暖味只留在页面底, 色相比第一轮收一半; 下沉面 (侧栏) 是纯中性灰; 中间调 (hover、secondary、muted、边框) 回到近纯中性,
-   第一轮整体暖化后这些比页面深一两档的灰发黄发旧。页面/卡片 1.08:1、页面/侧栏 1.10:1, 弱化字色在各表面 ≥ 4.1:1。 */
-html.theme-warm:not(.dark) {
-  --background: #F6F6F5;
-  --card: #FFFFFF;
-  --popover: #FFFFFF;
-  --primary-foreground: #F6F6F5;
-  --secondary: #EDEDEC;
-  --secondary-foreground: #2D2D2E;
-  --muted: #E1E1E0;
-  --muted-foreground: #6A6A6A;
-  --accent-foreground: #F6F6F5;
-  --border: #DBDBDA;
-  --input: #DBDBDA;
-  /* 下沉面 (图标栏、文件夹栏) 用纯中性灰: 比页面底深一档, 同样的暖色相在这个明度下发黄。与页面底 1.09:1。 */
-  --sidebar: #ECECEC;
-  --sidebar-foreground: #2D2D2E;
-  --sidebar-primary-foreground: #F6F6F5;
-  --sidebar-accent: #E1E1E0;
-  --sidebar-border: #DBDBDA;
-}
-
-/* 柔和进出场 (默认开, ?motion-soft=0 关, 见 lib/ui-experiments.ts)。弹窗、菜单、浮层、Toast 的进场放慢到 200ms 并用减速曲线,
+/* 柔和进出场 (<html> 上常挂 motion-soft, app/layout.tsx)。弹窗、菜单、浮层、Toast 的进场放慢到 200ms 并用减速曲线,
    退场 140ms 加速曲线; 缩放 0.95 → 0.98、滑入 8px → 4px, 减少"弹出来"的硬切感。
    不用回弹曲线; hover / 按下的交互反馈不在这里, 照旧极快。 */
 html.motion-soft :is(

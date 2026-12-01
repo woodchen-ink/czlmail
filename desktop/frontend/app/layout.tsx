@@ -7,7 +7,6 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { appShellBootScript } from "@/lib/app-selection";
 import { nativeBootScript } from "@/lib/native-bridge";
 import { themeBootScript } from "@/lib/theme";
-import { uiExperimentsBootScript } from "@/lib/ui-experiments";
 
 import "./globals.css";
 
@@ -32,7 +31,8 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
       lang="zh-CN"
-      className="h-full antialiased"
+      // motion-soft: 弹窗、菜单、Toast 的柔和进出场 (globals.css)。
+      className="h-full antialiased motion-soft"
       // 首帧前的内联脚本会改 class，服务端导出的 HTML 与之必然不一致，属预期。
       suppressHydrationWarning
     >
@@ -43,8 +43,6 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         {/* 客户端里界面文字默认不可选 (globals.css 的 html[data-app-shell]), 要在 nativeBootScript 之后。 */}
         <script dangerouslySetInnerHTML={{ __html: appShellBootScript }} />
         <script dangerouslySetInnerHTML={{ __html: themeBootScript }} />
-        {/* 柔和进出场 (默认开), 见 lib/ui-experiments.ts。 */}
-        <script dangerouslySetInnerHTML={{ __html: uiExperimentsBootScript }} />
         {/* macOS 窗口隐藏了标题栏, 红绿灯浮在网页左上角; 同样赶在首帧前打上标记, 好让下面的标题条占位。 */}
         <script dangerouslySetInnerHTML={{ __html: macBootScript }} />
       </head>

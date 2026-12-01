@@ -298,7 +298,7 @@ function RailButton({
           aria-current={active ? "page" : undefined}
           className={cn(
             "text-muted-foreground relative flex size-10 items-center justify-center rounded-md transition-colors",
-            "hover:bg-secondary hover:text-foreground focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none",
+            "hover:bg-muted hover:text-foreground focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none",
             active && SELECTED_NAV,
           )}
         >

@@ -196,7 +196,7 @@ export function ColorPicker({ value, onChange }: { value: string; onChange: (key
           type="button"
           aria-label={t("颜色")}
           title={t("颜色")}
-          className="hover:bg-secondary flex size-6 shrink-0 items-center justify-center rounded-full"
+          className="hover:bg-muted flex size-6 shrink-0 items-center justify-center rounded-full"
         >
           <Swatch color={current} />
         </button>
@@ -211,7 +211,7 @@ export function ColorPicker({ value, onChange }: { value: string; onChange: (key
             title={c.label()}
             aria-pressed={value === c.key}
             className={cn(
-              "hover:bg-secondary flex size-7 items-center justify-center rounded-full",
+              "hover:bg-muted flex size-7 items-center justify-center rounded-full",
               value === c.key && "bg-secondary",
             )}
           >

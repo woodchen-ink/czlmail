@@ -668,7 +668,7 @@ export function FilesShell({ active }: { active: boolean }) {
                         onKeyDown={(e) => e.key === "Enter" && openNode(n)}
                         className={cn(
                           "group border-border relative flex cursor-default flex-col items-center gap-2 rounded-md border px-2 pt-5 pb-3 text-center text-sm",
-                          "hover:bg-secondary focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none",
+                          "hover:bg-muted focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none",
                           isSel && SELECTED_ROW,
                         )}
                       >
@@ -727,7 +727,7 @@ export function FilesShell({ active }: { active: boolean }) {
                       onKeyDown={(e) => e.key === "Enter" && openNode(n)}
                       className={cn(
                         "border-border grid cursor-default grid-cols-[40px_minmax(0,1fr)_40px] @lg:grid-cols-[40px_minmax(0,1fr)_110px_170px_40px] items-center border-b px-2 py-2 text-sm",
-                        "hover:bg-secondary focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none",
+                        "hover:bg-muted focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none",
                         selected.has(n.id) && SELECTED_ROW,
                       )}
                     >
@@ -976,7 +976,7 @@ function Crumb({
       type="button"
       onClick={onClick}
       className={cn(
-        "hover:bg-secondary truncate rounded-sm px-1.5 py-0.5",
+        "hover:bg-muted truncate rounded-sm px-1.5 py-0.5",
         current ? "font-medium" : "text-muted-foreground",
       )}
     >
@@ -1142,7 +1142,7 @@ function MoveDialog({
                 key={f.id}
                 type="button"
                 onClick={() => setFolderId(f.id)}
-                className="hover:bg-secondary flex w-full items-center gap-2 px-3 py-2 text-left text-sm"
+                className="hover:bg-muted flex w-full items-center gap-2 px-3 py-2 text-left text-sm"
               >
                 <Folder className="text-folder-archive size-4" />
                 <span className="truncate">{f.name}</span>

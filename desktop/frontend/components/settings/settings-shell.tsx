@@ -306,7 +306,7 @@ export function SettingsShell({ active, onSignedOut }: { active: boolean; onSign
   const navItem = (selected: boolean) =>
     cn(
       "flex items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm transition-colors",
-      "hover:bg-secondary focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none",
+      "hover:bg-muted focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none",
       selected && cn(SELECTED_NAV, "font-medium"),
     );
 

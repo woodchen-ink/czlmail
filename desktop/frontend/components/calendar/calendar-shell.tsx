@@ -419,7 +419,7 @@ export function CalendarShell({ active }: { active: boolean }) {
                   aria-label={t("新建日历")}
                   title={t("新建日历")}
                   onClick={() => setCalDialog({ accountId })}
-                  className="text-muted-foreground hover:bg-secondary hover:text-foreground rounded-sm p-1 opacity-0 group-hover/acc:opacity-100 focus-visible:opacity-100 max-md:opacity-100"
+                  className="text-muted-foreground hover:bg-muted hover:text-foreground rounded-sm p-1 opacity-0 group-hover/acc:opacity-100 focus-visible:opacity-100 max-md:opacity-100"
                 >
                   <Plus className="size-3.5" />
                 </button>
@@ -431,7 +431,7 @@ export function CalendarShell({ active }: { active: boolean }) {
                 return (
                   <ContextMenu key={key}>
                     <ContextMenuTrigger asChild disabled={!mayAdmin}>
-                      <label className="hover:bg-secondary flex cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-sm">
+                      <label className="hover:bg-muted flex cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-sm">
                         <Checkbox
                           checked={!hidden.has(key)}
                           onCheckedChange={(v) =>

@@ -271,7 +271,7 @@ export function ContactEditor({ initial, books, accounts, candidates, allKeyword
                         <li key={c.id}>
                           <button
                             type="button"
-                            className="hover:bg-secondary flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm"
+                            className="hover:bg-muted flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm"
                             onClick={() => {
                               set("memberIds", [...(f.memberIds ?? []), c.id]);
                               setMemberQuery("");

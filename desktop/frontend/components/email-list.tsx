@@ -428,7 +428,7 @@ export function EmailList({
                   }}
                   className={cn(
                     "group border-border relative flex w-full cursor-default gap-2 border-b px-3 py-2.5 text-left transition-colors",
-                    "hover:bg-secondary focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none",
+                    "hover:bg-muted focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none",
                     ((highlightSelected && key === selectedKey) || isChecked) && SELECTED_ROW,
                     childSelected && "bg-secondary",
                     dragging.has(key) && "opacity-40",
@@ -497,7 +497,7 @@ export function EmailList({
                     {account?.label && (
                       <span
                         title={account.title}
-                        className="bg-secondary text-muted-foreground -mx-1 mt-1 max-w-11 truncate rounded-sm px-1 text-[10px] leading-4"
+                        className="text-foreground-subtle -mx-1 mt-1 max-w-11 truncate px-1 text-[10px] leading-4"
                       >
                         {account.label}
                       </span>
@@ -550,7 +550,7 @@ export function EmailList({
                       {/* 签名标记与回形针一起放在日期旁, 同 Outlook; 无效的签名标红。多封的会话行不标:
                           行代表整个会话, 签名只属于其中的某几封 (常常只有自己发的), 展开后在各封上标出。 */}
                       {email.signed && count < 2 && <SignatureMark email={email} className="size-3.5" />}
-                      <span className="text-muted-foreground shrink-0 text-xs tabular-nums">
+                      <span className="text-foreground-subtle shrink-0 text-xs tabular-nums">
                         {listDate(email.receivedAt)}
                       </span>
                     </div>
@@ -654,7 +654,7 @@ export function EmailList({
                               "focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none",
                               highlightSelected && emailKey(m) === selectedKey
                                 ? SELECTED_ROW
-                                : "hover:bg-secondary",
+                                : "hover:bg-muted",
                               dragging.has(emailKey(m)) && "opacity-40",
                             )}
                           >
@@ -711,7 +711,7 @@ export function EmailList({
                               </button>
                             )}
                             <FlagButton email={m} idleClass="opacity-0 group-hover/member:opacity-100" onToggleFlag={onToggleFlag} />
-                            <span className="text-muted-foreground shrink-0 text-xs tabular-nums">
+                            <span className="text-foreground-subtle shrink-0 text-xs tabular-nums">
                               {listDate(m.receivedAt)}
                             </span>
                           </div>,

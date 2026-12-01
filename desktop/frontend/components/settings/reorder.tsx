@@ -31,7 +31,7 @@ export function DragHandle({
       aria-label={t("拖动或按 ↑↓ 调整顺序")}
       title={t("拖动或按 ↑↓ 调整顺序")}
       className={cn(
-        "text-muted-foreground/60 hover:text-foreground hover:bg-secondary flex h-6 w-5 shrink-0 cursor-grab items-center justify-center rounded-sm active:cursor-grabbing",
+        "text-muted-foreground/60 hover:text-foreground hover:bg-muted flex h-6 w-5 shrink-0 cursor-grab items-center justify-center rounded-sm active:cursor-grabbing",
         className,
       )}
       {...events}

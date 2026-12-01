@@ -19,15 +19,8 @@ export type ThemePreference = "system" | "light" | "dark";
  */
 export type BodyAppearance = "follow" | "light";
 
-/**
- * 亮色主题的中性色板: warm 暖灰 (默认, 页面底微暖、其余中性) / cool 冷灰 (之前的蓝调灰)。
- * 以 <html> 上的 theme-warm class 生效 (globals.css), 暗色主题不受影响。
- */
-export type PalettePreference = "warm" | "cool";
-
 const THEME_KEY = "czlmail.theme";
 const BODY_KEY = "czlmail.bodyAppearance";
-const PALETTE_KEY = "czlmail.palette";
 const CHANGE_EVENT = "czlmail:appearance";
 
 function read<T extends string>(key: string, allowed: readonly T[], fallback: T): T {
@@ -57,8 +50,7 @@ function resolve(pref: ThemePreference): "light" | "dark" {
   return pref;
 }
 
-function apply(pref: ThemePreference, palette: PalettePreference) {
-  document.documentElement.classList.toggle("theme-warm", palette === "warm");
+function apply(pref: ThemePreference) {
   const dark = resolve(pref) === "dark";
   document.documentElement.classList.toggle("dark", dark);
   document.documentElement.style.colorScheme = dark ? "dark" : "light";
@@ -68,17 +60,14 @@ function apply(pref: ThemePreference, palette: PalettePreference) {
 export function useAppearance() {
   const [theme, setThemeState] = useState<ThemePreference>("system");
   const [bodyAppearance, setBodyState] = useState<BodyAppearance>("follow");
-  const [palette, setPaletteState] = useState<PalettePreference>("warm");
   const [resolved, setResolved] = useState<"light" | "dark">("light");
 
   const sync = useCallback(() => {
     const t = read(THEME_KEY, ["system", "light", "dark"] as const, "system");
     setThemeState(t);
     setBodyState(read(BODY_KEY, ["follow", "light"] as const, "follow"));
-    const p = read(PALETTE_KEY, ["warm", "cool"] as const, "warm");
-    setPaletteState(p);
     setResolved(resolve(t));
-    apply(t, p);
+    apply(t);
   }, []);
 
   useEffect(() => {
@@ -96,12 +85,10 @@ export function useAppearance() {
     theme,
     resolved,
     bodyAppearance,
-    palette,
     /** 正文最终用亮色还是暗色渲染。 */
     bodyMode: (bodyAppearance === "light" ? "light" : resolved) as "light" | "dark",
     setTheme: (t: ThemePreference) => write(THEME_KEY, t),
     setBodyAppearance: (b: BodyAppearance) => write(BODY_KEY, b),
-    setPalette: (p: PalettePreference) => write(PALETTE_KEY, p),
   };
 }
 
@@ -113,5 +100,4 @@ export const themeBootScript = `(function(){try{
 var p=localStorage.getItem("${THEME_KEY}")||"system";
 var d=p==="dark"||(p==="system"&&matchMedia("(prefers-color-scheme: dark)").matches);
 var e=document.documentElement;if(d)e.classList.add("dark");e.style.colorScheme=d?"dark":"light";
-if(localStorage.getItem("${PALETTE_KEY}")!=="cool")e.classList.add("theme-warm");
 }catch(_){}})();`;

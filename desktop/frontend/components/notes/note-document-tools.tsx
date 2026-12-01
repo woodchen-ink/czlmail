@@ -100,7 +100,7 @@ export function NoteDocumentTools({ text, note, children }: { text: string; note
         <details open className="bg-card border-border rounded-lg border p-2 shadow-sm">
         <summary className="text-muted-foreground cursor-pointer px-2 py-1 text-sm font-medium">{t("文档目录")}</summary>
         {!headings.length && <p className="text-muted-foreground px-2 py-3 text-sm">{t("暂无标题")}</p>}
-        {headings.map((heading, index) => <button key={heading.from} type="button" title={heading.text} aria-current={active === index ? "location" : undefined} onClick={() => jump(index)} style={{ paddingInlineStart: `${8 + (heading.level - 1) * 12}px` }} className={cn("hover:bg-secondary text-muted-foreground block w-full truncate rounded-sm py-1.5 pr-2 text-left text-sm", active === index && "bg-muted text-foreground font-medium")}>{heading.text}</button>)}
+        {headings.map((heading, index) => <button key={heading.from} type="button" title={heading.text} aria-current={active === index ? "location" : undefined} onClick={() => jump(index)} style={{ paddingInlineStart: `${8 + (heading.level - 1) * 12}px` }} className={cn("hover:bg-muted text-muted-foreground block w-full truncate rounded-sm py-1.5 pr-2 text-left text-sm", active === index && "bg-muted text-foreground font-medium")}>{heading.text}</button>)}
       </details>
         {info && <details open className="bg-card border-border mt-2 rounded-lg border p-2 shadow-sm">
           <summary className="text-muted-foreground cursor-pointer px-2 py-1 text-sm font-medium">{t("信息")}</summary>

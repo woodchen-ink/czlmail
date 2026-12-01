@@ -140,7 +140,7 @@ export function Correspondence({ addresses }: { addresses: string[] }) {
                       send("navigate", { module: "mail" });
                       requestOpenEmail({ accountId: e.accountId, emailId: e.id });
                     }}
-                    className="hover:bg-secondary focus-visible:ring-ring flex w-full items-start gap-3 px-4 py-2 text-left @xl:px-6 focus-visible:ring-2 focus-visible:outline-none"
+                    className="hover:bg-muted focus-visible:ring-ring flex w-full items-start gap-3 px-4 py-2 text-left @xl:px-6 focus-visible:ring-2 focus-visible:outline-none"
                   >
                     <span
                       className={cn("mt-0.5 shrink-0", incoming ? "text-accent" : "text-muted-foreground")}

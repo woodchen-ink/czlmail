@@ -353,7 +353,7 @@ function Toolbar({
 
 function btnClass(active: boolean) {
   return cn(
-    "text-muted-foreground hover:bg-secondary hover:text-foreground flex size-7 items-center justify-center rounded-sm [&_svg]:size-4",
+    "text-muted-foreground hover:bg-muted hover:text-foreground flex size-7 items-center justify-center rounded-sm [&_svg]:size-4",
     "disabled:pointer-events-none disabled:opacity-40",
     active && "bg-muted text-foreground",
   );

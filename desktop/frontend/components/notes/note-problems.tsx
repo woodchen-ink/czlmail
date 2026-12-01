@@ -49,7 +49,7 @@ export function NoteProblems({ vaultId, count, tick, syncing, onOpen, onSync }: 
           const name = item.name.replace(/\.md$/i, "");
           return <li key={item.id || `remote:${item.name}`} className="flex items-start gap-1">
             <button type="button" disabled={!openable} onClick={() => { setOpen(false); onOpen(item); }}
-              className="enabled:hover:bg-secondary focus-visible:ring-ring flex min-w-0 flex-1 flex-col gap-0.5 rounded-md px-1.5 py-1.5 text-left focus-visible:ring-2 focus-visible:outline-none">
+              className="enabled:hover:bg-muted focus-visible:ring-ring flex min-w-0 flex-1 flex-col gap-0.5 rounded-md px-1.5 py-1.5 text-left focus-visible:ring-2 focus-visible:outline-none">
               <span className="truncate font-medium">{name}{item.path && <span className="text-muted-foreground font-normal"> · {item.path}</span>}</span>
               <span className="text-muted-foreground text-xs">{item.remoteOnly ? t("服务器上的这个文件没能下载到本机。") : failureText(item.kind)}</span>
               {item.detail && <span className="text-muted-foreground/70 text-xs break-words select-text">{item.detail}</span>}

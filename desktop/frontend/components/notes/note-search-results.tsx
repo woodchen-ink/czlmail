@@ -18,7 +18,7 @@ export function NoteSearchResults({ entries, query, trash, selectedId, disabled,
   return <div className="flex flex-col gap-0.5">
     {entries.map((entry) => {
       const Icon = entry.directory ? Folder : entry.attachment ? Paperclip : FileText;
-      return <div key={entry.id} className={cn("hover:bg-secondary flex items-start gap-1 rounded-md", selectedId === entry.id && SELECTED_ROW)}>
+      return <div key={entry.id} className={cn("hover:bg-muted flex items-start gap-1 rounded-md", selectedId === entry.id && SELECTED_ROW)}>
         <button type="button" disabled={disabled || entry.directory} onClick={() => onOpen(entry)} className="flex min-w-0 flex-1 gap-2 px-2 py-2 text-left">
           <Icon aria-hidden className="text-muted-foreground mt-0.5 size-4 shrink-0" />
           <span className="flex min-w-0 flex-col gap-0.5">

@@ -56,7 +56,7 @@ export function AgendaView({ events, calendars, onOpen }: Props) {
                   <button
                     type="button"
                     onClick={() => onOpen(o)}
-                    className="hover:bg-secondary border-border flex w-full items-start gap-3 rounded-md border px-3 py-2 text-left"
+                    className="hover:bg-muted border-border flex w-full items-start gap-3 rounded-md border px-3 py-2 text-left"
                   >
                     <span className="mt-1 size-2.5 shrink-0 rounded-full" style={{ background: occurrenceColor(calendars, o) }} />
                     <span className="text-muted-foreground w-24 shrink-0 text-sm tabular-nums">

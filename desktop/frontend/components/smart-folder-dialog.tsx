@@ -167,7 +167,7 @@ function SmartFolderForm({ folder, accounts, onClose, onSaved }: Props & { folde
                     onClick={() => set({ tags: toggleIn(draft.tags ?? [], g.keyword, !g.on) })}
                     className={cn(
                       "flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs transition-colors",
-                      g.on ? "border-foreground/40 bg-secondary font-medium" : "text-muted-foreground hover:bg-secondary",
+                      g.on ? "border-foreground/40 bg-secondary font-medium" : "text-muted-foreground hover:bg-muted",
                     )}
                   >
                     <span

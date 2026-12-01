@@ -59,7 +59,7 @@ export function UserMenu({ username, onImport, onShortcuts, onSignOut }: Props) 
 
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger className="hover:bg-secondary focus-visible:ring-ring flex w-full items-center gap-2 px-3 py-3 text-left focus-visible:ring-2 focus-visible:outline-none">
+      <DropdownMenuTrigger className="hover:bg-muted focus-visible:ring-ring flex w-full items-center gap-2 px-3 py-3 text-left focus-visible:ring-2 focus-visible:outline-none">
         <SenderAvatar email={username} className="size-7" />
         <span className="min-w-0 flex-1 truncate text-sm font-medium">{username || t("未登录")}</span>
         <ChevronsUpDown className="text-muted-foreground size-4 shrink-0" />

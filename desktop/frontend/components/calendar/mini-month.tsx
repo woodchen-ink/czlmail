@@ -59,7 +59,7 @@ export function MiniMonth({ selected, busyDays, onSelect }: Props) {
               onClick={() => onSelect(d)}
               className={cn(
                 "relative mx-auto flex size-7 items-center justify-center rounded-full text-xs tabular-nums transition-colors",
-                "hover:bg-secondary focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none",
+                "hover:bg-muted focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none",
                 !inMonth && "text-muted-foreground/60",
                 isSelected && !isToday && "bg-muted font-medium",
                 isToday && "bg-primary text-primary-foreground hover:bg-primary font-medium",

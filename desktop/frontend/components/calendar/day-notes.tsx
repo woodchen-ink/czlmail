@@ -27,7 +27,7 @@ export function DayNotes({ notes }: { notes: NoteDayItem[] | undefined }) {
         {notes.map((note) => {
           const Icon = note.journal ? CalendarDays : FileText;
           return <button key={note.id} type="button" onClick={() => requestOpenNote(note)}
-            className="hover:bg-secondary flex min-w-0 items-start gap-2 rounded-md px-2 py-1.5 text-left">
+            className="hover:bg-muted flex min-w-0 items-start gap-2 rounded-md px-2 py-1.5 text-left">
             <Icon aria-hidden className="text-muted-foreground mt-0.5 size-4 shrink-0" />
             <span className="flex min-w-0 flex-col">
               <span className="truncate text-sm">{note.name.replace(/\.md$/i, "")}</span>

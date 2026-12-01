@@ -1592,9 +1592,5 @@
   "未读邮件都看完了": "You've read everything",
   "收件箱是空的": "Your inbox is empty",
   "新邮件到了会出现在这里。": "New emails will show up here.",
-  "这个文件夹里还没有邮件": "No emails in this folder yet",
-  "界面配色": "Interface colors",
-  "暖灰更柔和，冷灰是之前的配色；只影响亮色主题": "Warm gray is softer; cool gray is the previous palette. Affects the light theme only.",
-  "暖灰": "Warm gray",
-  "冷灰": "Cool gray"
+  "这个文件夹里还没有邮件": "No emails in this folder yet"
 }
