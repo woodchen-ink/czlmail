@@ -62,6 +62,7 @@ test("Entries written by hand are merged into the generated ones", () => {
   assert.ok(find("删除所有数据并退出")[0].desc.length > 0, "the generated description is kept");
   assert.ok(find("界面主题")[0].desc.includes("暗色"));
   assert.equal(find("测试连接")[0].section, "ai");
+  assert.equal(find("「未读」包含的文件夹")[0]?.section, "smartFolders", "the Unread folders line is not a <Row>");
 });
 
 test("Every indexed text is a real translated string", () => {
@@ -96,6 +97,13 @@ test("Hidden sections and desktop-only rows are left out", () => {
   const desktop = searchSettings("delete all data", new Set(["account"]), false);
   assert.ok(desktop.length > 0);
   assert.equal(searchSettings("delete all data", new Set(["account"]), true).length, 0);
+});
+
+test("The folders that Unread includes can be found", () => {
+  const { searchSettings } = loadIndex("en");
+  const [hit] = searchSettings("folders in unread", new Set(["smartFolders"]), false);
+  assert.equal(hit?.title, "Folders in Unread");
+  assert.equal(hit.anchor, "Folders in Unread");
 });
 
 test("A hit found only by its description explains itself", () => {

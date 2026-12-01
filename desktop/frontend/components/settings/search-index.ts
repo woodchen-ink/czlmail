@@ -44,6 +44,7 @@ const EXTRA: readonly SettingsEntry[] = [
   e("ai", "测试连接"),
   e("identities", "编辑签名"),
   { ...e("identities", "数字签名 (S/MIME)", "签名证书", "导入证书 (.p12 / .pfx)", "写信时默认签名"), anchor: "数字签名" },
+  e("smartFolders", "「未读」包含的文件夹", "除已发送、草稿、垃圾邮件与已删除外的全部文件夹（默认）", "已调整：去掉 {0} 个、加入 {1} 个文件夹"),
   e("vacation", "开始日期（可选）"),
   e("vacation", "结束日期（可选）"),
   e("vacation", "回复内容"),
