@@ -8,7 +8,6 @@ import { appShellBootScript } from "@/lib/app-selection";
 import { nativeBootScript } from "@/lib/native-bridge";
 import { themeBootScript } from "@/lib/theme";
 import { uiExperimentsBootScript } from "@/lib/ui-experiments";
-import { ExperimentSwitcher } from "@/components/experiments/experiment-switcher";
 
 import "./globals.css";
 
@@ -44,7 +43,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         {/* 客户端里界面文字默认不可选 (globals.css 的 html[data-app-shell]), 要在 nativeBootScript 之后。 */}
         <script dangerouslySetInnerHTML={{ __html: appShellBootScript }} />
         <script dangerouslySetInnerHTML={{ __html: themeBootScript }} />
-        {/* 试验分支: 暖灰 / 柔和动效开关, 见 lib/ui-experiments.ts。 */}
+        {/* 试验开关 (柔和动效, 默认关), 见 lib/ui-experiments.ts。 */}
         <script dangerouslySetInnerHTML={{ __html: uiExperimentsBootScript }} />
         {/* macOS 窗口隐藏了标题栏, 红绿灯浮在网页左上角; 同样赶在首帧前打上标记, 好让下面的标题条占位。 */}
         <script dangerouslySetInnerHTML={{ __html: macBootScript }} />
@@ -53,7 +52,6 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           否则邮件列表变长会把整个窗口撑出滚动条, 侧栏与工具条跟着跑掉。 */}
       <body className="h-full overflow-hidden">
         <SelectionGuard />
-        <ExperimentSwitcher />
         <LocaleProvider>
           <TooltipProvider delayDuration={300}>
             <div className="flex h-full flex-col pt-[env(safe-area-inset-top)]">

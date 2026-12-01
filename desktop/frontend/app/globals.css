@@ -317,7 +317,7 @@ html.theme-warm:not(.dark) {
   --sidebar-border: #DBDBDA;
 }
 
-/* 试验: 柔和进出场 (?motion-soft=1)。弹窗、菜单、浮层、Toast 的进场放慢到 200ms 并用减速曲线,
+/* 试验: 柔和进出场 (?motion-soft=1, 默认关, 见 lib/ui-experiments.ts)。弹窗、菜单、浮层、Toast 的进场放慢到 200ms 并用减速曲线,
    退场 140ms 加速曲线; 缩放 0.95 → 0.98、滑入 8px → 4px, 减少"弹出来"的硬切感。
    不用回弹曲线; hover / 按下的交互反馈不在这里, 照旧极快。 */
 html.motion-soft :is(
