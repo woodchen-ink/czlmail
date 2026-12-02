@@ -78,7 +78,7 @@ function SidePanelRow() {
   const prefs = useSidePanel();
   const shown = PANEL_SECTIONS.filter((s) => prefs.sections[s]);
   return (
-    <Row title={t("侧边面板")} desc={t("在窗口右侧显示小月历和议程，用左侧模块栏里 AI 助手上方的按钮打开；只保存在这台设备")}>
+    <Row title={t("侧边面板")} desc={t("在窗口右侧显示小月历、议程和待办，用左侧模块栏里 AI 助手上方的按钮打开；只保存在这台设备")}>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button variant="outline" size="sm" className="max-w-56 justify-between gap-2">
