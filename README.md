@@ -21,7 +21,7 @@ Mail, calendar, contacts, files and notes on Windows, macOS, Android and iPhone,
 | **Windows** | [`czlmail-amd64-installer.exe`](https://github.com/woodchen-ink/czlmail/releases/latest) | per-user install, no admin rights; signed auto-update |
 | **macOS** | [`czlmail-darwin-universal.dmg`](https://github.com/woodchen-ink/czlmail/releases/latest) | Intel and Apple silicon, macOS 10.15+; notarized |
 | **Android** | [`czlmail-android.apk`](https://github.com/woodchen-ink/czlmail/releases/latest/download/czlmail-android.apk) | Android 8.0+; updates inside the app |
-| **iPhone** | [App Store](https://apps.apple.com/app/id6834485924) | iOS 16+, one-time purchase |
+| **iPhone** | [App Store](https://apps.apple.com/us/app/czl-mail/id6834485924) | iOS 16+, one-time purchase |
 | **Phone browser** | [mail-notes.czl.net](https://mail-notes.czl.net) | read your notes only; [deploy your own](web-phone-note/README.md) |
 
 The desktop and phone apps are one code base with the same features; MCP and folder picking are desktop-only. Details in [Install](#install).
@@ -164,7 +164,7 @@ Download the latest release from [Releases](https://github.com/woodchen-ink/czlm
   (**Settings → About & updates**), and the first one asks you to allow CZL Mail to install apps.
 
   <img src="screenshots/android-qr.png" width="160" alt="QR code: download CZL Mail for Android">
-- iPhone: [App Store](https://apps.apple.com/app/id6834485924) (iOS 16+, paid one-time purchase).
+- iPhone: [App Store](https://apps.apple.com/us/app/czl-mail/id6834485924) (iOS 16+, paid one-time purchase).
 - Phone (read notes only): open **https://mail-notes.czl.net** and sign in with your server, email and an app password;
   add it to the home screen to use it like an app. It is only static files: your browser talks to your own mail server directly,
   and we never receive or store your password or notes.
