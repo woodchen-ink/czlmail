@@ -305,12 +305,19 @@
   .czl-signature a { color: var(--accent); }
 }
 
-/* macOS 标题条: 窗口用 TitleBarHiddenInset, 红绿灯直接画在网页上, 这里留出一条高 36px 的位置。
-   不用 hidden 工具类: 工具类层级更高, html.mac 下没法再改回 flex。 */
+/* 窗口顶区 (lib/window-frame.ts): 没有独立的系统标题栏, 各栏顶行 (.titlebar) 的空白处拖动窗口、双击最大化;
+   其中的按钮、输入框等照常点击。macOS 的红绿灯落在左侧模块栏顶上 (app-shell.tsx 给它留了位置),
+   Windows 的窗口按钮画在右上角, 贴着窗口右缘的那个顶行 (data-caption-end) 让出它们的宽度。 */
 @layer components {
-  .mac-titlebar { display: none; }
-  html.mac .mac-titlebar { display: flex; }
+  html[data-app-shell] .titlebar { --wails-draggable: drag; }
+  html[data-app-shell] .titlebar :is(
+    button, a, input, textarea, select, label, summary,
+    [role="button"], [role="tab"], [role="checkbox"], [role="combobox"], [contenteditable="true"], [data-no-drag],
+    [data-selectable]
+  ) { --wails-draggable: no-drag; }
+  html.win [data-caption-end] { padding-right: calc(var(--caption-width) + 0.25rem) !important; }
 }
+html.win { --caption-width: 138px; }
 
 /* 柔和进出场 (<html> 上常挂 motion-soft, app/layout.tsx)。弹窗、菜单、浮层、Toast 的进场放慢到 200ms 并用减速曲线,
    退场 140ms 加速曲线; 缩放 0.95 → 0.98、滑入 8px → 4px, 减少"弹出来"的硬切感。

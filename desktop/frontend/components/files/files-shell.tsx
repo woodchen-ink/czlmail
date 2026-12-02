@@ -335,7 +335,7 @@ export function FilesShell({ active }: { active: boolean }) {
 
   return (
     <div className="@container flex h-full min-h-0 flex-col">
-      <div className="border-border flex shrink-0 flex-wrap items-center gap-2 border-b px-4 py-2">
+      <div className="titlebar border-border flex shrink-0 flex-wrap items-center gap-2 border-b px-4 py-2">
         <HardDrive className="text-muted-foreground size-4" />
         {accounts.length > 1 ? (
           <Select

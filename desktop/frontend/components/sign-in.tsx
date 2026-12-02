@@ -316,8 +316,9 @@ export function SignIn({ onSignedIn, reauth, onBack, target }: Props) {
   if (embedded) return form;
 
   return (
-    <div className="flex h-full items-center justify-center overflow-y-auto p-6">
-      <div className="w-full max-w-sm py-8">
+    // 登录页没有顶行: 表单外面的空白处都能拖动窗口 (窗口没有系统标题栏, 见 components/window-controls.tsx)。
+    <div className="flex h-full items-center justify-center overflow-y-auto p-6 [--wails-draggable:drag]">
+      <div className="w-full max-w-sm py-8 [--wails-draggable:no-drag]">
         <div className="mb-6 flex justify-end">
           <LanguageSelect />
         </div>

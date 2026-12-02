@@ -413,8 +413,10 @@ export function SettingsShell({ active, onSignedOut }: { active: boolean; onSign
       </nav>
 
       <div ref={swipeBack} className={cn("bg-background flex min-w-0 flex-1 flex-col", !showContent && "hidden")}>
+        {/* 宽屏没有顶行: Windows 上留出右上角窗口按钮的高度, 也是拖动窗口的地方 (components/window-controls.tsx)。 */}
+        {!compact && <div className="titlebar hidden h-10 shrink-0 [.win_&]:block" />}
         {compact && (
-          <div className="border-border flex h-11 shrink-0 items-center gap-1 border-b px-1">
+          <div className="titlebar border-border flex h-11 shrink-0 items-center gap-1 border-b px-1">
             <Button variant="ghost" size="sm" onClick={() => setMobileOpen(false)}>
               <ChevronLeft className="size-5" />
               {t("设置")}

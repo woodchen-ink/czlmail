@@ -46,6 +46,9 @@ func main() {
 		Height:    900,
 		MinWidth:  960,
 		MinHeight: 600,
+		// Windows 不要系统标题栏, 窗口按钮并进界面顶行 (见 window_frame.go)。
+		// 保留系统的阴影与圆角 (DisableFramelessWindowDecorations 为假), 贴边调整大小由 Wails 处理。
+		Frameless: framelessWindow,
 
 		AssetServer: &assetserver.Options{
 			Assets: assets,
@@ -102,7 +105,9 @@ func main() {
 			WindowIsTranslucent:  false,
 		},
 		Mac: &mac.Options{
-			TitleBar: mac.TitleBarHiddenInset(),
+			// 不用 TitleBarHiddenInset: 它带的 NSToolbar 会截走窗口最上面 38px 的点击 (实测), 顶行按钮点不动。
+			// 不带工具栏时这片区域除红绿灯外都交给网页, 拖动靠前端的 titlebar 区域 (见 window_frame.go)。
+			TitleBar: mac.TitleBarHidden(),
 			// macOS 不经命令行传 mailto 链接与 .ics 文件, 而是发 Apple 事件给已运行(或刚启动)的实例。
 			// 协议与文件类型在 build/darwin/Info.plist 声明。
 			OnUrlOpen:  func(url string) { app.handleArgs([]string{url}) },

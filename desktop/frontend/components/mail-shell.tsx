@@ -1847,7 +1847,7 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
         }
         list={
           <>
-            <div className="border-border flex shrink-0 items-center gap-2 border-b px-3 py-2">
+            <div className="titlebar border-border flex shrink-0 items-center gap-2 border-b px-3 py-2">
               <MobileNavButton kind="menu" className="-ml-1.5" />
               <Checkbox
                 aria-label={t("全选")}

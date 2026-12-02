@@ -185,7 +185,10 @@ export function AssistantShell({ active }: { active: boolean }) {
     : "";
 
   return (
-    <ScrollArea className="h-full">
+    <div className="flex h-full flex-col">
+    {/* 没有顶行: Windows 上留出右上角窗口按钮的高度, 也是拖动窗口的地方 (components/window-controls.tsx)。 */}
+    <div className="titlebar hidden h-10 shrink-0 [.win_&]:block" />
+    <ScrollArea className="min-h-0 flex-1">
       <div className="mx-auto flex max-w-3xl flex-col gap-6 p-8">
         <header className="flex items-start gap-4">
           <div className="bg-secondary flex size-12 shrink-0 items-center justify-center rounded-md">
@@ -393,6 +396,7 @@ export function AssistantShell({ active }: { active: boolean }) {
         </AlertDialogContent>
       </AlertDialog>
     </ScrollArea>
+    </div>
   );
 }
 

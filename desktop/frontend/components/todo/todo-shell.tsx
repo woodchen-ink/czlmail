@@ -300,7 +300,7 @@ export function TodoShell({ active }: { active: boolean }) {
 
   const content = (
     <div className="flex min-w-0 flex-1 flex-col">
-      <header className="border-border flex h-11 shrink-0 items-center gap-2 border-b px-4 max-md:px-2">
+      <header className="titlebar border-border flex h-11 shrink-0 items-center gap-2 border-b px-4 max-md:px-2">
         <MobileNavButton kind="menu" />
         <h2 className="min-w-0 truncate text-base font-semibold">{title}</h2>
         {loading && <Loader2 className="text-muted-foreground size-4 shrink-0 animate-spin" />}

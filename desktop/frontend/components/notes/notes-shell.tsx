@@ -362,7 +362,7 @@ export function NotesShell({ active }: { active: boolean }) {
         ? <><p className="text-muted-foreground text-sm">{t("笔记保存在个人账号的 Notes 目录中。")}</p><Button disabled={busy} onClick={() => void run(async () => { const accounts = await api.listAccounts(); const account = primaryPersonal(accounts ?? []); if (!account) return; const v = await noteApi.bind(account.id, ""); setVaults([v]); setVaultId(v.id); void sync(); })}>{t("开始使用笔记")}</Button></>
         : <p className="text-muted-foreground text-sm">{t("笔记保存在主登录个人账号的网盘里，主登录的服务器没有文件存储，暂时无法使用笔记。")}</p>}</div> : <>
         {attachmentPreview
-          ? <header className="border-border flex min-h-12 items-center gap-3 border-b px-4"><span className="min-w-0 flex-1 truncate text-sm">{attachmentPreview.name}</span><Button variant="ghost" size="sm" onClick={closePreview}>{doc.note ? t("返回笔记") : t("关闭")}</Button></header>
+          ? <header className="titlebar border-border flex min-h-12 items-center gap-3 border-b px-4"><span className="min-w-0 flex-1 truncate text-sm">{attachmentPreview.name}</span><Button variant="ghost" size="sm" onClick={closePreview}>{doc.note ? t("返回笔记") : t("关闭")}</Button></header>
           : doc.note && <NoteHeader note={doc.note} dirty={doc.dirty} failed={!!doc.error} mode={mode} busy={busy} focusTitle={created === doc.note.id} onMode={setMode}
             onRename={(value) => { const note = doc.getNote(); if (note) void rename(note, value); }}
             onAttach={() => picker.current?.click()} onDiff={compare}
@@ -387,7 +387,7 @@ export function NotesShell({ active }: { active: boolean }) {
       {/* 还没开始用笔记时只有正文区那张引导卡片, 目录没有内容可看。 */}
       <div className={cn("h-full w-full min-w-0", (mobileDoc || !vaultId) && "hidden")}>{sidebar}</div>
       <div ref={swipeBack} className={cn("bg-background flex h-full w-full min-w-0 flex-col", !mobileDoc && vaultId && "hidden")}>
-        {vaultId && (!doc.note || attachmentPreview) && <div className="border-border flex h-11 shrink-0 items-center border-b px-1">
+        {vaultId && (!doc.note || attachmentPreview) && <div className="titlebar border-border flex h-11 shrink-0 items-center border-b px-1">
           <Button variant="ghost" size="sm" onClick={() => setMobileDoc(false)}><ChevronLeft className="size-5" />{t("笔记")}</Button>
         </div>}
         <div className="min-h-0 flex-1">{main}</div>

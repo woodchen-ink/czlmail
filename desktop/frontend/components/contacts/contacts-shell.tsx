@@ -426,7 +426,7 @@ export function ContactsShell({ active }: { active: boolean }) {
 
   const list = (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="border-border shrink-0 border-b px-3 py-2">
+      <div className="titlebar border-border shrink-0 border-b px-3 py-2">
         <div className="relative">
           <Search className="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2" />
           <Input
@@ -923,9 +923,10 @@ function ContactDetailPane({
 
   return (
     <Tabs value={current} onValueChange={(v) => onTab(v as DetailTab)} className="flex h-full min-h-0 flex-col gap-0">
-      <div className="border-border @container shrink-0 border-b">
+      <div className="titlebar border-border @container shrink-0 border-b">
         <div className="mx-auto flex max-w-4xl flex-col gap-3 px-4 pt-4 @xl:gap-4 @xl:px-6 @xl:pt-6">
-          <header className="flex flex-wrap items-center gap-x-4 gap-y-3">
+          {/* 名字、单位可以选中复制; 整块顶部仍是拖动窗口的区域, 选中区除外 (globals.css 的 .titlebar)。 */}
+          <header data-selectable className="flex flex-wrap items-center gap-x-4 gap-y-3">
             {detail.photoUrl ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img src={detail.photoUrl} alt="" className="size-12 rounded-full object-cover @xl:size-16" />

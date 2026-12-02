@@ -746,7 +746,7 @@ export function EmailView({
 function ReferenceHeader({ onClose }: { onClose: () => void }) {
   useI18n();
   return (
-    <header className="border-border flex shrink-0 items-center gap-2 border-b px-3 py-2">
+    <header className="titlebar border-border flex shrink-0 items-center gap-2 border-b px-3 py-2">
       <h2 className="flex-1 text-base font-semibold">{t("原邮件")}</h2>
       <Button variant="ghost" size="icon" className="size-8" aria-label={t("隐藏原邮件")} title={t("隐藏原邮件")} onClick={onClose}>
         <X className="size-4" />
@@ -764,7 +764,7 @@ function FileHeader({ name, onClose, actions }: { name: string; onClose: () => v
     { icon: Forward, label: t("转发"), onClick: actions.forward },
   ];
   return (
-    <div className="border-border flex shrink-0 items-center gap-1 border-b px-2 py-1.5">
+    <div className="titlebar border-border flex shrink-0 items-center gap-1 border-b px-2 py-1.5">
       <MobileNavButton kind="back" />
       <Button variant="ghost" size="icon" className="size-8 shrink-0" aria-label={t("关闭")} title={t("关闭")} onClick={onClose}>
         <X className="size-4" />

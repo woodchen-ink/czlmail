@@ -4,6 +4,7 @@ import { LocaleProvider } from "@/components/locale-provider";
 import { SelectionGuard } from "@/components/selection-guard";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { WindowControls } from "@/components/window-controls";
 import { appShellBootScript } from "@/lib/app-selection";
 import { nativeBootScript } from "@/lib/native-bridge";
 import { themeBootScript } from "@/lib/theme";
@@ -25,7 +26,10 @@ export const metadata: Metadata = {
 };
 
 // iPad 的 navigator.platform 也是 MacIntel, 要排除原生壳 (native 类由 nativeBootScript 先挂上)。
-const macBootScript = `if (/Mac/.test(navigator.platform) && !document.documentElement.classList.contains("native")) document.documentElement.classList.add("mac");`;
+// win 只在 Wails 桌面壳里打 (窗口无边框, 见 desktop/window_frame.go): 浏览器直开 next dev 时有系统窗口按钮。
+const platformBootScript = `(function(){var c=document.documentElement.classList;if(c.contains("native"))return;
+if(/Mac/.test(navigator.platform))c.add("mac");
+else if(/Win/.test(navigator.platform)&&(window.runtime||window.WailsInvoke))c.add("win");})();`;
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
@@ -43,8 +47,8 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         {/* 客户端里界面文字默认不可选 (globals.css 的 html[data-app-shell]), 要在 nativeBootScript 之后。 */}
         <script dangerouslySetInnerHTML={{ __html: appShellBootScript }} />
         <script dangerouslySetInnerHTML={{ __html: themeBootScript }} />
-        {/* macOS 窗口隐藏了标题栏, 红绿灯浮在网页左上角; 同样赶在首帧前打上标记, 好让下面的标题条占位。 */}
-        <script dangerouslySetInnerHTML={{ __html: macBootScript }} />
+        {/* 窗口没有独立标题栏: macOS 红绿灯浮在左上角、Windows 窗口按钮自绘在右上角, 赶在首帧前打上平台标记好让出位置。 */}
+        <script dangerouslySetInnerHTML={{ __html: platformBootScript }} />
       </head>
       {/* 主壳锁死视口高度并禁止整页滚动: 三栏各自内部滚动,
           否则邮件列表变长会把整个窗口撑出滚动条, 侧栏与工具条跟着跑掉。 */}
@@ -52,16 +56,8 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         <SelectionGuard />
         <LocaleProvider>
           <TooltipProvider delayDuration={300}>
-            <div className="flex h-full flex-col pt-[env(safe-area-inset-top)]">
-              {/* 仅 macOS 显示(见 globals.css 的 html.mac): 给红绿灯让出位置, 同时充当拖动窗口的把手。 */}
-              <div
-                className="mac-titlebar bg-sidebar border-border text-muted-foreground h-9 shrink-0 items-center justify-center border-b text-xs font-medium select-none"
-                style={{ "--wails-draggable": "drag" } as React.CSSProperties}
-              >
-                CZL Mail
-              </div>
-              <div className="min-h-0 flex-1">{children}</div>
-            </div>
+            <div className="h-full pt-[env(safe-area-inset-top)]">{children}</div>
+            <WindowControls />
             <Toaster position="bottom-right" />
           </TooltipProvider>
         </LocaleProvider>

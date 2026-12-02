@@ -509,7 +509,7 @@ export function CalendarShell({ active }: { active: boolean }) {
 
   // 窄屏一行: 菜单 · 标题 · 翻页 · 今天 · 视图 (导入收进视图菜单)。
   const compactToolbar = (
-    <div className="border-border flex h-11 shrink-0 items-center gap-0.5 border-b px-1">
+    <div className="titlebar border-border flex h-11 shrink-0 items-center gap-0.5 border-b px-1">
       <MobileNavButton kind="menu" />
       <h2 className="min-w-0 truncate px-1 text-base font-semibold">{title}</h2>
       {loading && (
@@ -553,7 +553,7 @@ export function CalendarShell({ active }: { active: boolean }) {
 
   const detail = (
     <div className="flex h-full min-h-0 flex-col">
-      {compact ? compactToolbar : <div className="border-border flex shrink-0 flex-wrap items-center gap-2 border-b px-3 py-2">
+      {compact ? compactToolbar : <div className="titlebar border-border flex shrink-0 flex-wrap items-center gap-2 border-b px-3 py-2">
         <Button
           variant="outline"
           size="sm"

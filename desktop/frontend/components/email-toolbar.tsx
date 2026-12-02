@@ -96,7 +96,7 @@ export function EmailToolbar({
   const hint = (action: ShortcutAction) => (keys[action][0] ? formatKey(keys[action][0]) : undefined);
 
   return (
-    <div className="border-border flex shrink-0 items-center gap-0.5 overflow-x-auto border-b px-2 py-1.5">
+    <div className="titlebar border-border flex shrink-0 items-center gap-0.5 overflow-x-auto border-b px-2 py-1.5">
       <MobileNavButton kind="back" />
       <Action icon={Reply} label={t("回复")} shortcut={hint("reply")} onClick={actions.reply} showLabel />
       <Action icon={ReplyAll} label={t("全部回复")} shortcut={hint("replyAll")} onClick={actions.replyAll} />

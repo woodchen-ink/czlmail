@@ -290,7 +290,7 @@ function CompactPanes({ sidebar, list, detail, mobilePane, onMobilePaneChange, o
     <MobilePaneNavContext.Provider value={{ back, openSidebar }}>
       <div className="relative flex h-full flex-col overflow-hidden">
         {showBar && (
-          <div className="border-border flex h-11 shrink-0 items-center gap-1 border-b px-1">
+          <div className="titlebar border-border flex h-11 shrink-0 items-center gap-1 border-b px-1">
             {back && (
               <Button variant="ghost" size="sm" onClick={back}>
                 <ChevronLeft className="size-5" />

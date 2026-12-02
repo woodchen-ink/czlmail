@@ -28,6 +28,7 @@ var (
 	procSetForegroundWindow      = user32.NewProc("SetForegroundWindow")
 	procBringWindowToTop         = user32.NewProc("BringWindowToTop")
 	procAttachThreadInput        = user32.NewProc("AttachThreadInput")
+	procPostMessage              = user32.NewProc("PostMessageW")
 
 	kernel32                = syscall.NewLazyDLL("kernel32.dll")
 	procGetCurrentThreadID  = kernel32.NewProc("GetCurrentThreadId")
@@ -37,6 +38,7 @@ var (
 const (
 	swShow    = 5
 	swRestore = 9
+	wmClose   = 0x0010
 
 	// Wails 注册窗口类时用的固定类名, 见 wails/internal/frontend/desktop/windows/window.go。
 	// 我们没有覆盖 windows.Options.WindowClassName, 所以主窗口一定是这个类。
@@ -83,6 +85,15 @@ func findMainWindow() uintptr {
 	procEnumWindows.Call(enumCallback, 0)
 	mainHWND = enumFound
 	return mainHWND
+}
+
+// CloseMainWindow 给主窗口投递 WM_CLOSE, 与点系统标题栏的关闭按钮完全相同:
+// 开着「关闭缩到托盘」时只隐藏, 关闭前保存窗口位置的回调照常执行。
+// 窗口去掉系统标题栏后, 界面自绘的关闭按钮走这里。
+func CloseMainWindow() {
+	if hwnd := findMainWindow(); hwnd != 0 {
+		procPostMessage.Call(hwnd, wmClose, 0, 0)
+	}
 }
 
 // RaiseToForeground 显示窗口并把它切到前台。不改变窗口的 Z 序属性,

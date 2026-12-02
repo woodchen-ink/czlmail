@@ -4,7 +4,7 @@ import { t, tContext } from "@/lib/i18n";
 import { useI18n } from "@/components/locale-provider";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Bot, CalendarDays, Ellipsis, FolderOpen, ListTodo, Mail, NotebookPen, Settings, UsersRound } from "lucide-react";
+import { Bot, CalendarDays, CircleArrowUp, Ellipsis, FolderOpen, LoaderCircle, ListTodo, Mail, NotebookPen, Settings, UsersRound } from "lucide-react";
 import { NotesShell } from "@/components/notes/notes-shell";
 import { flushNotes, noteApi, noteEvents, type NoteConfig } from "@/lib/notes/api";
 
@@ -76,6 +76,27 @@ export function AppShell({ onSignedOut }: { onSignedOut: () => void }) {
   // 未打开过的模块不挂载，避免启动时一次性拉取全部数据。
   const [visited, setVisited] = useState<Set<Module>>(() => new Set(["mail"]));
   const compact = useCompact();
+  const [installing, setInstalling] = useState(false);
+  const installingRef = useRef(false);
+
+  // 提示里的「立即更新」与侧栏的「更新」按钮共用; 下载中再点不重复发起。
+  const install = useCallback(() => {
+    if (installingRef.current) return;
+    installingRef.current = true;
+    setInstalling(true);
+    const android = nativePlatform() === "android";
+    toast.dismiss("update-available");
+    toast.loading(t("正在下载更新…"), { id: "update-install" });
+    api
+      .installUpdate()
+      // 桌面端装完会退出并重新打开; Android 交给系统安装器后就返回, 由用户在安装器里确认。
+      .then(() => android && toast.success(t("已交给系统安装器，按提示完成更新。"), { id: "update-install" }))
+      .catch((err) => toast.error(errorMessage(err), { id: "update-install" }))
+      .finally(() => {
+        installingRef.current = false;
+        setInstalling(false);
+      });
+  }, []);
 
   // Navigation must not unmount or hide a failed save without letting the user recover it.
   const go = useCallback(async (m: Module) => {
@@ -136,23 +157,14 @@ export function AppShell({ onSignedOut }: { onSignedOut: () => void }) {
     const android = nativePlatform() === "android";
     const announce = (info: UpdateInfo) => {
       setUpdate(info);
+      // 关掉提示后, 侧栏 (窄屏是「更多」菜单) 里的「更新」按钮一直在, 随时可以装。
       toast.info(t("CZL Mail {0} 已发布", info.release?.version ?? ""), {
         id: "update-available",
         duration: Infinity,
         description: android
           ? t("更新会自动下载并校验，再交给系统安装。")
           : t("更新会自动下载、校验并重新打开程序。"),
-        action: {
-          label: t("立即更新"),
-          onClick: () => {
-            toast.loading(t("正在下载更新…"), { id: "update-install" });
-            api
-              .installUpdate()
-              // 桌面端装完会退出并重新打开; Android 交给系统安装器后就返回, 由用户在安装器里确认。
-              .then(() => android && toast.success(t("已交给系统安装器，按提示完成更新。"), { id: "update-install" }))
-              .catch((err) => toast.error(errorMessage(err), { id: "update-install" }));
-          },
-        },
+        action: { label: t("立即更新"), onClick: install },
         cancel: { label: t("稍后"), onClick: () => {} },
       });
     };
@@ -185,13 +197,18 @@ export function AppShell({ onSignedOut }: { onSignedOut: () => void }) {
       offOpenUpdate();
       window.removeEventListener("keydown", onKey);
     };
-  }, [go]);
+  }, [go, install]);
 
   const nav = getNav().filter((item) => (item.id !== "notes" || notesEnabled) && !hidden.has(item.id));
 
   return (
     <div className="flex h-full flex-col md:flex-row">
-      <nav className="border-border bg-sidebar hidden w-14 shrink-0 flex-col items-center gap-1 border-r py-3 md:flex" aria-label={t("模块")}>
+      {/* 整条模块栏的空白处都能拖动窗口。macOS 的红绿灯 (x 7–61、y 6–22, TitleBarHidden 实测) 落在栏顶:
+          栏加宽到 68px (两侧各留 7px) 并把 Logo 挪到 44px 以下, 与各栏顶行的下缘对齐。 */}
+      <nav
+        className="titlebar border-border bg-sidebar hidden w-14 shrink-0 flex-col items-center gap-1 border-r py-3 md:flex [.mac_&]:w-17 [.mac_&]:pt-11"
+        aria-label={t("模块")}
+      >
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src="/logo.svg" alt="CZL Mail" className="mb-3 size-8 dark:hidden" />
         {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -206,10 +223,12 @@ export function AppShell({ onSignedOut }: { onSignedOut: () => void }) {
           />
         ))}
         <div className="flex-1" />
+        {update?.available && (
+          <UpdateRailButton version={update.release?.version ?? ""} busy={installing} onClick={install} />
+        )}
         <RailButton item={{ label: t("AI 助手"), icon: Bot, shortcut: `${MOD}5` }} active={module === "assistant"} onClick={() => void go("assistant")} />
         <RailButton
-          badge={!!update?.available}
-          item={{ label: update?.available ? t("设置（有新版本）") : t("设置"), icon: Settings, shortcut: `${MOD},` }}
+          item={{ label: t("设置"), icon: Settings, shortcut: `${MOD},` }}
           active={module === "settings"}
           onClick={() => go("settings")}
         />
@@ -258,7 +277,7 @@ export function AppShell({ onSignedOut }: { onSignedOut: () => void }) {
           items={nav}
           module={module}
           unread={unread}
-          updateBadge={!!update?.available}
+          update={update?.available ? { version: update.release?.version ?? "", busy: installing, install } : null}
           onSelect={(m) => void go(m)}
         />
       )}
@@ -316,6 +335,35 @@ function RailButton({
   );
 }
 
+/**
+ * 有新版本时常驻在侧栏下方的「更新」按钮, 点一下直接下载安装 (与提示里的「立即更新」相同)。
+ * 提示被关掉或错过后, 不必再进设置找。
+ */
+function UpdateRailButton({ version, busy, onClick }: { version: string; busy: boolean; onClick: () => void }) {
+  useI18n();
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          type="button"
+          onClick={onClick}
+          disabled={busy}
+          aria-label={t("更新到 {0}", version)}
+          className={cn(
+            // 不用品牌浅底: 那是「当前模块」的选中态, 按钮会被看成选中了。
+            "text-brand-strong mb-1 flex w-11 flex-col items-center gap-1 rounded-md py-1.5 text-[10px] leading-none font-medium transition-colors",
+            "hover:bg-muted focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none disabled:opacity-60",
+          )}
+        >
+          {busy ? <LoaderCircle className="size-4 animate-spin" /> : <CircleArrowUp className="size-4" />}
+          {t("更新")}
+        </button>
+      </TooltipTrigger>
+      <TooltipContent side="right">{busy ? t("正在下载更新…") : t("更新到 {0}", version)}</TooltipContent>
+    </Tooltip>
+  );
+}
+
 /** 窄屏底部固定显示的模块 (按这个顺序取前 4 个可用的), 其余收进「更多」。 */
 const BOTTOM_PRIMARY: Module[] = ["mail", "todo", "calendar", "notes", "contacts", "files"];
 const BOTTOM_SLOTS = 4;
@@ -330,21 +378,23 @@ function BottomNav({
   items,
   module,
   unread,
-  updateBadge,
+  update,
   onSelect,
 }: {
   items: { id: Module; label: string; icon: typeof Mail }[];
   module: Module;
   unread: number;
-  updateBadge: boolean;
+  /** 有新版本时「更多」上挂红点, 菜单第一项是「更新」(点了直接装)。 */
+  update: { version: string; busy: boolean; install: () => void } | null;
   onSelect: (m: Module) => void;
 }) {
   useI18n();
   const primaryIds = BOTTOM_PRIMARY.filter((id) => items.some((i) => i.id === id)).slice(0, BOTTOM_SLOTS);
   const primary = primaryIds.map((id) => items.find((i) => i.id === id)!);
-  const more: { id: Module; label: string; icon: typeof Mail; dot?: boolean }[] = [
+  const updateBadge = !!update;
+  const more: { id: Module; label: string; icon: typeof Mail }[] = [
     ...items.filter((i) => !primaryIds.includes(i.id)),
-    { id: "settings", label: t("设置"), icon: Settings, dot: updateBadge },
+    { id: "settings", label: t("设置"), icon: Settings },
   ];
   const moreActive = more.some((i) => i.id === module);
   const slot = "text-muted-foreground relative flex h-14 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 text-[11px]";
@@ -384,6 +434,12 @@ function BottomNav({
           </button>
         </DropdownMenuTrigger>
         <DropdownMenuContent side="top" align="end" sideOffset={6} className="min-w-44">
+          {update && (
+            <DropdownMenuItem disabled={update.busy} onSelect={update.install} className="text-brand-strong gap-3 py-2.5 [&_svg]:text-brand-strong">
+              {update.busy ? <LoaderCircle className="size-4 animate-spin" /> : <CircleArrowUp className="size-4" />}
+              <span className="flex-1">{update.busy ? t("正在下载更新…") : t("更新到 {0}", update.version)}</span>
+            </DropdownMenuItem>
+          )}
           {more.map((item) => {
             const Icon = item.icon;
             return (
@@ -394,7 +450,6 @@ function BottomNav({
               >
                 <Icon className="size-4" />
                 <span className="flex-1">{item.label}</span>
-                {item.dot && <span className="bg-destructive size-2 rounded-full" />}
               </DropdownMenuItem>
             );
           })}
