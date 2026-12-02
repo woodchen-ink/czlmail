@@ -15,7 +15,6 @@ import {
   Mail as MailIcon,
   PenSquare,
   RefreshCw,
-  RotateCcw,
   Search,
   ShieldAlert,
   Star,
@@ -89,7 +88,7 @@ import { emailKey, groupByAccount, parseEmailKey } from "@/lib/email-key";
 import { warmEmails } from "@/lib/email-cache";
 import { cachedList, rememberList } from "@/lib/list-cache";
 import { beginDraftIntent } from "@/lib/draft-transition";
-import { formatKey, formatKeys, shortcutActionOf, useShortcuts, type ShortcutAction } from "@/lib/shortcuts";
+import { formatKey, shortcutActionOf, useShortcuts, type ShortcutAction } from "@/lib/shortcuts";
 import { clearSessionCaches } from "@/lib/session-caches";
 
 const PAGE_SIZE = 50;
@@ -409,8 +408,6 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
   const emptying = useRef(new Set<string>());
   /** 最近一次可撤销的邮件操作, Ctrl+Z 撤销它。只记一步, 与 Outlook 相同。 */
   const lastUndo = useRef<UndoEntry | null>(null);
-  // 列表上方的「撤销」按钮据此置灰。
-  const [canUndo, setCanUndo] = useState(false);
 
   const overlay = useCallback((list: EmailSummary[]) => {
     const hidden = hiddenIds.current;
@@ -998,17 +995,13 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
           trigger: () => {
             if (used) return;
             used = true;
-            if (lastUndo.current === e) {
-              lastUndo.current = null;
-              setCanUndo(false);
-            }
+            if (lastUndo.current === e) lastUndo.current = null;
             toast.dismiss(toastId);
             if (m.remove) void restore();
             else revert();
           },
         };
         lastUndo.current = e;
-        setCanUndo(true);
         entry = e;
       }
       if (m.done) {
@@ -1895,17 +1888,6 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
                 )}
               </div>
 
-              <Button
-                variant="ghost"
-                size="icon"
-                className="size-8 shrink-0"
-                onClick={undoLast}
-                disabled={!canUndo}
-                aria-label={t("撤销")}
-                title={shortcuts.undo.length > 0 ? `${t("撤销")} (${formatKeys(shortcuts.undo)})` : t("撤销")}
-              >
-                <RotateCcw className="size-4" />
-              </Button>
               {scrolledAway ? (
                 <Button
                   variant="ghost"
@@ -2130,7 +2112,10 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
                 active={active}
               />
             ) : (
-              <div className="text-muted-foreground flex h-full items-center justify-center text-sm">{t("选择一封邮件")}</div>
+              <div className="text-muted-foreground relative flex h-full items-center justify-center text-sm">
+                <div aria-hidden="true" className="titlebar absolute inset-x-0 top-0 hidden h-12 [.mac_&]:block [.win_&]:block" />
+                {t("选择一封邮件")}
+              </div>
             )}
           </div>
         }
