@@ -315,7 +315,9 @@
     [role="button"], [role="tab"], [role="checkbox"], [role="combobox"], [contenteditable="true"], [data-no-drag],
     [data-selectable]
   ) { --wails-draggable: no-drag; }
-  html.win [data-caption-end] { padding-right: calc(var(--caption-width) + 0.25rem) !important; }
+  /* 用外边距不用内边距: 可横向滚动的工具条 (邮件工具条) 内容放不下时会画进自己的内边距, 从窗口按钮底下露出来。
+     让出的那段下方的分隔线由窗口按钮补上 (window-controls.tsx 按这一行的高度与下边框画)。 */
+  html.win [data-caption-end] { margin-right: var(--caption-width) !important; }
 }
 html.win { --caption-width: 138px; }
 
