@@ -83,6 +83,7 @@ import {
 } from "@/lib/date";
 import { useCompact } from "@/lib/use-compact";
 import { supports } from "@/lib/account-features";
+import { listen, takePendingCalendarOpen, type AppMessages } from "@/lib/app-bus";
 
 const HIDDEN_KEY = "czlmail.calendar.hidden";
 const VIEW_KEY = "czlmail.calendar.view";
@@ -235,6 +236,23 @@ export function CalendarShell({ active }: { active: boolean }) {
       offAccounts();
     };
   }, [loadCalendars, loadEvents]);
+
+  // 右侧面板: 跳到那天, 打开或新建日程。面板可能早于本模块挂载发出请求, 先取走排队的那一个。
+  useEffect(() => {
+    const apply = ({ day, target }: AppMessages["calendarOpen"]) => {
+      const [y, m, d] = day.split("-").map(Number);
+      if (y && m && d) setCursor(new Date(y, m - 1, d));
+      if (target?.kind === "edit") setTarget(target);
+      if (target?.kind === "new")
+        setTarget({ kind: "new", start: new Date(target.start), end: new Date(target.end), allDay: target.allDay });
+    };
+    const pending = takePendingCalendarOpen();
+    if (pending) apply(pending);
+    return listen("calendarOpen", (detail) => {
+      takePendingCalendarOpen();
+      apply(detail);
+    });
+  }, []);
 
   const visibleEvents = useMemo(
     () =>

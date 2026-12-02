@@ -1596,5 +1596,14 @@
   "未读邮件都看完了": "Vše přečteno",
   "收件箱是空的": "Složka Příchozí je prázdná",
   "新邮件到了会出现在这里。": "Nové zprávy se objeví tady.",
-  "这个文件夹里还没有邮件": "V této složce zatím nejsou žádné zprávy"
+  "这个文件夹里还没有邮件": "V této složce zatím nejsou žádné zprávy",
+  "明天": "Zítra",
+  "现在": "Teď",
+  "{0} 分钟后": "za {0} min",
+  "侧边面板": "Postranní panel",
+  "小月历": "Malý kalendář",
+  "关闭侧边面板": "Zavřít postranní panel",
+  "调整侧边面板宽度": "Změnit šířku postranního panelu",
+  "不显示": "Nic",
+  "在窗口右侧显示小月历和议程，用左侧模块栏里 AI 助手上方的按钮（Ctrl+Shift+P）打开；只保存在这台设备": "Malý kalendář a agenda vpravo v okně. Otevírá se tlačítkem nad AI asistentem v levé liště (Ctrl+Shift+P); platí jen pro toto zařízení"
 }

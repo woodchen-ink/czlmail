@@ -1596,5 +1596,14 @@
   "未读邮件都看完了": "You've read everything",
   "收件箱是空的": "Your inbox is empty",
   "新邮件到了会出现在这里。": "New emails will show up here.",
-  "这个文件夹里还没有邮件": "No emails in this folder yet"
+  "这个文件夹里还没有邮件": "No emails in this folder yet",
+  "明天": "Tomorrow",
+  "现在": "Now",
+  "{0} 分钟后": "in {0} min",
+  "侧边面板": "Side panel",
+  "小月历": "Mini month",
+  "关闭侧边面板": "Close side panel",
+  "调整侧边面板宽度": "Resize side panel",
+  "不显示": "Nothing",
+  "在窗口右侧显示小月历和议程，用左侧模块栏里 AI 助手上方的按钮（Ctrl+Shift+P）打开；只保存在这台设备": "Shows a mini month and the agenda on the right of the window. Open it with the button above AI assistant in the left rail (Ctrl+Shift+P); saved on this device only"
 }
