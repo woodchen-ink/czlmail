@@ -47,6 +47,7 @@ import { UpstreamBadge } from "@/components/upstream-status";
 import { openExternal } from "@/lib/external";
 import { upstreamKind } from "@/lib/upstream";
 import { cn } from "@/lib/utils";
+import { MAIL_SIDEBAR_ROW_HEIGHT } from "@/lib/mail-toolbar-layout";
 import { draggedEmails, onEmailDrag } from "@/lib/email-drag";
 import { Events, api, errorMessage, onEvent, type Account, type Mailbox, type PullStatus } from "@/lib/api";
 
@@ -407,12 +408,12 @@ export function MailSidebar({
               onClick={() => toggle(key)}
               {...dragExpand(key)}
               aria-expanded={open}
-              className="text-muted-foreground hover:text-foreground flex min-w-0 flex-1 items-center gap-1.5 rounded-sm px-2 py-1 text-left text-xs"
+              className={`${MAIL_SIDEBAR_ROW_HEIGHT} text-muted-foreground hover:bg-muted hover:text-foreground flex min-w-0 flex-1 items-center gap-1.5 rounded-sm px-2 text-left text-sm`}
             >
               <ChevronDown
-                className={cn("size-3 shrink-0 transition-transform", !open && "-rotate-90")}
+                className={cn("size-3.5 shrink-0 transition-transform", !open && "-rotate-90")}
               />
-              <KindIcon className="size-3.5 shrink-0" />
+              <KindIcon className="size-4 shrink-0" />
               <AccountDot color={accountColor(acc.id, looks)} />
               <span className="min-w-0 flex-1 truncate" title={acc.name}>
                 {accountName(acc, looks)}
@@ -563,7 +564,7 @@ export function MailSidebar({
                         aria-expanded={open}
                         aria-label={open ? t("收起各账号") : t("按账号展开")}
                         title={open ? t("收起各账号") : t("按账号展开")}
-                        className="text-muted-foreground hover:text-foreground flex w-4 shrink-0 justify-center rounded-sm py-1.5"
+                        className={`${MAIL_SIDEBAR_ROW_HEIGHT} text-muted-foreground hover:text-foreground flex w-4 shrink-0 items-center justify-center rounded-sm`}
                       >
                         <ChevronDown className={cn("size-3 transition-transform", !open && "-rotate-90")} />
                       </button>
@@ -798,7 +799,7 @@ function Section({
           {...headerProps}
           onClick={onToggle}
           aria-expanded={open}
-          className="hover:bg-muted flex min-w-0 flex-1 items-center gap-1.5 rounded-sm px-2 py-1 text-left text-sm font-semibold"
+          className={`${MAIL_SIDEBAR_ROW_HEIGHT} hover:bg-muted flex min-w-0 flex-1 items-center gap-1.5 rounded-sm px-2 text-left text-sm font-semibold`}
         >
           <ChevronDown className={cn("size-3.5 shrink-0 transition-transform", !open && "-rotate-90")} />
           <AccountDot color={color} />

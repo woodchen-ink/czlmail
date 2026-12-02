@@ -4,6 +4,7 @@ import { t } from "@/lib/i18n";
 import { useI18n } from "@/components/locale-provider";
 import { formatKey, useShortcuts, type ShortcutAction } from "@/lib/shortcuts";
 import { MobileNavButton } from "@/components/pane-layout";
+import { MAIL_TOOLBAR_ROW } from "@/lib/mail-toolbar-layout";
 
 import {
   Archive,
@@ -96,7 +97,7 @@ export function EmailToolbar({
   const hint = (action: ShortcutAction) => (keys[action][0] ? formatKey(keys[action][0]) : undefined);
 
   return (
-    <div className="titlebar border-border flex shrink-0 items-center gap-0.5 overflow-x-auto border-b px-2 py-1.5">
+    <div className={`${MAIL_TOOLBAR_ROW} gap-0.5 overflow-x-auto px-2`}>
       <MobileNavButton kind="back" />
       <Action icon={Reply} label={t("回复")} shortcut={hint("reply")} onClick={actions.reply} showLabel />
       <Action icon={ReplyAll} label={t("全部回复")} shortcut={hint("replyAll")} onClick={actions.replyAll} />
@@ -114,7 +115,7 @@ export function EmailToolbar({
       ) : (
         <Action icon={ShieldAlert} label={t("垃圾邮件")} shortcut={hint("junk")} onClick={() => actions.junk(true)} showLabel />
       )}
-      <Action icon={Mail} label={t("标为未读")} shortcut={hint("markUnread")} onClick={actions.markUnread} />
+      <Action icon={Mail} label={t("标为未读")} shortcut={hint("markUnread")} onClick={actions.markUnread} showLabel />
 
       <div className="min-w-2 flex-1" />
 

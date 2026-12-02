@@ -55,6 +55,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
+import { MAIL_TOOLBAR_ROW } from "@/lib/mail-toolbar-layout";
 import {
   api,
   blobUrl,
@@ -716,7 +717,7 @@ export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourc
         <div className="border-accent bg-card/90 text-accent pointer-events-none absolute inset-2 z-40 flex items-center justify-center rounded-md border-2 border-dashed text-sm font-medium">
           {t("松开即可添加为附件")}</div>
       )}
-      <header className="titlebar border-border flex shrink-0 items-center gap-2 border-b px-3 py-2">
+      <header className={`${MAIL_TOOLBAR_ROW} gap-2 px-3`}>
         <Button variant="ghost" size="icon" className="size-8" aria-label={t("关闭")} onClick={close}>
           <X className="size-4" />
         </Button>

@@ -3,6 +3,7 @@
 import { t } from "@/lib/i18n";
 import { useI18n } from "@/components/locale-provider";
 import { MobileNavButton } from "@/components/pane-layout";
+import { MAIL_TOOLBAR_ROW } from "@/lib/mail-toolbar-layout";
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, FileText, Forward, Languages, Loader2, Reply, ReplyAll, ShieldCheck, Sparkles, Undo2, X } from "lucide-react";
@@ -746,7 +747,7 @@ export function EmailView({
 function ReferenceHeader({ onClose }: { onClose: () => void }) {
   useI18n();
   return (
-    <header className="titlebar border-border flex shrink-0 items-center gap-2 border-b px-3 py-2">
+    <header className={`${MAIL_TOOLBAR_ROW} gap-2 px-3`}>
       <h2 className="flex-1 text-base font-semibold">{t("原邮件")}</h2>
       <Button variant="ghost" size="icon" className="size-8" aria-label={t("隐藏原邮件")} title={t("隐藏原邮件")} onClick={onClose}>
         <X className="size-4" />
@@ -764,7 +765,7 @@ function FileHeader({ name, onClose, actions }: { name: string; onClose: () => v
     { icon: Forward, label: t("转发"), onClick: actions.forward },
   ];
   return (
-    <div className="titlebar border-border flex shrink-0 items-center gap-1 border-b px-2 py-1.5">
+    <div className={`${MAIL_TOOLBAR_ROW} gap-1 px-2`}>
       <MobileNavButton kind="back" />
       <Button variant="ghost" size="icon" className="size-8 shrink-0" aria-label={t("关闭")} title={t("关闭")} onClick={onClose}>
         <X className="size-4" />

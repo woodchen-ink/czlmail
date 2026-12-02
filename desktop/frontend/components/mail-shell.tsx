@@ -60,6 +60,7 @@ import {
 import { useFavoriteFolders } from "@/lib/favorite-folders";
 import { mailboxLabel } from "@/components/mailbox-tree";
 import { MobileNavButton, PaneLayout, type MobilePane } from "@/components/pane-layout";
+import { MAIL_SIDEBAR_ROW_HEIGHT, MAIL_TOOLBAR_ROW } from "@/lib/mail-toolbar-layout";
 import { useCompact } from "@/lib/use-compact";
 import { ShortcutsDialog } from "@/components/shortcuts-dialog";
 import { SourceDialog } from "@/components/source-dialog";
@@ -1812,7 +1813,7 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
             />
 
             <div className="px-2 pb-2">
-              <Button className="w-full" size="sm" onClick={() => setDraft({ to: "", cc: "", subject: "", html: "" })}>
+              <Button className={`w-full ${MAIL_SIDEBAR_ROW_HEIGHT}`} size="sm" onClick={() => setDraft({ to: "", cc: "", subject: "", html: "" })}>
                 <PenSquare className="size-4" />
                 {t("写邮件")}</Button>
             </div>
@@ -1847,7 +1848,7 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
         }
         list={
           <>
-            <div className="titlebar border-border flex shrink-0 items-center gap-2 border-b px-3 py-2">
+            <div className={`${MAIL_TOOLBAR_ROW} gap-2 px-3`}>
               <MobileNavButton kind="menu" className="-ml-1.5" />
               <Checkbox
                 aria-label={t("全选")}
