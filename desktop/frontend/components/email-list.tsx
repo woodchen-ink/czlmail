@@ -65,6 +65,15 @@ export interface ListNav {
     open: boolean,
     selected?: { accountId: string; threadId?: string; id: string } | null,
   ): EmailSummary | null;
+  /**
+   * Home/End、PgUp/PgDn: 从 from 所在的会话行往上 (dir = -1) 或往下 (1) 跳一屏 (page), 或跳到列表头/尾 (edge),
+   * 只落在会话行上。返回目标行的那封; open: 像点击一样展开它 (只移动焦点、扩展多选时不展开)。
+   */
+  jump(from: string, kind: "page" | "edge", dir: 1 | -1, open: boolean): EmailSummary | null;
+  /** 会话行的键, 按屏幕上的顺序 (多选的单位是会话行, 展开区里的往来不参加多选)。 */
+  rowKeys(): string[];
+  /** 把焦点移到某一行并滚进视野, 选中不变 (Shift/Ctrl+方向键移动的焦点行, 同资源管理器的焦点框)。 */
+  focusRow(key: string): void;
 }
 
 interface Props {
@@ -79,9 +88,15 @@ interface Props {
   onToggleFlag: (email: EmailSummary) => void;
   /** member: 展开会话里的成员行 (只删这一封); 会话行删除的是整个会话, 由调用方决定。 */
   onDelete?: (email: EmailSummary, member?: boolean) => void;
-  /** 多选的邮件键。checked 非空时点击行切换勾选而不是打开。 */
+  /** 多选的邮件键。 */
   checked?: Set<string>;
-  onCheck?: (key: string, range: boolean) => void;
+  /**
+   * 勾选一行, 同 Windows 资源管理器 / Outlook: shift 选区间, ctrl (⌘) 加选或取消一行;
+   * row: 点的是行本身 (带修饰键), 而不是头像或勾选框。
+   */
+  onCheck?: (key: string, how: { shift: boolean; ctrl: boolean; row: boolean }) => void;
+  /** 触屏 (窄屏): 有多选时点行切换勾选而不是打开; 桌面上点行总是只选中这一封, 同 Outlook。 */
+  toggleOnClick?: boolean;
   /** 给行套上右键菜单。member: 展开会话里的成员行, 否则是代表整个会话的会话行。 */
   rowMenu?: (email: EmailSummary, row: React.ReactElement, member?: boolean) => React.ReactElement;
   /**
@@ -129,6 +144,7 @@ export function EmailList({
   onDelete,
   checked,
   onCheck,
+  toggleOnClick = false,
   rowMenu,
   overlay,
   onScrollContainer,
@@ -244,6 +260,20 @@ export function EmailList({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [threads]);
 
+  /** 选中的邮件在列表上的那一行; 是会话里较早的一封时, 列表上只有代表整个会话的那一行。 */
+  const rowOf = useCallback(
+    (key: string): HTMLElement | null => {
+      const root = scrollRef.current;
+      if (!root) return null;
+      const find = (k: string) => root.querySelector<HTMLElement>(`[data-email-key="${CSS.escape(k)}"]`);
+      const target = emails.find((e) => emailKey(e) === key);
+      const tk = target ? threadKey(target) : "";
+      const head = tk ? rows.find(({ head: h }) => threadKey(h) === tk)?.head : undefined;
+      return find(key) ?? (head ? find(emailKey(head)) : null);
+    },
+    [emails, rows],
+  );
+
   useImperativeHandle(navRef, () => ({
     move(selectedKey, delta, selected, later) {
       pendingStep.current = null;
@@ -295,25 +325,50 @@ export function EmailList({
       }
       return emailKey(sel) === emailKey(head) ? null : head;
     },
+    jump(from, kind, dir, open) {
+      const root = scrollRef.current;
+      if (!root) return null;
+      const heads = [...root.querySelectorAll<HTMLElement>("[data-row-head]")];
+      if (heads.length === 0) return null;
+      // from 可能是展开区里的一封: 从它所在的会话行起跳。
+      const fromRow = from ? rowOf(from)?.closest("[data-thread-row]")?.querySelector<HTMLElement>("[data-row-head]") : null;
+      const i = fromRow ? heads.indexOf(fromRow) : -1;
+      let j: number;
+      if (kind === "edge") j = dir < 0 ? 0 : heads.length - 1;
+      else if (i < 0) j = 0;
+      else {
+        // 翻一屏: 落在离起点一个可视高度处的那一行, 至少走一行。
+        const limit = heads[i].getBoundingClientRect().top + dir * root.clientHeight;
+        j = i;
+        for (let k = i + dir; k >= 0 && k < heads.length; k += dir) {
+          const top = heads[k].getBoundingClientRect().top;
+          if (k !== i + dir && (dir > 0 ? top > limit : top < limit)) break;
+          j = k;
+        }
+      }
+      const key = heads[j]?.dataset.emailKey;
+      const email = rows.find((r) => emailKey(r.head) === key)?.head ?? null;
+      if (email && open) {
+        keyboardInList.current = !!root.contains(document.activeElement);
+        expandThread(email);
+      }
+      return email;
+    },
+    rowKeys() {
+      return rows.map((r) => emailKey(r.head));
+    },
+    focusRow(key) {
+      const row = rowOf(key);
+      if (!row) return;
+      if (row !== document.activeElement) row.focus({ preventScroll: true });
+      row.scrollIntoView({ block: "nearest" });
+    },
   }));
 
   // 从通讯录、通知或链接打开的邮件可能在屏幕外, 选中变化后把那一行滚进视野。
   // block: "nearest" 在行已经可见时什么都不做, 所以点击行本身不会引起跳动;
   // 记下滚过的键, 列表刷新(新邮件、标记已读)时不把用户滚回去。
   const scrolledTo = useRef("");
-  /** 选中的邮件在列表上的那一行; 是会话里较早的一封时, 列表上只有代表整个会话的那一行。 */
-  const rowOf = useCallback(
-    (key: string): HTMLElement | null => {
-      const root = scrollRef.current;
-      if (!root) return null;
-      const find = (k: string) => root.querySelector<HTMLElement>(`[data-email-key="${CSS.escape(k)}"]`);
-      const target = emails.find((e) => emailKey(e) === key);
-      const tk = target ? threadKey(target) : "";
-      const head = tk ? rows.find(({ head: h }) => threadKey(h) === tk)?.head : undefined;
-      return find(key) ?? (head ? find(emailKey(head)) : null);
-    },
-    [emails, rows],
-  );
   useEffect(() => {
     if (!selectedKey || scrolledTo.current === selectedKey) return;
     const row = rowOf(selectedKey);
@@ -379,7 +434,7 @@ export function EmailList({
   }
 
   return (
-    <ScrollArea ref={setScrollEl} onScroll={reportScroll} className="h-full overflow-x-hidden">
+    <ScrollArea ref={setScrollEl} onScroll={reportScroll} data-mail-list="" className="h-full overflow-x-hidden">
       <ul className="flex flex-col" onFocus={onRowFocus}>
         {rows.map(({ head: email, unread }) => {
           const key = emailKey(email);
@@ -399,7 +454,7 @@ export function EmailList({
           // 多选时会话行左侧多一列勾选框, 成员行也要同样右移, 串联细线才能对齐头像。
           const multi = !!onCheck && (checked?.size ?? 0) > 0;
           return (
-            <li key={key} className="relative">
+            <li key={key} data-thread-row="" className="relative">
               {/* 账号颜色 (设置 → 账户): 统一视图里一眼分出哪个邮箱的信。画在整个会话 (会话行 + 展开区) 上:
                 行的绝对定位不含它自己的下边框, 画在行里会被行间分隔线截成一段一段; 同一账号的相邻会话连成一条。 */}
               {account?.color && (
@@ -416,23 +471,21 @@ export function EmailList({
                   role="button"
                   tabIndex={0}
                   data-email-key={key}
+                  data-row-head=""
                   aria-current={key === selectedKey ? "true" : undefined}
                   {...dragProps(email)}
                   onClick={(e) => {
-                    if (
-                      onCheck &&
-                      (e.ctrlKey ||
-                        e.metaKey ||
-                        e.shiftKey ||
-                        (checked?.size ?? 0) > 0)
-                    ) {
-                      onCheck(key, e.shiftKey);
+                    const mod = e.ctrlKey || e.metaKey || e.shiftKey;
+                    if (onCheck && (mod || (toggleOnClick && (checked?.size ?? 0) > 0))) {
+                      onCheck(key, { shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey, row: mod });
                       return;
                     }
                     onSelect(key);
                     expandThread(email);
                   }}
                   onKeyDown={(e) => {
+                    // Ctrl+空格 (勾选焦点行)、Shift+Enter 等组合键交给 mail-shell。
+                    if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
                     if (e.key === "Enter" || e.key === " ") {
                       e.preventDefault();
                       onSelect(key);
@@ -442,8 +495,9 @@ export function EmailList({
                   className={cn(
                     "group border-border relative flex w-full cursor-default gap-2 border-b px-3 py-2.5 text-left transition-colors",
                     "hover:bg-muted focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none",
-                    ((highlightSelected && key === selectedKey) || isChecked) && SELECTED_ROW,
-                    childSelected && "bg-secondary",
+                    // 多选时只有勾选的行算选中; 阅读栏里开着、却没勾选的那封淡一些, 看得出批量操作不含它。
+                    ((highlightSelected && key === selectedKey && !multi) || isChecked) && SELECTED_ROW,
+                    (childSelected || (highlightSelected && key === selectedKey && multi && !isChecked)) && "bg-secondary",
                     dragging.has(key) && "opacity-40",
                   )}
                 >
@@ -454,7 +508,7 @@ export function EmailList({
                       className="mt-2.5 -ml-1 shrink-0"
                       onClick={(e) => {
                         e.stopPropagation();
-                        onCheck(key, e.shiftKey);
+                        onCheck(key, { shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey, row: false });
                       }}
                     >
                       <Checkbox
@@ -477,7 +531,7 @@ export function EmailList({
                         disabled={!onCheck}
                         onClick={(e) => {
                           e.stopPropagation();
-                          onCheck?.(key, e.shiftKey);
+                          onCheck?.(key, { shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey, row: false });
                         }}
                         className="group/avatar relative block size-9 rounded-full"
                       >
@@ -653,6 +707,7 @@ export function EmailList({
                             onClick={() => onSelect(emailKey(m), m)}
                             onKeyDown={(e) => {
                               if (e.target !== e.currentTarget) return;
+                              if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
                               if (e.key === "Enter" || e.key === " ") {
                                 e.preventDefault();
                                 onSelect(emailKey(m), m);

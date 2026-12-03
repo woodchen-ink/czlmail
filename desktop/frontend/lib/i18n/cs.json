@@ -1628,5 +1628,13 @@
   "今天要做什么？按 Enter 添加": "Co je dnes potřeba? Přidáte klávesou Enter",
   "没有过期或今天到期的待办": "Nic po termínu ani na dnes",
   "这个会话里的 {0} 封邮件": "zprávy této konverzace ({0})",
-  "彻底删除（不放入回收站）": "Trvale smazat (bez Koše)"
+  "彻底删除（不放入回收站）": "Trvale smazat (bez Koše)",
+  "选择列表里的全部邮件": "Vybrat všechny zprávy v seznamu",
+  "扩展选择": "Rozšířit výběr",
+  "跳到第一封、最后一封或翻一页（加 Shift 扩展选择）": "Na první či poslední zprávu nebo o stránku (se Shift rozšíří výběr)",
+  "移动焦点而不改变选择": "Posunout se bez změny výběru",
+  "选择或取消选择焦点所在的邮件": "Přidat zprávu do výběru nebo ji z něj odebrat",
+  "Ctrl+点击 / Shift+点击": "Ctrl+klik / Shift+klik",
+  "加选一封 / 选择一个区间": "Přidat zprávu do výběru / vybrat rozsah",
+  "取消多选": "Zrušit výběr více zpráv"
 }

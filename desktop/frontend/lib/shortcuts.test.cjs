@@ -90,3 +90,11 @@ test("Shift+Delete deletes permanently, plain Delete moves to the trash", () => 
   assert.equal(api.shortcutActionOf(key("Delete")), "trash");
   assert.equal(api.shortcutActionOf(key("Delete", { shiftKey: true })), "trashForever");
 });
+
+test("List selection and paging keys (as in Outlook) cannot be bound to actions", () => {
+  const { api } = load();
+  for (const k of ["Shift+ArrowDown", "Ctrl+Shift+ArrowUp", "Ctrl+ArrowDown", "Home", "Shift+End", "PageDown", "Ctrl+Shift+PageUp", "Ctrl+Space", "Ctrl+a"]) {
+    assert.equal(api.addShortcutKey("next", k), "reserved", k);
+  }
+  assert.equal(api.addShortcutKey("next", "n"), null);
+});
