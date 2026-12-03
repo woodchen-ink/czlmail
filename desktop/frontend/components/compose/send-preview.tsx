@@ -53,7 +53,8 @@ export function SendPreviewDialog({ open, onOpenChange, html, inlineImages, from
               </div>
             ))}
         </dl>
-        <div className="min-h-0 flex-1 overflow-auto">
+        {/* 滚动条位置固定留出: 否则正文变高出现竖向滚动条后可用宽度变窄, 按原宽度排好的正文会多出一条横向滚动条。 */}
+        <div className="min-h-0 flex-1 overflow-auto [scrollbar-gutter:stable]">
           {open && (
             <EmailBody
               html={html}
