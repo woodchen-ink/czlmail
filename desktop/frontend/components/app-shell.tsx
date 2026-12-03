@@ -37,6 +37,7 @@ import { SELECTED_NAV } from "@/lib/selection";
 import { toast } from "sonner";
 
 import { anyAccountSupports, useAccounts, type Feature } from "@/lib/account-features";
+import { useMessageMarksState } from "@/lib/message-tags";
 import { Events, api, errorMessage, onEvent, type UpdateInfo } from "@/lib/api";
 import { listen, send, type Module } from "@/lib/app-bus";
 import { nativePlatform } from "@/lib/native-bridge";
@@ -110,10 +111,14 @@ export function AppShell({ onSignedOut }: { onSignedOut: () => void }) {
     setPeek(false);
   }
   const panelToggle = useRef<HTMLButtonElement>(null);
-  const panelAvailable = useMemo(
-    () => new Set<PanelSection>(anyAccountSupports(accounts, "calendars") ? ["month", "agenda"] : []),
-    [accounts],
-  );
+  const { taskFlags } = useMessageMarksState();
+  const panelAvailable = useMemo(() => {
+    const calendars = anyAccountSupports(accounts, "calendars");
+    const out = new Set<PanelSection>(calendars ? ["month", "agenda"] : []);
+    // 待办: 任务存在日历里; 没有日历时还可以只列旗标邮件。
+    if (calendars || taskFlags) out.add("todo");
+    return out;
+  }, [accounts, taskFlags]);
   const panelSections = visibleSections(panel, module, panelAvailable);
   const panelAllOff = !PANEL_SECTIONS.some((s) => panel.sections[s]);
   // 都没勾时开关照样在 (点了全部勾回来); 勾了的都与当前模块重复时开关隐藏。
@@ -350,6 +355,7 @@ export function AppShell({ onSignedOut }: { onSignedOut: () => void }) {
           mode={roomy ? "column" : "overlay"}
           onClose={closePanel}
           toggleRef={panelToggle}
+          taskFlags={taskFlags}
         />
       )}
       {compact && (

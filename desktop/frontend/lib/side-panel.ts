@@ -2,7 +2,7 @@
 
 import { useSyncExternalStore } from "react";
 
-import { t } from "@/lib/i18n";
+import { t, tContext } from "@/lib/i18n";
 import type { Module } from "@/lib/app-bus";
 
 /**
@@ -11,10 +11,10 @@ import type { Module } from "@/lib/app-bus";
  * 只记在本机 (localStorage), 跟分栏宽度一样随这台机器的屏幕走, 不同步到别的设备。
  */
 
-export type PanelSection = "month" | "agenda";
+export type PanelSection = "month" | "agenda" | "todo";
 
 /** 面板里从上到下的顺序。 */
-export const PANEL_SECTIONS: readonly PanelSection[] = ["month", "agenda"];
+export const PANEL_SECTIONS: readonly PanelSection[] = ["month", "agenda", "todo"];
 
 export function sectionLabel(section: PanelSection): string {
   switch (section) {
@@ -22,11 +22,13 @@ export function sectionLabel(section: PanelSection): string {
       return t("小月历");
     case "agenda":
       return t("议程");
+    case "todo":
+      return tContext("module", "待办");
   }
 }
 
-/** 与所在模块重复的部分不显示: 日历模块里不放议程。 */
-const REDUNDANT: Partial<Record<Module, PanelSection[]>> = { calendar: ["agenda"] };
+/** 与所在模块重复的部分不显示: 日历模块里不放议程, 待办模块里不放待办。 */
+const REDUNDANT: Partial<Record<Module, PanelSection[]>> = { calendar: ["agenda"], todo: ["todo"] };
 
 export const PANEL_MIN_WIDTH = 260;
 export const PANEL_MAX_WIDTH = 480;
@@ -46,7 +48,7 @@ const KEY = "czlmail.sidePanel";
 const DEFAULTS: SidePanelPrefs = {
   open: false,
   width: PANEL_DEFAULT_WIDTH,
-  sections: { month: true, agenda: true },
+  sections: { month: true, agenda: true, todo: true },
   collapsed: {},
 };
 

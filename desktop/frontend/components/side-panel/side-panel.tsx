@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { Ellipsis } from "lucide-react";
 
 import { CalendarSections } from "@/components/side-panel/calendar-sections";
+import { TodoSection } from "@/components/side-panel/todo-section";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -34,7 +35,7 @@ import { cn } from "@/lib/utils";
 export const MAIN_MIN_WIDTH = 760;
 
 /**
- * 应用级的右侧面板, 在 app-shell 里 <main> 的右边, 切换模块时不关: 小月历、议程 (以后还有待办)。
+ * 应用级的右侧面板, 在 app-shell 里 <main> 的右边, 切换模块时不关: 小月历、议程、待办。
  *
  * - column: 占一列, 左缘可以拖动改宽度 (记在本机);
  * - overlay: 窗口太窄时盖在右缘上, Esc 或点面板外面关掉。
@@ -47,8 +48,11 @@ export function SidePanel({
   mode,
   onClose,
   toggleRef,
+  taskFlags,
 }: {
   module: Module;
+  /** 设置 → 标签里开了「用旗标标记待办」: 待办部分也列出旗标邮件。 */
+  taskFlags: boolean;
   /** 这个模块里要显示的部分 (已去掉与模块重复、账号不支持的)。 */
   sections: PanelSection[];
   mode: "column" | "overlay";
@@ -74,6 +78,8 @@ export function SidePanel({
     // 捕获阶段先接住: 这一下 Esc 只关浮层, 不再交给下面的模块 (邮件里会顺带退出专注阅读)。
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented || document.querySelector("[role=menu], [role=dialog], [role=alertdialog]")) return;
+      // 面板里的输入框 (待办的快速新建) 自己处理 Esc: 先收起输入框, 再按一次才关浮层。
+      if (e.target instanceof Element && rootRef.current?.contains(e.target) && e.target.closest("input, textarea")) return;
       e.preventDefault();
       e.stopPropagation();
       onClose();
@@ -120,6 +126,7 @@ export function SidePanel({
 
   const showMonth = sections.includes("month");
   const showAgenda = sections.includes("agenda");
+  const showTodo = sections.includes("todo");
 
   return (
     <aside
@@ -153,6 +160,7 @@ export function SidePanel({
             agendaCollapsed={!!prefs.collapsed.agenda}
           />
         )}
+        {showTodo && <TodoSection module={module} collapsed={!!prefs.collapsed.todo} taskFlags={taskFlags} />}
       </div>
     </aside>
   );
