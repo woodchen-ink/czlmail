@@ -62,6 +62,9 @@ import { MobileNavButton, PaneLayout, type MobilePane } from "@/components/pane-
 import { MAIL_SIDEBAR_ROW_HEIGHT, MAIL_TOOLBAR_ROW } from "@/lib/mail-toolbar-layout";
 import { useCompact } from "@/lib/use-compact";
 import { ShortcutsDialog } from "@/components/shortcuts-dialog";
+import { ThreadDeleteDialog } from "@/components/thread-delete-dialog";
+import { confirmThreadDelete } from "@/lib/delete-prefs";
+import { threadKey } from "@/lib/thread-rows";
 import { SourceDialog } from "@/components/source-dialog";
 import { TaskFlagItems, type ToolbarActions } from "@/components/email-toolbar";
 import { UserMenu } from "@/components/user-menu";
@@ -1047,6 +1050,80 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
     [currentKind, mutate],
   );
 
+  /**
+   * 列表上的行 → 要删的邮件: 多封的会话行代表整个会话, 换成会话在这个文件夹里的全部邮件 (同 Outlook);
+   * 单封邮件与平铺的列表 (草稿、定时发送) 只有它自己。
+   * 文件夹视图按本地缓存找全 (较早的往来可能还在没加载的下一页); 未读、筛选文件夹、搜索这类
+   * 没有单一文件夹的视图只取列表里已有的同一会话的邮件。
+   */
+  const conversationKeys = useCallback(
+    async (rowKeys: string[]): Promise<string[]> => {
+      if (flatList) return rowKeys;
+      const list = emailsRef.current;
+      const out = new Set(rowKeys);
+      await Promise.all(
+        rowKeys.map(async (key) => {
+          const row = list.find((e) => emailKey(e) === key);
+          if (!row?.threadId || (row.threadCount ?? 0) < 2) return;
+          const tk = threadKey(row);
+          for (const e of list) if (threadKey(e) === tk) out.add(emailKey(e));
+          const box = searching ? "" : listBoxOf(row.accountId);
+          if (!box) return;
+          const members = (await api.threadEmails(row.accountId, row.id).catch(() => null)) ?? [];
+          for (const m of members) if (m.mailboxIds?.includes(box)) out.add(emailKey(m));
+        }),
+      );
+      return [...out];
+    },
+    [flatList, searching, listBoxOf],
+  );
+
+  /** 等用户回答的「删除整个会话」询问; 同一时间只问一次, 期间再按 Delete 不再叠一个。 */
+  const [threadAsk, setThreadAsk] = useState<{ count: number; done: (ok: boolean) => void } | null>(null);
+  const asking = useRef(false);
+
+  /**
+   * 删除列表上的行。会话行删除整个会话在本文件夹里的邮件, 之前按设置问一句 (勾「以后不再询问」后不再问);
+   * single: 用户点的是展开会话里的某一封, 只删它。
+   * permanent: Shift+Delete, 不放入回收站直接彻底删除, 总要确认 (同 Outlook); 回收站里的删除本来就是彻底删除。
+   */
+  const deleteRows = useCallback(
+    async (rowKeys: string[], opts: { single?: boolean; permanent?: boolean } = {}) => {
+      if (rowKeys.length === 0 || asking.current) return;
+      asking.current = true;
+      let keys: string[];
+      try {
+        keys = opts.single ? rowKeys : await conversationKeys(rowKeys);
+        if (keys.length > rowKeys.length && !opts.permanent && currentKind !== "trash" && confirmThreadDelete()) {
+          const ok = await new Promise<boolean>((resolve) => setThreadAsk({ count: keys.length, done: resolve }));
+          setThreadAsk(null);
+          if (!ok) return;
+        }
+      } finally {
+        asking.current = false;
+      }
+      if (opts.permanent && currentKind !== "trash") {
+        const what =
+          keys.length > rowKeys.length
+            ? t("这个会话里的 {0} 封邮件", keys.length)
+            : keys.length > 1
+              ? t("选中的 {0} 封邮件", keys.length)
+              : t("这封邮件");
+        if (!window.confirm(t("彻底删除{0}？此操作无法撤销。", what))) return;
+        mutate({ keys, remove: true, undoable: false, op: (acc, ids) => api.deleteEmails(acc, ids), done: t("已彻底删除") });
+        return;
+      }
+      trashIds(keys);
+    },
+    [conversationKeys, currentKind, mutate, trashIds],
+  );
+
+  /** 用户点的是展开会话里的那一封 (而不是会话行) 时记下它的键: 这时删除只删这一封。选中换到别处即失效。 */
+  const pickedMember = useRef("");
+  useEffect(() => {
+    if (pickedMember.current !== selectedKey) pickedMember.current = "";
+  }, [selectedKey]);
+
   const archiveIds = useCallback(
     (keys: string[]) =>
       mutate({ keys, remove: true, op: (acc, ids) => api.archiveEmails(acc, ids), done: t("已归档") }),
@@ -1166,6 +1243,7 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
   /** 列表里点选邮件。草稿直接进入编辑; 展开的会话里的成员不在 emails 里, 由列表把摘要一并传来。 */
   const selectEmail = useCallback(
     async (key: string, member?: EmailSummary) => {
+      pickedMember.current = member ? key : "";
       const current = beginDraftIntent(intent);
       const summary = emails.find((e) => emailKey(e) === key) ?? member;
       if (currentKind !== "drafts" && !summary?.isDraft) {
@@ -1512,6 +1590,11 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
     }),
     [withDetail, startReply, setDraft, markReadOnReply, forwardAsAttachments, archiveIds, trashIds, moveIds, junkIds, markReadIds, toggleFlag, taskFlagIds, togglePin, setLabelIds],
   );
+  // 会话行的右键菜单: 「删除」删除整个会话 (展开区里的成员行用 menuActions, 只删那一封)。
+  const threadMenuActions = useMemo<EmailMenuActions>(
+    () => ({ ...menuActions, trash: (keys) => void deleteRows(keys) }),
+    [menuActions, deleteRows],
+  );
 
   /**
    * 单封标为未读之后关闭阅读栏, 否则停留在这封上会被再次自动标记已读。
@@ -1550,7 +1633,8 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
         },
         trash: () => {
           remember();
-          trashIds([key]);
+          // 选中的是会话行时删除整个会话, 是展开区里点开的那一封时只删它。
+          void deleteRows([key], { single: pickedMember.current === key });
         },
         move: (target) => {
           remember();
@@ -1583,7 +1667,7 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
         toggleBodyLight: () => setBodyAppearance(bodyAppearance === "light" ? "follow" : "light"),
       };
     },
-    [archiveIds, trashIds, moveIds, setLabelIds, junkIds, markReadIds, markReadOnReply, leaveAfterUnread, toggleFlag, taskFlagIds, importEmails, bodyAppearance, setBodyAppearance, setDraft, startReply],
+    [archiveIds, deleteRows, moveIds, setLabelIds, junkIds, markReadIds, markReadOnReply, leaveAfterUnread, toggleFlag, taskFlagIds, importEmails, bodyAppearance, setBodyAppearance, setDraft, startReply],
   );
 
   /**
@@ -1622,7 +1706,7 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
     function onKey(e: KeyboardEvent) {
       const target = e.target as HTMLElement | null;
       // 在输入框、对话框、菜单、工具条 (写邮件的格式按钮) 里操作时不触发。
-      if (target?.closest("input, textarea, select, [contenteditable=true], [role=dialog], [role=menu], [role=toolbar]")) return;
+      if (target?.closest("input, textarea, select, [contenteditable=true], [role=dialog], [role=alertdialog], [role=menu], [role=toolbar]")) return;
 
       // Esc 是固定的, 不在可自定义的键位里。
       if (e.key === "Escape" && !e.ctrlKey && !e.metaKey && !e.altKey) {
@@ -1694,6 +1778,10 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
         forward: a.forward,
         archive: a.archive,
         trash: a.trash,
+        trashForever: () => {
+          openThread.current = { key: selectedKey, accountId: email.accountId, threadId: email.threadId };
+          void deleteRows([selectedKey], { single: pickedMember.current === selectedKey, permanent: true });
+        },
         toggleFlag: a.toggleFlag,
         junk: () => a.junk(currentKind !== "junk"),
       };
@@ -1706,7 +1794,7 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
 
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [active, emails, selectedKey, checked, focusMode, currentKind, flatList, actionsFor, markReadIds, leaveAfterUnread, setDraft, undoLast]);
+  }, [active, emails, selectedKey, checked, focusMode, currentKind, flatList, actionsFor, deleteRows, markReadIds, leaveAfterUnread, setDraft, undoLast]);
 
 
   /**
@@ -1923,7 +2011,7 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
                 <BulkBtn label={t("归档")} onClick={() => archiveIds([...checked])}>
                   <Archive />
                 </BulkBtn>
-                <BulkBtn label={currentKind === "trash" ? t("彻底删除") : t("删除")} onClick={() => trashIds([...checked])}>
+                <BulkBtn label={currentKind === "trash" ? t("彻底删除") : t("删除")} onClick={() => void deleteRows([...checked])}>
                   <Trash2 />
                 </BulkBtn>
                 <BulkBtn label={t("作为附件转发")} onClick={() => forwardAsAttachments([...checked])}>
@@ -2028,9 +2116,9 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
                   loadPage(unreadOnly ? emails.filter((e) => e.isUnread).length : emails.length, loadToken.current)
                 }
                 onToggleFlag={toggleFlag}
-                onDelete={(email) => trashIds([emailKey(email)])}
+                onDelete={(email, member) => void deleteRows([emailKey(email)], { single: member })}
                 overlay={overlay}
-                rowMenu={(email, row) => (
+                rowMenu={(email, row, member) => (
                   <EmailContextMenu
                     email={email}
                     checked={checked}
@@ -2038,7 +2126,7 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
                     mailboxId={boxOf(email)}
                     currentKind={currentKind}
                     knownLabels={labelsByAccount[email.accountId] ?? []}
-                    actions={menuActions}
+                    actions={member ? menuActions : threadMenuActions}
                   >
                     {row}
                   </EmailContextMenu>
@@ -2123,6 +2211,7 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
 
       <SourceDialog target={sourceTarget} onClose={() => setSourceTarget(null)} />
       <ShortcutsDialog open={showShortcuts} onClose={() => setShowShortcuts(false)} />
+      {threadAsk && <ThreadDeleteDialog count={threadAsk.count} onDone={threadAsk.done} />}
     </div>
     </MessageMarksContext.Provider>
   );

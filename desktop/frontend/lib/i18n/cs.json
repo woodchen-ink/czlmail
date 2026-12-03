@@ -1608,5 +1608,13 @@
   "在窗口右侧显示小月历、议程和待办，用左侧模块栏里 AI 助手上方的按钮打开；只保存在这台设备": "Malý kalendář, agenda a úkoly vpravo v okně. Otevírá se tlačítkem nad AI asistentem v levé liště; platí jen pro toto zařízení",
   "新建今天到期的任务": "Nový úkol na dnes",
   "今天要做什么？按 Enter 添加": "Co je dnes potřeba? Přidáte klávesou Enter",
-  "没有过期或今天到期的待办": "Nic po termínu ani na dnes"
+  "没有过期或今天到期的待办": "Nic po termínu ani na dnes",
+  "删除整个会话": "Smazat celou konverzaci",
+  "删除会作用于这个文件夹里属于该会话的全部邮件（{0} 封）。": "Smazání se týká všech zpráv této konverzace v této složce ({0}).",
+  "以后不再询问": "Příště se už neptat",
+  "删除这些邮件": "Smazat vybrané zprávy",
+  "这个会话里的 {0} 封邮件": "zprávy této konverzace ({0})",
+  "彻底删除（不放入回收站）": "Trvale smazat (bez Koše)",
+  "删除会话前确认": "Potvrzovat smazání konverzace",
+  "删除会话行会删除这个文件夹里属于该会话的全部邮件，删除前先询问": "Smazání řádku konverzace smaže všechny její zprávy v této složce; předtím se zeptat"
 }

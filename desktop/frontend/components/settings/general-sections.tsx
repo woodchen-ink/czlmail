@@ -23,6 +23,7 @@ import { languageName, onSpellSettingsChange, spellSettings, type SpellSettings 
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { czechLayoutSetting, setCzechLayout, type CzechLayoutSetting } from "@/lib/keyboard-layout";
 import { PANEL_SECTIONS, sectionLabel, setSectionShown, useSidePanel } from "@/lib/side-panel";
+import { setConfirmThreadDelete, useConfirmThreadDelete } from "@/lib/delete-prefs";
 
 export function AppearanceSection({ active }: { active: boolean }) {
   useI18n();
@@ -283,6 +284,7 @@ function StatusDot({ on }: { on: boolean }) {
 export function ReadingSection({ active }: { active: boolean }) {
   useI18n();
   const { settings, save } = useSettings(active);
+  const confirmThread = useConfirmThreadDelete();
   return (
     <>
       <SectionTitle title={t("阅读")} />
@@ -298,6 +300,10 @@ export function ReadingSection({ active }: { active: boolean }) {
               ["never", t("从不（手动标记）")],
             ]}
           />
+        </Row>
+        <Divider />
+        <Row title={t("删除会话前确认")} desc={t("删除会话行会删除这个文件夹里属于该会话的全部邮件，删除前先询问")}>
+          <Switch checked={confirmThread} onCheckedChange={setConfirmThreadDelete} />
         </Row>
       </Card>
     </>

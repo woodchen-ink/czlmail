@@ -68,12 +68,13 @@ interface Props {
   onSelect: (key: string, member?: EmailSummary) => void;
   onLoadMore: () => void;
   onToggleFlag: (email: EmailSummary) => void;
-  onDelete?: (email: EmailSummary) => void;
+  /** member: 展开会话里的成员行 (只删这一封); 会话行删除的是整个会话, 由调用方决定。 */
+  onDelete?: (email: EmailSummary, member?: boolean) => void;
   /** 多选的邮件键。checked 非空时点击行切换勾选而不是打开。 */
   checked?: Set<string>;
   onCheck?: (key: string, range: boolean) => void;
-  /** 给行套上右键菜单。 */
-  rowMenu?: (email: EmailSummary, row: React.ReactElement) => React.ReactElement;
+  /** 给行套上右键菜单。member: 展开会话里的成员行, 否则是代表整个会话的会话行。 */
+  rowMenu?: (email: EmailSummary, row: React.ReactElement, member?: boolean) => React.ReactElement;
   /**
    * 给读回来的会话成员套上外壳里还没提交完的乐观更新(删除、已读、星标)。
    * 展开区里的邮件不一定在 emails 里(如已发送的回复), 外壳改不到它们, 只能在这里套。
@@ -164,7 +165,7 @@ export function EmailList({
     onScrolledAway?.(!!el && el.scrollTop > el.clientHeight);
   }, [onScrolledAway]);
   useEffect(reportScroll, [reportScroll, emails, loading]);
-  const wrapRow = rowMenu ?? ((_: EmailSummary, row: React.ReactElement) => row);
+  const wrapRow: NonNullable<Props["rowMenu"]> = rowMenu ?? ((_, row) => row);
   const applyOverlay = overlay ?? ((list: EmailSummary[]) => list);
   // 同一时间只展开一个会话, 键为「账号/会话 id」(统一视图里不同账号的会话 id 可能相同)。
   const [expanded, setExpanded] = useState("");
@@ -701,7 +702,7 @@ export function EmailList({
                                 type="button"
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  onDelete(m);
+                                  onDelete(m, true);
                                 }}
                                 aria-label={t("删除")}
                                 title={t("删除")}
@@ -715,6 +716,7 @@ export function EmailList({
                               {listDate(m.receivedAt)}
                             </span>
                           </div>,
+                          true,
                         )}
                       </li>
                     </Fragment>
