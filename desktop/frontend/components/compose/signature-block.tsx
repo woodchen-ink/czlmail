@@ -4,7 +4,7 @@ import { t } from "@/lib/i18n";
 import { useI18n } from "@/components/locale-provider";
 
 import { Fragment, useState } from "react";
-import { Loader2, Signature } from "lucide-react";
+import { Check, Loader2, Plus, Signature } from "lucide-react";
 import { toast } from "sonner";
 
 import { SignatureDialog } from "@/components/compose/signature-dialog";
@@ -18,7 +18,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { api, errorMessage, type Identity, type SignatureOption } from "@/lib/api";
+import { api, errorMessage, type Identity, type LibrarySignature, type SignatureOption } from "@/lib/api";
 import { htmlToText, sanitizeInline, textToHtml } from "@/lib/html";
 import { cn } from "@/lib/utils";
 
@@ -34,6 +34,9 @@ export function signatureOf(i: { htmlSignature?: string; textSignature?: string 
 export interface SignatureOverride {
   html: string;
   from?: string;
+  /** 选自「我的签名」时是那个签名的 id 与名称。 */
+  libraryId?: string;
+  libraryName?: string;
 }
 
 /** 正文下方的签名预览; 这一封用的不是所选身份自己的签名时注明。 */
@@ -45,7 +48,13 @@ export function SignaturePreview({ html, separator, override }: { html: string; 
       {separator && <p>--</p>}
       <div className="czl-signature" dangerouslySetInnerHTML={{ __html: html }} />
       {override && (
-        <p className="mt-1 text-xs">{override.from ? t("这一封用 {0} 的签名", override.from) : t("这个签名只用在这一封")}</p>
+        <p className="mt-1 text-xs">
+          {override.from
+            ? t("这一封用 {0} 的签名", override.from)
+            : override.libraryName
+              ? t("这一封用「{0}」签名", override.libraryName)
+              : t("这个签名只用在这一封")}
+        </p>
       )}
     </div>
   );
@@ -71,6 +80,9 @@ export function SignatureMenu({ accountId, identity, override, onOverride, onIde
   useI18n();
   const [editing, setEditing] = useState(false);
   const [options, setOptions] = useState<SignatureOption[] | null>(null);
+  const [library, setLibrary] = useState<LibrarySignature[] | null>(null);
+  // 正在编辑的「我的签名」: null 没有在编辑, { signature: undefined } 是新建。
+  const [libraryEditing, setLibraryEditing] = useState<{ signature?: LibrarySignature } | null>(null);
   const [saving, setSaving] = useState(false);
 
   if (!identity) return null;
@@ -86,7 +98,7 @@ export function SignatureMenu({ accountId, identity, override, onOverride, onIde
 
   function onOpenChange(open: boolean) {
     // 每次打开都重读: 别处 (设置页、另一个写信面板) 可能刚改过签名。
-    if (open)
+    if (open) {
       api
         .listSignatures()
         .then((list) => setOptions(list ?? []))
@@ -94,7 +106,14 @@ export function SignatureMenu({ accountId, identity, override, onOverride, onIde
           setOptions([]);
           toast.error(errorMessage(err));
         });
-    else setOptions(null);
+      api
+        .listLibrarySignatures()
+        .then((list) => setLibrary(list ?? []))
+        .catch(() => setLibrary([]));
+    } else {
+      setOptions(null);
+      setLibrary(null);
+    }
   }
 
   /** 把这一封借来的签名存成所选身份的签名。 */
@@ -138,7 +157,7 @@ export function SignatureMenu({ accountId, identity, override, onOverride, onIde
           <DropdownMenuItem onSelect={() => setEditing(true)}>
             {own ? t("编辑 {0} 的签名", identity.email) : t("给 {0} 添加签名", identity.email)}
           </DropdownMenuItem>
-          {override && (
+          {override && !override.libraryId && (
             <>
               <DropdownMenuItem disabled={saving} onSelect={() => void keepAsOwn()}>
                 {t("把这一封的签名设为 {0} 的签名", identity.email)}
@@ -146,6 +165,39 @@ export function SignatureMenu({ accountId, identity, override, onOverride, onIde
               <DropdownMenuItem onSelect={() => onOverride(null)}>{own ? t("改回 {0} 的签名", identity.email) : t("不用这个签名")}</DropdownMenuItem>
             </>
           )}
+          {override?.libraryId && (
+            <DropdownMenuItem onSelect={() => onOverride(null)}>{own ? t("改回 {0} 的签名", identity.email) : t("不用这个签名")}</DropdownMenuItem>
+          )}
+          <DropdownMenuSeparator />
+          <DropdownMenuLabel>{t("我的签名")}</DropdownMenuLabel>
+          {library === null ? (
+            <div className="flex justify-center p-2">
+              <Loader2 className="text-muted-foreground size-4 animate-spin" />
+            </div>
+          ) : (
+            library.map((s) => (
+              <DropdownMenuItem
+                key={s.id}
+                className="flex-col items-start gap-0"
+                onSelect={() => onOverride({ html: sanitizeInline(s.html), libraryId: s.id, libraryName: s.name })}
+              >
+                <span className="flex w-full items-center gap-1.5">
+                  <span className="min-w-0 flex-1 truncate">{s.name}</span>
+                  {override?.libraryId === s.id && <Check className="size-3.5" />}
+                </span>
+                <span className="text-muted-foreground w-full truncate text-xs">{htmlToText(s.html).replace(/\s+/g, " ").trim()}</span>
+              </DropdownMenuItem>
+            ))
+          )}
+          {override?.libraryId && library?.some((s) => s.id === override.libraryId) && (
+            <DropdownMenuItem onSelect={() => setLibraryEditing({ signature: library.find((s) => s.id === override.libraryId) })}>
+              {t("编辑「{0}」", override.libraryName ?? "")}
+            </DropdownMenuItem>
+          )}
+          <DropdownMenuItem onSelect={() => setLibraryEditing({})}>
+            <Plus className="size-4" />
+            {t("新建签名")}
+          </DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuLabel>{t("这一封使用其它签名")}</DropdownMenuLabel>
           {options === null ? (
@@ -173,6 +225,19 @@ export function SignatureMenu({ accountId, identity, override, onOverride, onIde
           )}
         </DropdownMenuContent>
       </DropdownMenu>
+
+      {libraryEditing && (
+        <SignatureDialog
+          library={{
+            signature: libraryEditing.signature,
+            onSaved: (s) => {
+              setLibraryEditing(null);
+              onOverride({ html: sanitizeInline(s.html), libraryId: s.id, libraryName: s.name });
+            },
+          }}
+          onClose={() => setLibraryEditing(null)}
+        />
+      )}
 
       {editing && (
         <SignatureDialog

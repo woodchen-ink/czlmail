@@ -4,7 +4,7 @@ import { dateLocale, t, tContext } from "@/lib/i18n";
 import { useI18n } from "@/components/locale-provider";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { CalendarClock, Folder, FolderPlus, Loader2, MoreHorizontal, ShieldCheck, Star, Trash2, Upload, X } from "lucide-react";
+import { CalendarClock, Folder, FolderPlus, Loader2, MoreHorizontal, Plus, ShieldCheck, Star, Trash2, Upload, X } from "lucide-react";
 import { toast } from "sonner";
 
 import { SignatureDialog } from "@/components/compose/signature-dialog";
@@ -19,7 +19,17 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
-import { api, errorMessage, type Account, type Identity, type Mailbox, type ScheduledItem, type SigningCertificate, type Vacation } from "@/lib/api";
+import {
+  api,
+  errorMessage,
+  type Account,
+  type Identity,
+  type LibrarySignature,
+  type Mailbox,
+  type ScheduledItem,
+  type SigningCertificate,
+  type Vacation,
+} from "@/lib/api";
 import { withFeature } from "@/lib/account-features";
 import { htmlToText, sanitizeInline } from "@/lib/html";
 import { isNative } from "@/lib/native-bridge";
@@ -123,6 +133,8 @@ export function IdentitiesSection({ active }: { active: boolean }) {
         );
       })}
 
+      <LibrarySignatures active={active} />
+
       {smimeFor && certs && settings && (
         <SmimeDialog
           identity={smimeFor}
@@ -150,6 +162,84 @@ export function IdentitiesSection({ active }: { active: boolean }) {
             setEditing(null);
             load();
           }}
+        />
+      )}
+    </>
+  );
+}
+
+/**
+ * 「我的签名」: 与发件身份无关的签名库, 写信时在签名菜单里按这一封选用。存在本机并经个人网盘
+ * (CZL Mail/signatures.json) 在设备间同步。
+ */
+function LibrarySignatures({ active }: { active: boolean }) {
+  useI18n();
+  const [list, setList] = useState<LibrarySignature[]>([]);
+  const [editing, setEditing] = useState<{ signature?: LibrarySignature } | null>(null);
+
+  const load = useCallback(() => {
+    api
+      .listLibrarySignatures()
+      .then((l) => setList(l ?? []))
+      .catch((err) => toast.error(errorMessage(err)));
+  }, []);
+  useEffect(() => {
+    if (active) load();
+  }, [active, load]);
+
+  async function remove(sig: LibrarySignature) {
+    if (!window.confirm(t("删除签名「{0}」？", sig.name))) return;
+    try {
+      await api.deleteLibrarySignature(sig.id);
+      load();
+    } catch (err) {
+      toast.error(errorMessage(err));
+    }
+  }
+
+  return (
+    <>
+      <SectionTitle
+        small
+        title={t("我的签名")}
+        desc={t("写信时在签名菜单里按这一封选用，例如对外不带私人电话的版本。不会改动发件身份上的签名；经个人网盘在设备间同步。")}
+      />
+      <Card className="gap-0 p-0">
+        {list.length === 0 && <p className="text-muted-foreground px-4 py-3 text-sm">{t("还没有签名")}</p>}
+        {list.map((sig, i) => (
+          <div key={sig.id} className={cn("flex items-start gap-3 px-4 py-3", i > 0 && "border-border border-t")}>
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm font-medium">{sig.name}</p>
+              <div
+                className="czl-signature text-muted-foreground mt-1.5 max-h-24 overflow-hidden text-xs"
+                dangerouslySetInnerHTML={{ __html: sanitizeInline(sig.html) }}
+              />
+            </div>
+            <div className="flex shrink-0 gap-1">
+              <Button variant="outline" size="sm" onClick={() => setEditing({ signature: sig })}>
+                {t("编辑")}</Button>
+              <Button variant="ghost" size="icon" className="size-8" aria-label={t("删除 {0}", sig.name)} onClick={() => remove(sig)}>
+                <Trash2 className="size-4" />
+              </Button>
+            </div>
+          </div>
+        ))}
+        <div className={cn("px-4 py-2", list.length > 0 && "border-border border-t")}>
+          <Button variant="ghost" size="sm" onClick={() => setEditing({})}>
+            <Plus className="size-4" />
+            {t("新建签名")}</Button>
+        </div>
+      </Card>
+      {editing && (
+        <SignatureDialog
+          library={{
+            signature: editing.signature,
+            onSaved: () => {
+              setEditing(null);
+              load();
+            },
+          }}
+          onClose={() => setEditing(null)}
         />
       )}
     </>

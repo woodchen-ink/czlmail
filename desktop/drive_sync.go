@@ -140,4 +140,5 @@ func (a *App) syncDriveSoon() {
 	a.syncMessageTagsSoon()
 	a.syncSignInsSoon()
 	a.syncSmartFoldersSoon()
+	a.syncSignaturesSoon()
 }
