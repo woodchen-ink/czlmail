@@ -15,16 +15,22 @@ interface Props {
   /** 有日程的日期（YYYY-MM-DD），在数字下方打点。 */
   busyDays: Set<string>;
   onSelect: (d: Date) => void;
+  /** 显示的月份变了 (翻页或跟着 selected), 给要按月取打点数据的调用方用 (右侧面板)。 */
+  onMonthChange?: (month: Date) => void;
 }
 
 /** 侧栏的小月历。翻页只影响自身显示，点日期才跳转主视图。 */
-export function MiniMonth({ selected, busyDays, onSelect }: Props) {
+export function MiniMonth({ selected, busyDays, onSelect, onMonthChange }: Props) {
   useI18n();
   const [month, setMonth] = useState(() => startOfMonth(selected));
 
   useEffect(() => {
     setMonth(startOfMonth(selected));
   }, [selected]);
+
+  useEffect(() => {
+    onMonthChange?.(month);
+  }, [month, onMonthChange]);
 
   const today = new Date();
   const days = monthGrid(month);

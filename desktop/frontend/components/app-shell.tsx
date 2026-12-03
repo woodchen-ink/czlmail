@@ -3,8 +3,8 @@
 import { t, tContext } from "@/lib/i18n";
 import { useI18n } from "@/components/locale-provider";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Bot, CalendarDays, CircleArrowUp, Ellipsis, FolderOpen, LoaderCircle, ListTodo, Mail, NotebookPen, Settings, UsersRound } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { Bot, CalendarDays, CircleArrowUp, Ellipsis, FolderOpen, LoaderCircle, ListTodo, Mail, NotebookPen, PanelRight, Settings, UsersRound } from "lucide-react";
 import { NotesShell } from "@/components/notes/notes-shell";
 import { flushNotes, noteApi, noteEvents, type NoteConfig } from "@/lib/notes/api";
 
@@ -15,6 +15,7 @@ import { FilesShell } from "@/components/files/files-shell";
 import { Integration } from "@/components/integration";
 import { MailShell } from "@/components/mail-shell";
 import { SettingsShell } from "@/components/settings/settings-shell";
+import { MAIN_MIN_WIDTH, SidePanel } from "@/components/side-panel/side-panel";
 import { TodoShell } from "@/components/todo/todo-shell";
 import {
   DropdownMenu,
@@ -22,6 +23,12 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import {
+  ContextMenu,
+  ContextMenuCheckboxItem,
+  ContextMenuContent,
+  ContextMenuTrigger,
+} from "@/components/ui/context-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { UnreadBadge } from "@/components/unread-badge";
 import { useCompact } from "@/lib/use-compact";
@@ -33,6 +40,15 @@ import { anyAccountSupports, useAccounts, type Feature } from "@/lib/account-fea
 import { Events, api, errorMessage, onEvent, type UpdateInfo } from "@/lib/api";
 import { listen, send, type Module } from "@/lib/app-bus";
 import { nativePlatform } from "@/lib/native-bridge";
+import {
+  PANEL_SECTIONS,
+  sectionLabel,
+  setSectionShown,
+  updateSidePanel,
+  useSidePanel,
+  visibleSections,
+  type PanelSection,
+} from "@/lib/side-panel";
 
 const MODULE_KEY = "czlmail.module";
 
@@ -78,6 +94,51 @@ export function AppShell({ onSignedOut }: { onSignedOut: () => void }) {
   const compact = useCompact();
   const [installing, setInstalling] = useState(false);
   const installingRef = useRef(false);
+
+  // 右侧面板: 放得下时是一列 (开关记在本机), 放不下时是临时的浮层 (peek, 不记)。
+  const panel = useSidePanel();
+  const viewport = useViewportWidth();
+  // 模块栏的实际宽度 (macOS 上加宽), 不另记一份数字。
+  const rail = useRef<HTMLElement>(null);
+  const railWidth = useElementWidth(rail, 56);
+  const roomy = viewport - railWidth - panel.width >= MAIN_MIN_WIDTH;
+  const [peek, setPeek] = useState(false);
+  const [peekRoomy, setPeekRoomy] = useState(roomy);
+  if (peekRoomy !== roomy) {
+    // 窗口拉宽后浮层就不要了, 再变窄时也不自己冒出来。
+    setPeekRoomy(roomy);
+    setPeek(false);
+  }
+  const panelToggle = useRef<HTMLButtonElement>(null);
+  const panelAvailable = useMemo(
+    () => new Set<PanelSection>(anyAccountSupports(accounts, "calendars") ? ["month", "agenda"] : []),
+    [accounts],
+  );
+  const panelSections = visibleSections(panel, module, panelAvailable);
+  const panelAllOff = !PANEL_SECTIONS.some((s) => panel.sections[s]);
+  // 都没勾时开关照样在 (点了全部勾回来); 勾了的都与当前模块重复时开关隐藏。
+  const panelToggleShown = !compact && (panelAllOff ? panelAvailable.size > 0 : panelSections.length > 0);
+  const panelShown = !compact && panelSections.length > 0 && (roomy ? panel.open : peek);
+  const togglePanel = useCallback(() => {
+    if (panelAllOff) {
+      updateSidePanel(() => ({
+        sections: Object.fromEntries(PANEL_SECTIONS.map((s) => [s, true])) as Record<PanelSection, boolean>,
+        open: true,
+      }));
+      if (!roomy) setPeek(true);
+      return;
+    }
+    if (roomy) updateSidePanel((p) => ({ open: !p.open }));
+    else setPeek((v) => !v);
+  }, [panelAllOff, roomy]);
+  const closePanel = useCallback(() => {
+    if (roomy) updateSidePanel(() => ({ open: false }));
+    else setPeek(false);
+  }, [roomy]);
+  const togglePanelRef = useRef(togglePanel);
+  useEffect(() => {
+    togglePanelRef.current = panelToggleShown ? togglePanel : () => {};
+  }, [togglePanel, panelToggleShown]);
 
   // 提示里的「立即更新」与侧栏的「更新」按钮共用; 下载中再点不重复发起。
   const install = useCallback(() => {
@@ -176,6 +237,12 @@ export function AppShell({ onSignedOut }: { onSignedOut: () => void }) {
     const offOpenUpdate = onEvent(Events.openUpdate, openAbout);
 
     function onKey(e: KeyboardEvent) {
+      // 右侧面板开关。按 code 认键, 换键盘布局也是同一个键。
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.code === "KeyP") {
+        e.preventDefault();
+        togglePanelRef.current();
+        return;
+      }
       if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
       if (e.key === ",") {
         e.preventDefault();
@@ -202,10 +269,11 @@ export function AppShell({ onSignedOut }: { onSignedOut: () => void }) {
   const nav = getNav().filter((item) => (item.id !== "notes" || notesEnabled) && !hidden.has(item.id));
 
   return (
-    <div className="flex h-full flex-col md:flex-row">
+    <div className="relative flex h-full flex-col md:flex-row">
       {/* 整条模块栏的空白处都能拖动窗口。macOS 的红绿灯 (x 7–61、y 6–22, TitleBarHidden 实测) 落在栏顶:
           栏加宽到 68px (两侧各留 7px) 并把 Logo 挪到 44px 以下, 与各栏顶行的下缘对齐。 */}
       <nav
+        ref={rail}
         className="titlebar border-border bg-sidebar hidden w-14 shrink-0 flex-col items-center gap-1 border-r py-3 md:flex [.mac_&]:w-17 [.mac_&]:pt-11"
         aria-label={t("模块")}
       >
@@ -225,6 +293,9 @@ export function AppShell({ onSignedOut }: { onSignedOut: () => void }) {
         <div className="flex-1" />
         {update?.available && (
           <UpdateRailButton version={update.release?.version ?? ""} busy={installing} onClick={install} />
+        )}
+        {panelToggleShown && (
+          <PanelRailButton ref={panelToggle} pressed={panelShown} available={panelAvailable} onClick={togglePanel} />
         )}
         <RailButton item={{ label: t("AI 助手"), icon: Bot, shortcut: `${MOD}5` }} active={module === "assistant"} onClick={() => void go("assistant")} />
         <RailButton
@@ -272,6 +343,15 @@ export function AppShell({ onSignedOut }: { onSignedOut: () => void }) {
           </Pane>
         )}
       </main>
+      {panelShown && (
+        <SidePanel
+          module={module}
+          sections={panelSections}
+          mode={roomy ? "column" : "overlay"}
+          onClose={closePanel}
+          toggleRef={panelToggle}
+        />
+      )}
       {compact && (
         <BottomNav
           items={nav}
@@ -332,6 +412,88 @@ function RailButton({
         {item.shortcut && <span className="text-muted-foreground ml-2 text-xs">{item.shortcut}</span>}
       </TooltipContent>
     </Tooltip>
+  );
+}
+
+function subscribeResize(onChange: () => void) {
+  window.addEventListener("resize", onChange);
+  return () => window.removeEventListener("resize", onChange);
+}
+
+/** 窗口内容区宽度, 决定右侧面板放成一列还是浮层。 */
+function useViewportWidth(): number {
+  return useSyncExternalStore(subscribeResize, () => document.documentElement.clientWidth, () => 1440);
+}
+
+/** 元素的边框盒宽度, 随布局变化更新; 量到之前用 fallback。 */
+function useElementWidth(ref: React.RefObject<HTMLElement | null>, fallback: number): number {
+  const [width, setWidth] = useState(fallback);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const observer = new ResizeObserver(() => setWidth(el.offsetWidth));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [ref]);
+  return width;
+}
+
+/**
+ * 模块栏下方、AI 助手上面的右侧面板开关。它不是模块, 所以开着时显示按下的样子, 不用「当前模块」的高亮。
+ * 右键可以选面板里显示哪些部分。
+ */
+function PanelRailButton({
+  ref,
+  pressed,
+  available,
+  onClick,
+}: {
+  ref: React.Ref<HTMLButtonElement>;
+  pressed: boolean;
+  available: ReadonlySet<PanelSection>;
+  onClick: () => void;
+}) {
+  useI18n();
+  const prefs = useSidePanel();
+  return (
+    <ContextMenu>
+      <Tooltip>
+        <ContextMenuTrigger asChild>
+          <TooltipTrigger asChild>
+            <button
+              ref={ref}
+              type="button"
+              onClick={onClick}
+              aria-label={t("侧边面板")}
+              aria-pressed={pressed}
+              className={cn(
+                "text-muted-foreground relative flex size-10 items-center justify-center rounded-md transition-colors",
+                "hover:bg-muted hover:text-foreground focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none",
+                pressed && "bg-muted text-foreground",
+              )}
+            >
+              <PanelRight className="size-5" />
+            </button>
+          </TooltipTrigger>
+        </ContextMenuTrigger>
+        <TooltipContent side="right">
+          {t("侧边面板")}
+          <span className="text-muted-foreground ml-2 text-xs">{MOD + "Shift+P"}</span>
+        </TooltipContent>
+      </Tooltip>
+      <ContextMenuContent className="min-w-44">
+        {PANEL_SECTIONS.filter((s) => available.has(s)).map((s) => (
+          <ContextMenuCheckboxItem
+            key={s}
+            checked={prefs.sections[s]}
+            onCheckedChange={(on) => setSectionShown(s, on === true)}
+            onSelect={(e) => e.preventDefault()}
+          >
+            {sectionLabel(s)}
+          </ContextMenuCheckboxItem>
+        ))}
+      </ContextMenuContent>
+    </ContextMenu>
   );
 }
 

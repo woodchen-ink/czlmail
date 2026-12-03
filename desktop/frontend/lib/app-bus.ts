@@ -21,7 +21,16 @@ export interface AppMessages {
   openNote: { vaultId: string; id: string };
   /** 打开设置里的某一页。 */
   openSettings: { section: string };
+  /**
+   * 切到日历模块, 跳到 day (YYYY-MM-DD), 有 target 时打开这个日程或新建 (右侧面板里点日程、点「+」)。
+   * 时间用 ISO 字符串, 消息里不放 Date。
+   */
+  calendarOpen: { day: string; target?: CalendarOpenTarget };
 }
+
+export type CalendarOpenTarget =
+  | { kind: "edit"; accountId: string; eventId: string; recurrenceId: string; occurrenceStart?: string }
+  | { kind: "new"; start: string; end: string; allDay: boolean };
 
 const PREFIX = "czl:";
 
@@ -70,6 +79,21 @@ export function requestOpenFileEmail(detail: AppMessages["openFileEmail"]) {
 export function takePendingFileEmail(): AppMessages["openFileEmail"] | null {
   const d = pendingFileEmail;
   pendingFileEmail = null;
+  return d;
+}
+
+// 同上: 从右侧面板点日程时日历模块可能还没挂载。
+let pendingCalendarOpen: AppMessages["calendarOpen"] | null = null;
+
+export function requestCalendarOpen(detail: AppMessages["calendarOpen"]) {
+  pendingCalendarOpen = detail;
+  send("navigate", { module: "calendar" });
+  send("calendarOpen", detail);
+}
+
+export function takePendingCalendarOpen(): AppMessages["calendarOpen"] | null {
+  const d = pendingCalendarOpen;
+  pendingCalendarOpen = null;
   return d;
 }
 

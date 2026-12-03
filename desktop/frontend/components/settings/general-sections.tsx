@@ -22,6 +22,7 @@ import { accountName, useAccountLooks } from "@/lib/account-looks";
 import { languageName, onSpellSettingsChange, spellSettings, type SpellSettings } from "@/lib/spellcheck";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { czechLayoutSetting, setCzechLayout, type CzechLayoutSetting } from "@/lib/keyboard-layout";
+import { PANEL_SECTIONS, sectionLabel, setSectionShown, useSidePanel } from "@/lib/side-panel";
 
 export function AppearanceSection({ active }: { active: boolean }) {
   useI18n();
@@ -60,8 +61,45 @@ export function AppearanceSection({ active }: { active: boolean }) {
               void save({ senderAvatars: on }).then(clearAvatarCache);
             }} />
         </Row>
+        {!isNative() && (
+          <>
+            <Divider />
+            <SidePanelRow />
+          </>
+        )}
       </Card>
     </>
+  );
+}
+
+/** 右侧面板显示哪些部分 (手机上没有右侧面板, 只在桌面端显示), 与面板「…」菜单、模块栏按钮的右键菜单是同一份设置 (只存这台机器)。 */
+function SidePanelRow() {
+  useI18n();
+  const prefs = useSidePanel();
+  const shown = PANEL_SECTIONS.filter((s) => prefs.sections[s]);
+  return (
+    <Row title={t("侧边面板")} desc={t("在窗口右侧显示小月历和议程，用左侧模块栏里 AI 助手上方的按钮打开；只保存在这台设备")}>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button variant="outline" size="sm" className="max-w-56 justify-between gap-2">
+            <span className="truncate">{shown.length > 0 ? shown.map(sectionLabel).join(", ") : t("不显示")}</span>
+            <ChevronDown className="size-3.5 shrink-0" />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-56">
+          {PANEL_SECTIONS.map((s) => (
+            <DropdownMenuCheckboxItem
+              key={s}
+              checked={prefs.sections[s]}
+              onCheckedChange={(on) => setSectionShown(s, on === true)}
+              onSelect={(e) => e.preventDefault()}
+            >
+              {sectionLabel(s)}
+            </DropdownMenuCheckboxItem>
+          ))}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </Row>
   );
 }
 

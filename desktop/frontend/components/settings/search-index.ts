@@ -34,6 +34,7 @@ const e = (section: Section, title: string, ...desc: string[]): SettingsEntry =>
 const EXTRA: readonly SettingsEntry[] = [
   { ...e("account", "删除本机数据"), desktop: true },
   { ...e("account", "删除所有数据并退出"), desktop: true },
+  { ...e("appearance", "侧边面板"), desktop: true },
   e("appearance", "界面主题", "跟随系统", "亮色", "暗色"),
   e("account", "同步附加登录"),
   e("account", "添加登录", "同时使用另一台 JMAP 服务器或同一台服务器上的另一个用户。各个登录的邮件都会出现在「全部账号」里。"),
