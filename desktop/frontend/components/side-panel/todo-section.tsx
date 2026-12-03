@@ -125,10 +125,14 @@ export function TodoSection({ module, collapsed, taskFlags }: { module: Module; 
     }
   }
 
-  async function add() {
-    const text = title.trim();
+  function cancelAdd() {
     setTitle("");
     setAdding(false);
+  }
+
+  async function add() {
+    const text = title.trim();
+    cancelAdd();
     if (!text || !target) return;
     try {
       await api.saveTask(
@@ -185,24 +189,32 @@ export function TodoSection({ module, collapsed, taskFlags }: { module: Module; 
     >
       <div className="flex flex-col pb-3">
         {adding && (
-          <div className="px-3 pt-1 pb-2">
+          // 用表单提交而不是 onKeyDown 认 Enter: 输入法选词时的 Enter 不会提交。
+          // 失焦只收起空的输入框, 不提交: 提交或 Esc 后输入框被移除时还会再来一次 blur, 拿的是旧标题。
+          <form
+            className="px-3 pt-1 pb-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void add();
+            }}
+          >
             <Input
               autoFocus
               value={title}
               placeholder={t("今天要做什么？按 Enter 添加")}
               className="h-8 text-sm"
               onChange={(e) => setTitle(e.target.value)}
-              onBlur={() => void add()}
+              onBlur={() => {
+                if (!title.trim()) cancelAdd();
+              }}
               onKeyDown={(e) => {
-                if (e.key === "Enter") void add();
                 if (e.key === "Escape") {
                   e.preventDefault();
-                  setTitle("");
-                  setAdding(false);
+                  cancelAdd();
                 }
               }}
             />
-          </div>
+          </form>
         )}
         {empty && !adding && <p className="text-muted-foreground px-3 py-1 text-sm">{t("没有过期或今天到期的待办")}</p>}
         <TaskRows title={t("已过期")} tone="danger" items={groups.overdue} calendars={calendars} now={now} onOpen={openTask} onDone={complete} />

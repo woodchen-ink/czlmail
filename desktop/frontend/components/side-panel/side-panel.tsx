@@ -78,6 +78,8 @@ export function SidePanel({
     // 捕获阶段先接住: 这一下 Esc 只关浮层, 不再交给下面的模块 (邮件里会顺带退出专注阅读)。
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented || document.querySelector("[role=menu], [role=dialog], [role=alertdialog]")) return;
+      // 面板里的输入框 (待办的快速新建) 自己处理 Esc: 先收起输入框, 再按一次才关浮层。
+      if (e.target instanceof Element && rootRef.current?.contains(e.target) && e.target.closest("input, textarea")) return;
       e.preventDefault();
       e.stopPropagation();
       onClose();
