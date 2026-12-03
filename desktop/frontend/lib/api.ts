@@ -138,6 +138,8 @@ function guard<T extends unknown[], R>(fn: (...args: T) => Promise<R>) {
 
 export const api = {
   getSessionStatus: guard(App.GetSessionStatus),
+  reportPageLoad: guard(App.ReportPageLoad),
+  reportPageLeave: guard(App.ReportPageLeave),
   probeServer: guard(App.ProbeServer),
   signIn: guard(App.SignIn),
   signInWithPassword: guard(App.SignInWithPassword),

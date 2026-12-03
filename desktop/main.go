@@ -37,6 +37,7 @@ func main() {
 	}
 
 	app := NewApp()
+	app.frame.reload = app.reloadWindow
 	// 开机自启时直接留在托盘。
 	startHidden := hideOnClose && slices.Contains(os.Args[1:], platform.BackgroundFlag)
 
@@ -90,11 +91,12 @@ func main() {
 		OnDomReady: func(ctx context.Context) {
 			mainWindow.domReady(startHidden)
 			app.domReady(ctx)
+			app.frameNavigated()
 		},
 
 		Bind: []any{app},
 
-		// Wails 自己的日志 (WebView2 渲染进程崩溃等) 进 czlmail.log, 崩溃后自动重载。见 wails_log.go。
+		// Wails 自己的日志 (WebView2 进程崩溃等) 进 czlmail.log, 渲染进程崩溃后自动重载。见 wails_log.go。
 		Logger:             &wailsLogger{app: app},
 		LogLevelProduction: logger.WARNING,
 

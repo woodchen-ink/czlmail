@@ -52,6 +52,13 @@ func (a *App) openURL(u string) {
 
 func (a *App) quit() { wruntime.Quit(a.ctx) }
 
+// reloadWindow 把主页面导航回应用首页 (主页面看门狗用, page_report.go)。
+func (a *App) reloadWindow() {
+	if a.ctx != nil {
+		wruntime.WindowReloadApp(a.ctx)
+	}
+}
+
 // emit 向前端广播事件。启动早期 ctx 尚未就绪时静默丢弃 ——
 // 此时窗口还没有监听者, 事件本身也没有意义。
 func (a *App) emit(name string, data ...any) {

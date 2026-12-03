@@ -43,8 +43,10 @@ type App struct {
 	avatars *avatar.Service
 	// firstStatus 只记一次前端首次查询会话的耗时。
 	firstStatus sync.Once
-	ctx         context.Context
-	log         *slog.Logger
+	// frame 是主页面看门狗 (page_report.go)。
+	frame mainFrame
+	ctx   context.Context
+	log   *slog.Logger
 
 	mu    sync.RWMutex
 	store *store.Store

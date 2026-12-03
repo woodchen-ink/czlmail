@@ -10,6 +10,7 @@ import { AppShell } from "@/components/app-shell";
 import { SignIn } from "@/components/sign-in";
 import { SignInExpired } from "@/components/sign-in-expired";
 import { Events, api, hasRuntime, onEvent, type SessionStatus } from "@/lib/api";
+import { installPageReport } from "@/lib/page-report";
 
 type Phase = "loading" | "signed-out" | "signed-in" | "no-runtime";
 
@@ -34,6 +35,9 @@ export default function Page()  {
       setPhase("signed-out");
     }
   }, []);
+
+  // 先报到再查会话: 后端的主页面看门狗等这一声, 查会话可能要等缓存库就绪。
+  useEffect(() => installPageReport(), []);
 
   useEffect(() => {
     refresh();
