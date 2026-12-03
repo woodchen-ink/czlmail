@@ -98,7 +98,9 @@ export function AppShell({ onSignedOut }: { onSignedOut: () => void }) {
   // 右侧面板: 放得下时是一列 (开关记在本机), 放不下时是临时的浮层 (peek, 不记)。
   const panel = useSidePanel();
   const viewport = useViewportWidth();
-  const railWidth = typeof document !== "undefined" && document.documentElement.classList.contains("mac") ? 68 : 56;
+  // 模块栏的实际宽度 (macOS 上加宽), 不另记一份数字。
+  const rail = useRef<HTMLElement>(null);
+  const railWidth = useElementWidth(rail, 56);
   const roomy = viewport - railWidth - panel.width >= MAIN_MIN_WIDTH;
   const [peek, setPeek] = useState(false);
   const [peekRoomy, setPeekRoomy] = useState(roomy);
@@ -271,6 +273,7 @@ export function AppShell({ onSignedOut }: { onSignedOut: () => void }) {
       {/* 整条模块栏的空白处都能拖动窗口。macOS 的红绿灯 (x 7–61、y 6–22, TitleBarHidden 实测) 落在栏顶:
           栏加宽到 68px (两侧各留 7px) 并把 Logo 挪到 44px 以下, 与各栏顶行的下缘对齐。 */}
       <nav
+        ref={rail}
         className="titlebar border-border bg-sidebar hidden w-14 shrink-0 flex-col items-center gap-1 border-r py-3 md:flex [.mac_&]:w-17 [.mac_&]:pt-11"
         aria-label={t("模块")}
       >
@@ -422,6 +425,19 @@ function useViewportWidth(): number {
   return useSyncExternalStore(subscribeResize, () => document.documentElement.clientWidth, () => 1440);
 }
 
+/** 元素的边框盒宽度, 随布局变化更新; 量到之前用 fallback。 */
+function useElementWidth(ref: React.RefObject<HTMLElement | null>, fallback: number): number {
+  const [width, setWidth] = useState(fallback);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const observer = new ResizeObserver(() => setWidth(el.offsetWidth));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [ref]);
+  return width;
+}
+
 /**
  * 模块栏下方、AI 助手上面的右侧面板开关。它不是模块, 所以开着时显示按下的样子, 不用「当前模块」的高亮。
  * 右键可以选面板里显示哪些部分。
@@ -453,7 +469,7 @@ function PanelRailButton({
               className={cn(
                 "text-muted-foreground relative flex size-10 items-center justify-center rounded-md transition-colors",
                 "hover:bg-muted hover:text-foreground focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none",
-                pressed && "bg-muted text-foreground shadow-[inset_0_1px_2px_rgb(0_0_0/0.12)]",
+                pressed && "bg-muted text-foreground",
               )}
             >
               <PanelRight className="size-5" />

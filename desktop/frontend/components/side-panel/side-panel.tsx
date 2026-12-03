@@ -71,8 +71,12 @@ export function SidePanel({
   // 浮层: Esc 或点面板外面关掉。菜单、弹窗渲染在 body 下 (portal), 点它们不算外面。
   useEffect(() => {
     if (mode !== "overlay") return;
+    // 捕获阶段先接住: 这一下 Esc 只关浮层, 不再交给下面的模块 (邮件里会顺带退出专注阅读)。
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !e.defaultPrevented && !document.querySelector("[role=menu], [role=dialog], [role=alertdialog]")) onClose();
+      if (e.key !== "Escape" || e.defaultPrevented || document.querySelector("[role=menu], [role=dialog], [role=alertdialog]")) return;
+      e.preventDefault();
+      e.stopPropagation();
+      onClose();
     };
     const onPointerDown = (e: PointerEvent) => {
       const target = e.target;
@@ -81,10 +85,10 @@ export function SidePanel({
       if (target.closest("[data-radix-popper-content-wrapper], [role=menu], [role=dialog], [role=alertdialog]")) return;
       onClose();
     };
-    window.addEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
     document.addEventListener("pointerdown", onPointerDown, true);
     return () => {
-      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keydown", onKey, true);
       document.removeEventListener("pointerdown", onPointerDown, true);
     };
   }, [mode, onClose, toggleRef]);

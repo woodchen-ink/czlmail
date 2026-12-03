@@ -61,20 +61,24 @@ export function AppearanceSection({ active }: { active: boolean }) {
               void save({ senderAvatars: on }).then(clearAvatarCache);
             }} />
         </Row>
-        <Divider />
-        <SidePanelRow />
+        {!isNative() && (
+          <>
+            <Divider />
+            <SidePanelRow />
+          </>
+        )}
       </Card>
     </>
   );
 }
 
-/** 右侧面板显示哪些部分, 与面板「…」菜单、模块栏按钮的右键菜单是同一份设置 (只存这台机器)。 */
+/** 右侧面板显示哪些部分 (手机上没有右侧面板, 只在桌面端显示), 与面板「…」菜单、模块栏按钮的右键菜单是同一份设置 (只存这台机器)。 */
 function SidePanelRow() {
   useI18n();
   const prefs = useSidePanel();
   const shown = PANEL_SECTIONS.filter((s) => prefs.sections[s]);
   return (
-    <Row title={t("侧边面板")} desc={t("在窗口右侧显示小月历和议程，用左侧模块栏里 AI 助手上方的按钮（Ctrl+Shift+P）打开；只保存在这台设备")}>
+    <Row title={t("侧边面板")} desc={t("在窗口右侧显示小月历和议程，用左侧模块栏里 AI 助手上方的按钮打开；只保存在这台设备")}>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button variant="outline" size="sm" className="max-w-56 justify-between gap-2">
