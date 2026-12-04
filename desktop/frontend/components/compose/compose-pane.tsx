@@ -13,17 +13,20 @@ import {
   FileText,
   Loader2,
   MailCheck,
+  Pencil,
   PanelLeftClose,
   PanelLeftOpen,
   Paperclip,
   Send,
   ShieldCheck,
   Sparkles,
+  Trash2,
   Users,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
 
+import { QuoteDialog } from "@/components/compose/quote-dialog";
 import { RichEditor } from "@/components/compose/rich-editor";
 import { SignatureMenu, SignaturePreview, signatureOf, type SignatureOverride } from "@/components/compose/signature-block";
 import { SendPreviewDialog } from "@/components/compose/send-preview";
@@ -162,6 +165,10 @@ export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourc
   const identities = useMemo(() => groups.find((g) => g.accountId === sendAccount)?.identities ?? [], [groups, sendAccount]);
   // 原邮件的内嵌部件 (回复、转发), 换发件账号时随附件一起搬过去。
   const [inlineParts, setInlineParts] = useState<InlinePart[]>(draft.inlineParts ?? []);
+  // 引用 (回复、转发的原邮件): 用户可以删掉或改写, 只影响这一封。改过之后发送时只带引用里还用到的内嵌图片。
+  const [quoteHtml, setQuoteHtml] = useState(draft.quoteHtml ?? "");
+  const quoteChanged = quoteHtml !== (draft.quoteHtml ?? "");
+  const [quoteEditing, setQuoteEditing] = useState(false);
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [ai, setAI] = useState<AIConfig | null>(null);
   const [templates, setTemplates] = useState<Template[]>([]);
@@ -205,13 +212,13 @@ export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourc
 
   // 预览引用时把 cid: 换成本地地址; 发出去的邮件里保留 cid:, 由随信的内嵌部件解析。
   const quotePreview = useMemo(() => {
-    if (!draft.quoteHtml) return "";
-    let html = sanitizeInline(draft.quoteHtml);
+    if (!quoteHtml) return "";
+    let html = sanitizeInline(quoteHtml);
     for (const p of inlineParts) {
       html = html.split(`cid:${p.cid}`).join(blobUrl(sendAccount, p));
     }
     return html;
-  }, [draft.quoteHtml, inlineParts, sendAccount]);
+  }, [quoteHtml, inlineParts, sendAccount]);
 
   // 从资源管理器把文件拖进写信面板即作为附件上传。写信面板不可见(切到别的模块)时不接管。
   useEffect(() => {
@@ -336,11 +343,20 @@ export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourc
     dirty.current = true;
   }, []);
 
-  function buildRequest(): main.ComposeRequest {
+  /**
+   * forSend: 发送 (含定时、分开发送) 时为 true。存草稿始终带上全部内嵌部件: 保存是"建新删旧",
+   * 没带上的部件 blob 随旧草稿一起失效, 之后撤销删除或把图片改回引用, cid: 就指向不存在的 blob (blobNotFound)。
+   */
+  function buildRequest(forSend = false): main.ComposeRequest {
     const parts = [editorHtmlToEmail(html)];
     if (signatureHtml) parts.push((separator ? "<p>-- </p>" : "") + `<div class="signature">${signatureHtml}</div>`);
-    if (draft.quoteHtml) parts.push(sanitizeInline(draft.quoteHtml));
+    if (quoteHtml) parts.push(sanitizeInline(quoteHtml));
     const fullHtml = parts.join("");
+    // 删掉或改过引用后, 发送时不带不再引用的内嵌图片 (否则收件人会看到多出来的附件)。
+    // 从草稿箱续编时看不出之前改没改过 (草稿里留着全部部件), 同样按引用过滤。
+    const prune = forSend && (quoteChanged || !!draft.draftId);
+    const lower = fullHtml.toLowerCase();
+    const sentParts = prune ? inlineParts.filter((p) => lower.includes(`cid:${p.cid.toLowerCase()}`)) : inlineParts;
     return main.ComposeRequest.createFrom({
       accountId: sendAccount,
       identityId,
@@ -354,7 +370,7 @@ export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourc
       references: draft.references ?? [],
       attachments: [
         ...attachments.map((a) => ({ blobId: currentBlob(a.blobId), type: a.type, name: a.name, cid: "" })),
-        ...inlineParts.map((p) => ({ blobId: currentBlob(p.blobId), type: p.type, name: p.name, cid: p.cid })),
+        ...sentParts.map((p) => ({ blobId: currentBlob(p.blobId), type: p.type, name: p.name, cid: p.cid })),
       ],
       draftId: draftId.current,
       draftAccountId: draftAccount.current,
@@ -407,7 +423,7 @@ export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourc
     return await run;
     // buildRequest 读取的是当前 state, 由下面的定时器在每次变化后重新调度。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sending, identityId, sendAccount, hasContent, to, cc, bcc, subject, html, attachments, inlineParts, receipt, separately, signatureHtml]);
+  }, [sending, identityId, sendAccount, hasContent, to, cc, bcc, subject, html, attachments, inlineParts, receipt, separately, signatureHtml, quoteHtml]);
 
   useEffect(() => {
     if (!dirty.current) return;
@@ -559,7 +575,7 @@ export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourc
     setSending(true);
     await saving.current;
     try {
-      const req = buildRequest();
+      const req = buildRequest(true);
       req.sendAt = sendAt;
       await api.sendEmail(req);
       toast.success(sendAt ? t("已安排在 {0} 发送", new Date(sendAt).toLocaleString(dateLocale())) : separately ? t("已分别发送") : t("已发送"));
@@ -651,6 +667,22 @@ export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourc
       </DropdownMenuContent>
     </DropdownMenu>
   ) : null;
+
+  /** 删掉这一封的引用; 提示里可以撤销。 */
+  function removeQuote() {
+    const previous = quoteHtml;
+    setQuoteHtml("");
+    markDirty();
+    toast(t("已删除引用"), {
+      action: {
+        label: t("撤销"),
+        onClick: () => {
+          setQuoteHtml(previous);
+          markDirty();
+        },
+      },
+    });
+  }
 
   const fromLabel = (i: Identity) => (i.name ? `${i.name} <${i.email}>` : i.email);
   // 有别的登录时下拉按账号分组, 组名标出登录的用户与服务器 (共享邮箱写邮箱名)。
@@ -888,9 +920,20 @@ export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourc
           )}
 
           <SignaturePreview html={signatureHtml} separator={separator} override={sigOverride} />
-          {draft.quoteHtml && (
+          {quoteHtml && (
             <details className="text-muted-foreground px-4 pb-4 text-sm">
-              <summary className="cursor-pointer select-none">{t("显示引用的原邮件")}</summary>
+              <summary className="cursor-pointer select-none">
+                {t("显示引用的原邮件")}
+                {/* 摘要里的按钮: 阻止默认行为, 点它不展开 / 收起引用。 */}
+                <span className="ml-2 inline-flex gap-0.5 align-middle">
+                  <QuoteAction label={t("编辑引用")} onClick={() => setQuoteEditing(true)}>
+                    <Pencil />
+                  </QuoteAction>
+                  <QuoteAction label={t("删除引用")} onClick={removeQuote}>
+                    <Trash2 />
+                  </QuoteAction>
+                </span>
+              </summary>
               <div className="czl-signature mt-2" dangerouslySetInnerHTML={{ __html: quotePreview }} />
             </details>
           )}
@@ -1063,6 +1106,20 @@ export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourc
         </DialogContent>
       </Dialog>
 
+      {quoteEditing && (
+        <QuoteDialog
+          quoteHtml={quoteHtml}
+          accountId={sendAccount}
+          inlineParts={inlineParts}
+          onClose={() => setQuoteEditing(false)}
+          onSave={(next) => {
+            setQuoteEditing(false);
+            setQuoteHtml(next);
+            markDirty();
+          }}
+        />
+      )}
+
       <Dialog open={replyIntentOpen} onOpenChange={setReplyIntentOpen}>
         <DialogContent className="sm:max-w-lg">
           <DialogHeader>
@@ -1165,6 +1222,30 @@ function IconBtn({
           disabled={disabled}
           onClick={onClick}
           className={cn("size-8 [&_svg]:size-4", active && "bg-muted text-accent")}
+        >
+          {children}
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+/** 引用摘要行里的小按钮。在 <summary> 里, 所以要阻止默认行为, 否则点按钮会同时展开 / 收起引用。 */
+function QuoteAction({ label, onClick, children }: { label: string; onClick: () => void; children: React.ReactNode }) {
+  useI18n();
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label={label}
+          className="size-6 [&_svg]:size-3.5"
+          onClick={(e) => {
+            e.preventDefault();
+            onClick();
+          }}
         >
           {children}
         </Button>

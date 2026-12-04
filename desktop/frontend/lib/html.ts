@@ -100,3 +100,54 @@ export function splitDraftHtml(html: string): { body: string; quote: string; sig
   }
   return { body: emailHtmlToEditor(doc.body.innerHTML), quote, signature: sig?.innerHTML };
 }
+
+/**
+ * 引用里可以编辑的部分。回复的引用是「div.czl-quote > 引言行 + blockquote」, 编辑的是 blockquote 里的原文;
+ * 转发是「div.czl-quote > 转发信息 + 原文」, 编辑的是转发信息之后的原文。引言行、转发信息与外层的内联样式不进编辑器,
+ * 编辑器 (TipTap) 改写 HTML 时丢的只是原文自己的格式。
+ */
+export function quoteContent(quoteHtml: string): string {
+  const parts = quoteParts(quoteHtml);
+  return parts ? parts.content() : quoteHtml;
+}
+
+/** 把编辑后的原文放回引用, 外层 div.czl-quote 与引言行保持原样 (存草稿、重新打开草稿仍按它拆分)。 */
+export function withQuoteContent(quoteHtml: string, content: string): string {
+  const parts = quoteParts(quoteHtml);
+  if (!parts) return `<div class="czl-quote">${content}</div>`;
+  parts.replace(content);
+  return parts.root.outerHTML;
+}
+
+function quoteParts(quoteHtml: string) {
+  const doc = new DOMParser().parseFromString(quoteHtml, "text/html");
+  const root = doc.body.querySelector("div.czl-quote");
+  if (!root) return null;
+  const block = Array.from(root.children).find((el) => el.tagName === "BLOCKQUOTE");
+  if (block) {
+    return {
+      root,
+      content: () => block.innerHTML,
+      replace: (html: string) => {
+        block.innerHTML = html;
+      },
+    };
+  }
+  // 转发: 第一个子元素是转发信息 (发件人、日期、主题), 之后是原文。
+  const header = root.firstElementChild;
+  const rest = () => Array.from(root.childNodes).filter((n) => n !== header);
+  return {
+    root,
+    content: () => {
+      const copy = root.cloneNode(true) as Element;
+      if (header) copy.firstElementChild?.remove();
+      return copy.innerHTML;
+    },
+    replace: (html: string) => {
+      rest().forEach((n) => n.remove());
+      const tpl = doc.createElement("template");
+      tpl.innerHTML = html;
+      root.append(tpl.content);
+    },
+  };
+}
