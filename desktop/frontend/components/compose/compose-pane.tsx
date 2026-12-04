@@ -163,9 +163,9 @@ export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourc
   const identities = useMemo(() => groups.find((g) => g.accountId === sendAccount)?.identities ?? [], [groups, sendAccount]);
   // 原邮件的内嵌部件 (回复、转发), 换发件账号时随附件一起搬过去。
   const [inlineParts, setInlineParts] = useState<InlinePart[]>(draft.inlineParts ?? []);
-  // 引用 (回复、转发的原邮件): 用户可以删掉或改写, 只影响这一封。改过之后只发出引用里还用到的内嵌图片。
+  // 引用 (回复、转发的原邮件): 用户可以删掉或改写, 只影响这一封。改过之后发送时只带引用里还用到的内嵌图片。
   const [quoteHtml, setQuoteHtml] = useState(draft.quoteHtml ?? "");
-  const [quoteChanged, setQuoteChanged] = useState(false);
+  const quoteChanged = quoteHtml !== (draft.quoteHtml ?? "");
   const [quoteEditing, setQuoteEditing] = useState(false);
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [ai, setAI] = useState<AIConfig | null>(null);
@@ -332,14 +332,20 @@ export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourc
     dirty.current = true;
   }, []);
 
-  function buildRequest(): main.ComposeRequest {
+  /**
+   * forSend: 发送 (含定时、分开发送) 时为 true。存草稿始终带上全部内嵌部件: 保存是"建新删旧",
+   * 没带上的部件 blob 随旧草稿一起失效, 之后撤销删除或把图片改回引用, cid: 就指向不存在的 blob (blobNotFound)。
+   */
+  function buildRequest(forSend = false): main.ComposeRequest {
     const parts = [editorHtmlToEmail(html)];
     if (signatureHtml) parts.push((separator ? "<p>-- </p>" : "") + `<div class="signature">${signatureHtml}</div>`);
     if (quoteHtml) parts.push(sanitizeInline(quoteHtml));
     const fullHtml = parts.join("");
-    // 删掉或改过引用后, 不再引用的内嵌图片不随信发出 (否则收件人会看到多出来的附件)。
+    // 删掉或改过引用后, 发送时不带不再引用的内嵌图片 (否则收件人会看到多出来的附件)。
+    // 从草稿箱续编时看不出之前改没改过 (草稿里留着全部部件), 同样按引用过滤。
+    const prune = forSend && (quoteChanged || !!draft.draftId);
     const lower = fullHtml.toLowerCase();
-    const sentParts = quoteChanged ? inlineParts.filter((p) => lower.includes(`cid:${p.cid.toLowerCase()}`)) : inlineParts;
+    const sentParts = prune ? inlineParts.filter((p) => lower.includes(`cid:${p.cid.toLowerCase()}`)) : inlineParts;
     return main.ComposeRequest.createFrom({
       accountId: sendAccount,
       identityId,
@@ -406,7 +412,7 @@ export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourc
     return await run;
     // buildRequest 读取的是当前 state, 由下面的定时器在每次变化后重新调度。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sending, identityId, sendAccount, hasContent, to, cc, bcc, subject, html, attachments, inlineParts, receipt, separately, signatureHtml, quoteHtml, quoteChanged]);
+  }, [sending, identityId, sendAccount, hasContent, to, cc, bcc, subject, html, attachments, inlineParts, receipt, separately, signatureHtml, quoteHtml]);
 
   useEffect(() => {
     if (!dirty.current) return;
@@ -558,7 +564,7 @@ export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourc
     setSending(true);
     await saving.current;
     try {
-      const req = buildRequest();
+      const req = buildRequest(true);
       req.sendAt = sendAt;
       await api.sendEmail(req);
       toast.success(sendAt ? t("已安排在 {0} 发送", new Date(sendAt).toLocaleString(dateLocale())) : separately ? t("已分别发送") : t("已发送"));
@@ -655,7 +661,6 @@ export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourc
   function removeQuote() {
     const previous = quoteHtml;
     setQuoteHtml("");
-    setQuoteChanged(true);
     markDirty();
     toast(t("已删除引用"), {
       action: {
@@ -1093,7 +1098,6 @@ export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourc
           onSave={(next) => {
             setQuoteEditing(false);
             setQuoteHtml(next);
-            setQuoteChanged(true);
             markDirty();
           }}
         />

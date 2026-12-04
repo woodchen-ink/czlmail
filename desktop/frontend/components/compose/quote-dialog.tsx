@@ -100,7 +100,8 @@ export function QuoteDialog({
         )}
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>
-            {t("取消")}</Button>
+            {t("取消")}
+          </Button>
           <Button onClick={save}>{t("保存")}</Button>
         </DialogFooter>
       </DialogContent>
