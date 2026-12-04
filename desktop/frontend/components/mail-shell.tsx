@@ -38,7 +38,7 @@ import {
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { ComposePane, type ComposeDraft } from "@/components/compose/compose-pane";
 import { EmailContextMenu, type EmailMenuActions } from "@/components/email-context-menu";
-import { EmailList, type ListNav } from "@/components/email-list";
+import { EmailList, type ListNav, type NavTarget } from "@/components/email-list";
 import { EmailView } from "@/components/email-view";
 import { MailSidebar, UNIFIED_UNREAD } from "@/components/mail-sidebar";
 import { isMixedView, isUnreadOnlyView, smartIdOf, splitViewAccount, useSmartFolders } from "@/lib/smart-folders";
@@ -62,6 +62,7 @@ import { MobileNavButton, PaneLayout, type MobilePane } from "@/components/pane-
 import { MAIL_SIDEBAR_ROW_HEIGHT, MAIL_TOOLBAR_ROW } from "@/lib/mail-toolbar-layout";
 import { useCompact } from "@/lib/use-compact";
 import { ShortcutsDialog } from "@/components/shortcuts-dialog";
+import { threadKey } from "@/lib/thread-rows";
 import { SourceDialog } from "@/components/source-dialog";
 import { TaskFlagItems, type ToolbarActions } from "@/components/email-toolbar";
 import { UserMenu } from "@/components/user-menu";
@@ -1047,6 +1048,90 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
     [currentKind, mutate],
   );
 
+  /**
+   * 列表上的行 → 要删的邮件: 多封的会话行代表整个会话, 换成会话在这个文件夹里的全部邮件 (同 Outlook);
+   * 单封邮件与平铺的列表 (草稿、定时发送) 只有它自己。
+   * 文件夹视图按本地缓存找全 (较早的往来可能还在没加载的下一页); 未读、筛选文件夹、搜索这类
+   * 没有单一文件夹的视图只取列表里已有的同一会话的邮件。
+   */
+  const conversationKeys = useCallback(
+    async (rowKeys: string[]): Promise<string[]> => {
+      if (flatList) return rowKeys;
+      const list = emailsRef.current;
+      const out = new Set(rowKeys);
+      await Promise.all(
+        rowKeys.map(async (key) => {
+          const row = list.find((e) => emailKey(e) === key);
+          if (!row?.threadId || (row.threadCount ?? 0) < 2) return;
+          const tk = threadKey(row);
+          for (const e of list) if (threadKey(e) === tk) out.add(emailKey(e));
+          const box = searching ? "" : listBoxOf(row.accountId);
+          if (!box) return;
+          const members = (await api.threadEmails(row.accountId, row.id).catch(() => null)) ?? [];
+          for (const m of members) if (m.mailboxIds?.includes(box)) out.add(emailKey(m));
+        }),
+      );
+      return [...out];
+    },
+    [flatList, searching, listBoxOf],
+  );
+
+  /** 正在找会话成员的行: 连按两次 Delete 时第二次不再对同一行操作一遍。 */
+  const resolving = useRef(new Set<string>());
+
+  /**
+   * 对列表上的行执行删除、归档、移动、垃圾邮件: 会话行作用于整个会话在本文件夹里的邮件 (同 Outlook);
+   * single: 操作的是展开会话里的一封 (点选或键盘走到的), 只作用于它自己。
+   * 都可以撤销 (操作提示与 Ctrl/⌘+Z), 所以不先询问。
+   */
+  const onRows = useCallback(
+    (rowKeys: string[], single: boolean, run: (keys: string[]) => void) => {
+      if (rowKeys.length === 0) return;
+      if (single) return run(rowKeys);
+      if (rowKeys.some((key) => resolving.current.has(key))) return;
+      for (const key of rowKeys) resolving.current.add(key);
+      void conversationKeys(rowKeys)
+        .then(run)
+        .finally(() => {
+          for (const key of rowKeys) resolving.current.delete(key);
+        });
+    },
+    [conversationKeys],
+  );
+
+  /**
+   * 删除列表上的行 (会话行 = 整个会话, 见 onRows)。
+   * permanent: Shift+Delete, 不放入回收站直接彻底删除, 总要确认 (同 Outlook); 回收站里的删除本来就是彻底删除。
+   */
+  const deleteRows = useCallback(
+    (rowKeys: string[], opts: { single?: boolean; permanent?: boolean } = {}) =>
+      onRows(rowKeys, !!opts.single, (keys) => {
+        if (!opts.permanent && currentKind !== "trash") {
+          mutate({ keys, remove: true, op: (acc, ids) => api.trashEmails(acc, ids), done: t("已删除") });
+          return;
+        }
+        const what =
+          keys.length > rowKeys.length
+            ? t("这个会话里的 {0} 封邮件", keys.length)
+            : keys.length > 1
+              ? t("选中的 {0} 封邮件", keys.length)
+              : t("这封邮件");
+        if (!window.confirm(t("彻底删除{0}？此操作无法撤销。", what))) return;
+        mutate({ keys, remove: true, undoable: false, op: (acc, ids) => api.deleteEmails(acc, ids), done: t("已彻底删除") });
+      }),
+    [onRows, currentKind, mutate],
+  );
+
+  /**
+   * 选中的是展开会话里的一封 (而不是会话行) 时记下它的键: 这时操作只作用于这一封。
+   * 点选 (selectEmail) 与键盘走到 (ListNav 的 member) 都会设置; 选中换到别处即失效。
+   * 会话行那封在展开区里也有一行, 键相同, 所以不能从 selectedKey 推断。
+   */
+  const pickedMember = useRef("");
+  useEffect(() => {
+    if (pickedMember.current !== selectedKey) pickedMember.current = "";
+  }, [selectedKey]);
+
   const archiveIds = useCallback(
     (keys: string[]) =>
       mutate({ keys, remove: true, op: (acc, ids) => api.archiveEmails(acc, ids), done: t("已归档") }),
@@ -1166,6 +1251,7 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
   /** 列表里点选邮件。草稿直接进入编辑; 展开的会话里的成员不在 emails 里, 由列表把摘要一并传来。 */
   const selectEmail = useCallback(
     async (key: string, member?: EmailSummary) => {
+      pickedMember.current = member ? key : "";
       const current = beginDraftIntent(intent);
       const summary = emails.find((e) => emailKey(e) === key) ?? member;
       if (currentKind !== "drafts" && !summary?.isDraft) {
@@ -1512,6 +1598,17 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
     }),
     [withDetail, startReply, setDraft, markReadOnReply, forwardAsAttachments, archiveIds, trashIds, moveIds, junkIds, markReadIds, toggleFlag, taskFlagIds, togglePin, setLabelIds],
   );
+  // 会话行的右键菜单: 删除、归档、移动、垃圾邮件作用于整个会话 (展开区里的成员行用 menuActions, 只作用于那一封)。
+  const threadMenuActions = useMemo<EmailMenuActions>(
+    () => ({
+      ...menuActions,
+      archive: (keys) => onRows(keys, false, archiveIds),
+      trash: (keys) => deleteRows(keys),
+      move: (keys, acc, target) => onRows(keys, false, (all) => moveIds(all, acc, target)),
+      junk: (keys, junk) => onRows(keys, false, (all) => junkIds(all, junk)),
+    }),
+    [menuActions, onRows, deleteRows, archiveIds, moveIds, junkIds],
+  );
 
   /**
    * 单封标为未读之后关闭阅读栏, 否则停留在这封上会被再次自动标记已读。
@@ -1535,6 +1632,9 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
       const remember = () => {
         openThread.current = { key, accountId: acc, threadId: email.threadId };
       };
+      // 选中的是会话行时作用于整个会话, 是展开区里的那一封 (点选或键盘走到) 时只作用于它。
+      // 在操作时才读: 工具条可能一直拿着这份 actions, 而点会话行与点展开区里同一封的键相同, 不会重新生成。
+      const single = () => pickedMember.current === key;
       const startFrom = (d: ComposeDraft) => {
         setDraft(d);
         markReadOnReply(email);
@@ -1546,20 +1646,20 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
         forwardAsAttachment: () => startFrom(forwardAsAttachmentDraft(email, acc)),
         archive: () => {
           remember();
-          archiveIds([key]);
+          onRows([key], single(), archiveIds);
         },
         trash: () => {
           remember();
-          trashIds([key]);
+          deleteRows([key], { single: single() });
         },
         move: (target) => {
           remember();
-          moveIds([key], acc, target);
+          onRows([key], single(), (keys) => moveIds(keys, acc, target));
         },
         setLabel: (label, set) => setLabelIds([key], label, set),
         junk: (junk) => {
           remember();
-          junkIds([key], junk);
+          onRows([key], single(), (keys) => junkIds(keys, junk));
         },
         markUnread: () => {
           markReadIds([key], false);
@@ -1583,7 +1683,7 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
         toggleBodyLight: () => setBodyAppearance(bodyAppearance === "light" ? "follow" : "light"),
       };
     },
-    [archiveIds, trashIds, moveIds, setLabelIds, junkIds, markReadIds, markReadOnReply, leaveAfterUnread, toggleFlag, taskFlagIds, importEmails, bodyAppearance, setBodyAppearance, setDraft, startReply],
+    [archiveIds, onRows, deleteRows, moveIds, setLabelIds, junkIds, markReadIds, markReadOnReply, leaveAfterUnread, toggleFlag, taskFlagIds, importEmails, bodyAppearance, setBodyAppearance, setDraft, startReply],
   );
 
   /**
@@ -1622,7 +1722,7 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
     function onKey(e: KeyboardEvent) {
       const target = e.target as HTMLElement | null;
       // 在输入框、对话框、菜单、工具条 (写邮件的格式按钮) 里操作时不触发。
-      if (target?.closest("input, textarea, select, [contenteditable=true], [role=dialog], [role=menu], [role=toolbar]")) return;
+      if (target?.closest("input, textarea, select, [contenteditable=true], [role=dialog], [role=alertdialog], [role=menu], [role=toolbar]")) return;
 
       // Esc 是固定的, 不在可自定义的键位里。
       if (e.key === "Escape" && !e.ctrlKey && !e.metaKey && !e.altKey) {
@@ -1637,12 +1737,19 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
       // 按屏幕上的行移动, 下一行由列表决定: 展开会话里的往来各占一行, 落到会话行时展开它 (同点击)。
       const step = (delta: number) => {
         const cur = currentEmail.current;
-        const go = (next: EmailSummary) => setSelectedKey(emailKey(next));
+        // 记下停在会话行还是展开区里的一封: 后者的删除、归档等只作用于它自己。
+        const go = (next: NavTarget) => {
+          const key = emailKey(next.email);
+          pickedMember.current = next.member ? key : "";
+          setSelectedKey(key);
+        };
         const next = listNav.current?.move(selectedKey, delta, cur && emailKey(cur) === selectedKey ? cur : null, go);
         if (next) go(next);
       };
       /** ← / → : 收起 / 展开选中的那封所在的会话; 收起时选中回到会话行。 */
       const openThreadOf = (open: boolean) => {
+        // 收起后选中的是会话行 (哪怕原来点的是展开区里会话行那一封, 键相同)。
+        if (!open) pickedMember.current = "";
         const cur = currentEmail.current;
         const head = listNav.current?.setOpen(selectedKey, open, cur && emailKey(cur) === selectedKey ? cur : null);
         if (head) setSelectedKey(emailKey(head));
@@ -1694,6 +1801,10 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
         forward: a.forward,
         archive: a.archive,
         trash: a.trash,
+        trashForever: () => {
+          openThread.current = { key: selectedKey, accountId: email.accountId, threadId: email.threadId };
+          deleteRows([selectedKey], { single: pickedMember.current === selectedKey, permanent: true });
+        },
         toggleFlag: a.toggleFlag,
         junk: () => a.junk(currentKind !== "junk"),
       };
@@ -1706,7 +1817,7 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
 
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [active, emails, selectedKey, checked, focusMode, currentKind, flatList, actionsFor, markReadIds, leaveAfterUnread, setDraft, undoLast]);
+  }, [active, emails, selectedKey, checked, focusMode, currentKind, flatList, actionsFor, deleteRows, markReadIds, leaveAfterUnread, setDraft, undoLast]);
 
 
   /**
@@ -1920,10 +2031,10 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
                 <BulkBtn label={t("标为已读")} onClick={() => markReadIds([...checked], true)}>
                   <MailOpen />
                 </BulkBtn>
-                <BulkBtn label={t("归档")} onClick={() => archiveIds([...checked])}>
+                <BulkBtn label={t("归档")} onClick={() => onRows([...checked], false, archiveIds)}>
                   <Archive />
                 </BulkBtn>
-                <BulkBtn label={currentKind === "trash" ? t("彻底删除") : t("删除")} onClick={() => trashIds([...checked])}>
+                <BulkBtn label={currentKind === "trash" ? t("彻底删除") : t("删除")} onClick={() => deleteRows([...checked])}>
                   <Trash2 />
                 </BulkBtn>
                 <BulkBtn label={t("作为附件转发")} onClick={() => forwardAsAttachments([...checked])}>
@@ -1952,7 +2063,7 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
                           {t("取消星标")}</DropdownMenuItem>
                       </>
                     )}
-                    <DropdownMenuItem onSelect={() => junkIds([...checked], currentKind !== "junk")}>
+                    <DropdownMenuItem onSelect={() => onRows([...checked], false, (keys) => junkIds(keys, currentKind !== "junk"))}>
                       <ShieldAlert className="size-4" />
                       {currentKind === "junk" ? t("不是垃圾邮件") : t("标记为垃圾邮件")}
                     </DropdownMenuItem>
@@ -1968,7 +2079,7 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
                               (m) => m.id !== listBoxOf(checkedAccount) && m.kind !== "drafts" && m.kind !== "scheduled",
                             )
                             .map((m) => (
-                              <DropdownMenuItem key={m.id} onSelect={() => moveIds([...checked], checkedAccount, m.id)}>
+                              <DropdownMenuItem key={m.id} onSelect={() => onRows([...checked], false, (keys) => moveIds(keys, checkedAccount, m.id))}>
                                 <span className="truncate">{mailboxLabel(m)}</span>
                               </DropdownMenuItem>
                             ))}
@@ -2028,9 +2139,9 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
                   loadPage(unreadOnly ? emails.filter((e) => e.isUnread).length : emails.length, loadToken.current)
                 }
                 onToggleFlag={toggleFlag}
-                onDelete={(email) => trashIds([emailKey(email)])}
+                onDelete={(email, member) => deleteRows([emailKey(email)], { single: member })}
                 overlay={overlay}
-                rowMenu={(email, row) => (
+                rowMenu={(email, row, member) => (
                   <EmailContextMenu
                     email={email}
                     checked={checked}
@@ -2038,7 +2149,7 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
                     mailboxId={boxOf(email)}
                     currentKind={currentKind}
                     knownLabels={labelsByAccount[email.accountId] ?? []}
-                    actions={menuActions}
+                    actions={member ? menuActions : threadMenuActions}
                   >
                     {row}
                   </EmailContextMenu>

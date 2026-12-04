@@ -27,6 +27,7 @@ export const SHORTCUT_ACTIONS = [
   "forward",
   "archive",
   "trash",
+  "trashForever",
   "toggleFlag",
   "markRead",
   "markUnread",
@@ -54,6 +55,8 @@ export const DEFAULT_SHORTCUTS: ShortcutMap = {
   forward: ["f"],
   archive: ["e"],
   trash: ["#", "Delete"],
+  // 同 Outlook: Shift+Delete 不经回收站直接彻底删除, 删除前总要确认。
+  trashForever: ["Shift+Delete"],
   toggleFlag: ["s"],
   markRead: ["q"],
   markUnread: ["u"],
@@ -89,6 +92,8 @@ export function shortcutLabel(action: ShortcutAction): string {
       return t("归档");
     case "trash":
       return t("删除");
+    case "trashForever":
+      return t("彻底删除（不放入回收站）");
     case "toggleFlag":
       return t("加星标 / 取消星标");
     case "markRead":

@@ -84,3 +84,9 @@ test("the Send hint shows the key for this platform only", () => {
   assert.equal(load().api.sendAriaKeys(["Ctrl+Shift+Enter", "Shift+Meta+Enter"]), "Control+Shift+Enter Shift+Meta+Enter");
   assert.equal(load().api.sendAriaKeys([]), undefined);
 });
+
+test("Shift+Delete deletes permanently, plain Delete moves to the trash", () => {
+  const { api } = load();
+  assert.equal(api.shortcutActionOf(key("Delete")), "trash");
+  assert.equal(api.shortcutActionOf(key("Delete", { shiftKey: true })), "trashForever");
+});

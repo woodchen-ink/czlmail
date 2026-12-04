@@ -34,10 +34,19 @@ import { emailKey } from "@/lib/email-key";
 import { threadKey, threadRows } from "@/lib/thread-rows";
 import { endEmailDrag, onEmailDrag, startEmailDrag } from "@/lib/email-drag";
 
+/**
+ * 键盘移动到的一行。member: 展开会话里的一封 (操作只作用于它), 否则是会话行 (代表整个会话)。
+ * 会话行那封在展开区里也有一行, 两者键相同, 只有列表知道停在哪一行。
+ */
+export interface NavTarget {
+  email: EmailSummary;
+  member: boolean;
+}
+
 /** 列表交给 mail-shell 的键盘移动接口: 屏幕上有哪些行 (展开会话里的往来) 只有列表知道。 */
 export interface ListNav {
   /**
-   * 从选中的那封往下 (delta = 1) 或往上 (-1) 移一行, 返回那一行的邮件; 落在会话行上时像点击一样展开它。
+   * 从选中的那封往下 (delta = 1) 或往上 (-1) 移一行, 返回那一行; 落在会话行上时像点击一样展开它。
    * selected: 选中的那封不在列表里时 (展开区里别的文件夹的), 由调用方给出, 用来找它所在的会话行。
    * later: 选中的会话行刚展开、成员还没读回来时往下走, 先返回 null, 成员到了再用第一封调它。
    */
@@ -45,8 +54,8 @@ export interface ListNav {
     selectedKey: string,
     delta: number,
     selected?: { accountId: string; threadId?: string; id: string } | null,
-    later?: (email: EmailSummary) => void,
-  ): EmailSummary | null;
+    later?: (target: NavTarget) => void,
+  ): NavTarget | null;
   /**
    * 展开 (open) 或收起选中的那封所在的会话。收起时选中的是会话里的一封, 返回会话行那封, 选中回到会话行;
    * 其余情况返回 null, 选中不变。
@@ -68,12 +77,13 @@ interface Props {
   onSelect: (key: string, member?: EmailSummary) => void;
   onLoadMore: () => void;
   onToggleFlag: (email: EmailSummary) => void;
-  onDelete?: (email: EmailSummary) => void;
+  /** member: 展开会话里的成员行 (只删这一封); 会话行删除的是整个会话, 由调用方决定。 */
+  onDelete?: (email: EmailSummary, member?: boolean) => void;
   /** 多选的邮件键。checked 非空时点击行切换勾选而不是打开。 */
   checked?: Set<string>;
   onCheck?: (key: string, range: boolean) => void;
-  /** 给行套上右键菜单。 */
-  rowMenu?: (email: EmailSummary, row: React.ReactElement) => React.ReactElement;
+  /** 给行套上右键菜单。member: 展开会话里的成员行, 否则是代表整个会话的会话行。 */
+  rowMenu?: (email: EmailSummary, row: React.ReactElement, member?: boolean) => React.ReactElement;
   /**
    * 给读回来的会话成员套上外壳里还没提交完的乐观更新(删除、已读、星标)。
    * 展开区里的邮件不一定在 emails 里(如已发送的回复), 外壳改不到它们, 只能在这里套。
@@ -164,7 +174,7 @@ export function EmailList({
     onScrolledAway?.(!!el && el.scrollTop > el.clientHeight);
   }, [onScrolledAway]);
   useEffect(reportScroll, [reportScroll, emails, loading]);
-  const wrapRow = rowMenu ?? ((_: EmailSummary, row: React.ReactElement) => row);
+  const wrapRow: NonNullable<Props["rowMenu"]> = rowMenu ?? ((_, row) => row);
   const applyOverlay = overlay ?? ((list: EmailSummary[]) => list);
   // 同一时间只展开一个会话, 键为「账号/会话 id」(统一视图里不同账号的会话 id 可能相同)。
   const [expanded, setExpanded] = useState("");
@@ -219,7 +229,7 @@ export function EmailList({
   // 键盘上下移动按屏幕上的行走, 同 Outlook: 落到会话行就展开它 (与点击一样, 同时收起别的会话),
   // 展开的会话里逐封走, 包括别的文件夹里的往来。会话行代表的那封在展开区里也有一行, 不重复走。
   // 刚展开、成员还没读回来的会话上按 ↓: 记下来, 成员到了再走到第一封, 否则连按时直接跳过整个会话。
-  const pendingStep = useRef<{ from: string; thread: string; later: (email: EmailSummary) => void } | null>(null);
+  const pendingStep = useRef<{ from: string; thread: string; later: (target: NavTarget) => void } | null>(null);
   useEffect(() => {
     const p = pendingStep.current;
     if (!p || threads[p.thread] === undefined) return;
@@ -227,7 +237,7 @@ export function EmailList({
     if (p.from !== selectedKey || expanded !== p.thread) return;
     const head = rows.find((r) => threadKey(r.head) === p.thread)?.head;
     const first = [...threads[p.thread]].reverse().find((m) => !head || emailKey(m) !== emailKey(head));
-    if (first) p.later(first);
+    if (first) p.later({ email: first, member: true });
     // 只在成员读回来时接着走。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [threads]);
@@ -262,7 +272,7 @@ export function EmailList({
         return null;
       }
       if (next.head) expandThread(next.email);
-      return next.email;
+      return { email: next.email, member: !next.head };
     },
     setOpen(selectedKey, open, selected) {
       if (flat) return null;
@@ -701,7 +711,7 @@ export function EmailList({
                                 type="button"
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  onDelete(m);
+                                  onDelete(m, true);
                                 }}
                                 aria-label={t("删除")}
                                 title={t("删除")}
@@ -715,6 +725,7 @@ export function EmailList({
                               {listDate(m.receivedAt)}
                             </span>
                           </div>,
+                          true,
                         )}
                       </li>
                     </Fragment>
