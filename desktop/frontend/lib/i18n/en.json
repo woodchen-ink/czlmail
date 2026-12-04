@@ -1628,5 +1628,13 @@
   "今天要做什么？按 Enter 添加": "What's for today? Press Enter to add",
   "没有过期或今天到期的待办": "Nothing overdue or due today",
   "这个会话里的 {0} 封邮件": "the {0} emails of this conversation",
-  "彻底删除（不放入回收站）": "Delete permanently (skip Trash)"
+  "彻底删除（不放入回收站）": "Delete permanently (skip Trash)",
+  "选择列表里的全部邮件": "Select all messages in the list",
+  "扩展选择": "Extend the selection",
+  "跳到第一封、最后一封或翻一页（加 Shift 扩展选择）": "First or last message, or one page (with Shift extends the selection)",
+  "移动焦点而不改变选择": "Move without changing the selection",
+  "选择或取消选择焦点所在的邮件": "Add the focused message to the selection or remove it",
+  "Ctrl+点击 / Shift+点击": "Ctrl+click / Shift+click",
+  "加选一封 / 选择一个区间": "Add one message / select a range",
+  "取消多选": "Clear the selection"
 }

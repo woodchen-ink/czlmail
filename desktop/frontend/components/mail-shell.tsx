@@ -204,7 +204,24 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
   const [selectedKey, setSelectedKey] = useState("");
   // 多选的邮件; 切换文件夹或搜索时清空。
   const [checked, setChecked] = useState<Set<string>>(new Set());
-  const lastChecked = useRef("");
+  // 多选同 Windows 资源管理器 / Outlook: selAnchor 是区间的起点 (Ctrl+点击、Ctrl+空格时定下, 多选清空后作废),
+  // selBase 是定下起点时的多选 (Ctrl+Shift 在它上面加区间); selCursor 是焦点行 (Shift/Ctrl+方向键走到的那一行,
+  // 阅读栏不跟着换), at 记下当时选中的那封: 没有多选时选中换了, 焦点行回到选中的那封。
+  const selAnchor = useRef("");
+  const selBase = useRef<Set<string>>(new Set());
+  const selCursor = useRef({ key: "", at: "" });
+  useEffect(() => {
+    if (checked.size === 0) selAnchor.current = "";
+  }, [checked]);
+  // 最近一次按下鼠标的位置: Ctrl+A、Home/End、PgUp/PgDn 只在列表里起作用, 点过阅读栏后不拦。
+  const lastPointer = useRef<Element | null>(null);
+  useEffect(() => {
+    const onPointer = (e: PointerEvent) => {
+      lastPointer.current = e.target instanceof Element ? e.target : null;
+    };
+    document.addEventListener("pointerdown", onPointer, true);
+    return () => document.removeEventListener("pointerdown", onPointer, true);
+  }, []);
   const [loading, setLoading] = useState(false);
   const [hasMore, setHasMore] = useState(true);
   const [revision, setRevision] = useState(0);
@@ -1293,25 +1310,82 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
     [emails, currentKind, setDraft],
   );
 
-  const checkEmail = useCallback(
-    (key: string, range: boolean) => {
-      setChecked((prev) => {
-        const next = new Set(prev);
-        if (range && lastChecked.current) {
-          const a = emails.findIndex((e) => emailKey(e) === lastChecked.current);
-          const b = emails.findIndex((e) => emailKey(e) === key);
-          if (a >= 0 && b >= 0) {
-            for (let i = Math.min(a, b); i <= Math.max(a, b); i++) next.add(emailKey(emails[i]));
-            return next;
-          }
+  /**
+   * 选中 (阅读栏里开着) 的那封所在的会话行: 多选的单位是列表上的会话行, 展开区里的往来不参加。
+   * 不在列表上时为空串。
+   */
+  const openRowOf = useCallback(
+    (rowKeys: string[]): string => {
+      if (!selectedKey || rowKeys.includes(selectedKey)) return selectedKey;
+      const shown = currentEmail.current;
+      const sel = emails.find((e) => emailKey(e) === selectedKey) ?? (shown && emailKey(shown) === selectedKey ? shown : null);
+      if (!sel) return "";
+      const tk = threadKey(sel);
+      return rowKeys.find((k) => emails.some((e) => emailKey(e) === k && threadKey(e) === tk)) ?? "";
+    },
+    [emails, selectedKey],
+  );
+
+  /** 焦点行: Shift/Ctrl+方向键从这里走; 没走过 (或没有多选时选中换了) 就是选中的那封所在的行。 */
+  const cursorRowOf = useCallback(
+    (rowKeys: string[]): string => {
+      const c = selCursor.current;
+      if (c.key && rowKeys.includes(c.key) && (checked.size > 0 || c.at === selectedKey)) return c.key;
+      return openRowOf(rowKeys);
+    },
+    [checked, selectedKey, openRowOf],
+  );
+
+  /**
+   * 改变多选, 同 Windows 资源管理器:
+   * range: 起点到 key 的区间换掉原来的多选 (Shift); addRange: 区间加在定下起点时的多选上 (Ctrl+Shift);
+   * unionRange: 区间加在现在的多选上 (Shift+点头像); toggle: 加选或取消 key, 它成为新的起点 (点头像);
+   * toggleWithOpen: 同 toggle, 但还没有多选时阅读栏里开着的那封也算已选 (Ctrl+点击行、Ctrl+空格, 同 Outlook)。
+   */
+  const pickRows = useCallback(
+    (key: string, mode: "range" | "addRange" | "unionRange" | "toggle" | "toggleWithOpen") => {
+      const rowKeys = listNav.current?.rowKeys() ?? [];
+      const open = openRowOf(rowKeys);
+      let next: Set<string>;
+      if (mode === "range" || mode === "addRange" || mode === "unionRange") {
+        if (checked.size === 0 || !rowKeys.includes(selAnchor.current)) {
+          selAnchor.current = rowKeys.includes(open) ? open : key;
+          selBase.current = new Set(checked);
         }
+        const a = rowKeys.indexOf(selAnchor.current);
+        const b = rowKeys.indexOf(key);
+        const range = a >= 0 && b >= 0 ? rowKeys.slice(Math.min(a, b), Math.max(a, b) + 1) : [key];
+        const base = mode === "range" ? [] : mode === "addRange" ? [...selBase.current] : [...checked];
+        next = new Set([...base, ...range]);
+      } else {
+        next = new Set(checked.size === 0 && mode === "toggleWithOpen" && open ? [open] : checked);
         if (next.has(key)) next.delete(key);
         else next.add(key);
-        return next;
-      });
-      lastChecked.current = key;
+        selAnchor.current = key;
+        selBase.current = next;
+      }
+      selCursor.current = { key, at: selectedKey };
+      setChecked(next);
     },
-    [emails],
+    [checked, selectedKey, openRowOf],
+  );
+
+  /** 列表上点行或头像勾选 (见 EmailList 的 onCheck)。 */
+  const checkEmail = useCallback(
+    (key: string, { shift, ctrl, row }: { shift: boolean; ctrl: boolean; row: boolean }) => {
+      if (shift) pickRows(key, !row ? "unionRange" : ctrl ? "addRange" : "range");
+      else pickRows(key, row ? "toggleWithOpen" : "toggle");
+    },
+    [pickRows],
+  );
+
+  /** 不带修饰键点开一行: 多选收起, 只选中这一封 (同 Outlook); 触屏上有多选时点行是勾选, 到不了这里。 */
+  const openFromList = useCallback(
+    (key: string, member?: EmailSummary) => {
+      if (checked.size > 0) setChecked(new Set());
+      void selectEmail(key, member);
+    },
+    [checked, selectEmail],
   );
 
   async function sync() {
@@ -1741,9 +1815,77 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
       // 在输入框、对话框、菜单、工具条 (写邮件的格式按钮) 里操作时不触发。
       if (target?.closest("input, textarea, select, [contenteditable=true], [role=dialog], [role=alertdialog], [role=menu], [role=toolbar]")) return;
 
-      // Esc 是固定的, 不在可自定义的键位里。
+      // Esc 是固定的, 不在可自定义的键位里。先取消多选, 再退出全屏阅读。
       if (e.key === "Escape" && !e.ctrlKey && !e.metaKey && !e.altKey) {
-        if (focusMode) setFocusMode(false);
+        if (checked.size > 0 && !focusMode) setChecked(new Set());
+        else if (focusMode) setFocusMode(false);
+        return;
+      }
+
+      // 列表的多选与翻页, 同 Outlook / Windows 资源管理器 (固定键位, 不能自定义):
+      // Ctrl+A 全选; Shift+方向键、Home/End、PgUp/PgDn 扩展选择 (加 Ctrl 加在原来的多选上);
+      // Ctrl+方向键只移动焦点行, Ctrl+空格勾选或取消它; 不带修饰键的 Home/End/PgUp/PgDn 像方向键一样打开那一封。
+      const ctrl = (e.ctrlKey || e.metaKey) && !e.altKey;
+      // 焦点在列表里, 或者没有焦点而最近点的是列表 (点过阅读栏的话, 这些键不归列表)。
+      const inList = () => {
+        const el = document.activeElement;
+        if (el && el !== document.body) return !!el.closest("[data-mail-list]");
+        return !lastPointer.current || !!lastPointer.current.closest("[data-mail-list]");
+      };
+      if (ctrl && !e.shiftKey && e.key.toLowerCase() === "a") {
+        if (!inList() || emails.length === 0) return;
+        e.preventDefault();
+        setChecked(new Set(emails.map(emailKey)));
+        return;
+      }
+      if (ctrl && !e.shiftKey && e.key === " ") {
+        const rowKeys = listNav.current?.rowKeys() ?? [];
+        const cur = cursorRowOf(rowKeys);
+        if (!cur) return;
+        e.preventDefault();
+        pickRows(cur, "toggleWithOpen");
+        listNav.current?.focusRow(cur);
+        return;
+      }
+      const NAV: Record<string, ["line" | "page" | "edge", 1 | -1]> = {
+        ArrowDown: ["line", 1],
+        ArrowUp: ["line", -1],
+        PageDown: ["page", 1],
+        PageUp: ["page", -1],
+        End: ["edge", 1],
+        Home: ["edge", -1],
+      };
+      const nav = e.altKey ? undefined : NAV[e.key];
+      const modified = e.shiftKey || ctrl;
+      if (nav && (modified || nav[0] !== "line")) {
+        const [kind, dir] = nav;
+        if (kind !== "line" && !inList()) return;
+        const rowKeys = listNav.current?.rowKeys() ?? [];
+        if (rowKeys.length === 0) return;
+        e.preventDefault();
+        const cur = cursorRowOf(rowKeys);
+        if (!modified && kind !== "line") {
+          // 有多选时从焦点行跳, 多选收起成只选中跳到的那一封。
+          const next = listNav.current?.jump(checked.size > 0 ? cur : selectedKey, kind, dir, true);
+          if (checked.size > 0) setChecked(new Set());
+          if (next) {
+            pickedMember.current = "";
+            setSelectedKey(emailKey(next));
+          }
+          return;
+        }
+        let to: string | undefined;
+        if (kind === "line") {
+          const i = rowKeys.indexOf(cur);
+          to = rowKeys[i < 0 ? 0 : Math.min(rowKeys.length - 1, Math.max(0, i + dir))];
+        } else {
+          const next = listNav.current?.jump(cur, kind, dir, false);
+          to = next ? emailKey(next) : undefined;
+        }
+        if (!to) return;
+        if (e.shiftKey) pickRows(to, ctrl ? "addRange" : "range");
+        else selCursor.current = { key: to, at: selectedKey };
+        listNav.current?.focusRow(to);
         return;
       }
 
@@ -1752,6 +1894,7 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
       if (!action) return;
 
       // 按屏幕上的行移动, 下一行由列表决定: 展开会话里的往来各占一行, 落到会话行时展开它 (同点击)。
+      // 有多选时同 Outlook: 从焦点行走一行, 多选收起成只选中走到的那一封。
       const step = (delta: number) => {
         const cur = currentEmail.current;
         // 记下停在会话行还是展开区里的一封: 后者的删除、归档等只作用于它自己。
@@ -1760,7 +1903,12 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
           pickedMember.current = next.member ? key : "";
           setSelectedKey(key);
         };
-        const next = listNav.current?.move(selectedKey, delta, cur && emailKey(cur) === selectedKey ? cur : null, go);
+        let from = selectedKey;
+        if (checked.size > 0) {
+          from = cursorRowOf(listNav.current?.rowKeys() ?? []) || selectedKey;
+          setChecked(new Set());
+        }
+        const next = listNav.current?.move(from, delta, cur && emailKey(cur) === from ? cur : null, go);
         if (next) go(next);
       };
       /** ← / → : 收起 / 展开选中的那封所在的会话; 收起时选中回到会话行。 */
@@ -1819,6 +1967,31 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
         return run();
       }
 
+      // 有多选时删除、归档等作用于整个多选 (会话行 = 整个会话), 同上方工具条的批量按钮与 Outlook;
+      // 回复只能针对一封, 多选时不做。
+      if (checked.size > 0) {
+        const keys = [...checked];
+        const bulk: Partial<Record<ShortcutAction, () => void>> = {
+          archive: () => onRows(keys, false, archiveIds),
+          trash: () => deleteRows(keys),
+          trashForever: () => deleteRows(keys, { permanent: true }),
+          // 全都已有旗标 (待办) 时取消星标 / 标为完成, 否则都加上; 旗标模式下改 $flagged 与 $completed 两个, 同批量工具条。
+          toggleFlag: () => {
+            const allFlagged = emails.filter((m) => checked.has(emailKey(m))).every((m) => m.isFlagged);
+            if (marks.taskFlags) taskFlagIds(keys, allFlagged ? "completed" : "flagged");
+            else flagIds(keys, !allFlagged);
+          },
+          junk: () => onRows(keys, false, (all) => junkIds(all, currentKind !== "junk")),
+          forward: () => forwardAsAttachments(keys),
+        };
+        const fn = bulk[action];
+        if (fn) {
+          e.preventDefault();
+          fn();
+        }
+        return;
+      }
+
       const email = currentEmail.current;
       if (!email || emailKey(email) !== selectedKey) return;
       const a = actionsFor(email);
@@ -1844,7 +2017,7 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
 
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [active, emails, selectedKey, checked, focusMode, currentKind, flatList, actionsFor, deleteRows, markRowsRead, leaveAfterUnread, setDraft, undoLast]);
+  }, [active, emails, selectedKey, checked, focusMode, currentKind, flatList, actionsFor, deleteRows, markRowsRead, leaveAfterUnread, setDraft, undoLast, cursorRowOf, pickRows, onRows, archiveIds, flagIds, taskFlagIds, marks.taskFlags, junkIds, forwardAsAttachments]);
 
 
   /**
@@ -2143,6 +2316,7 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
                 navRef={listNav}
                 checked={checked}
                 onCheck={checkEmail}
+                toggleOnClick={compact}
                 // 拖到侧栏文件夹上移动; 窄屏侧栏收起没有可放的地方, 已计划的邮件不移动。
                 draggable={!compact && currentKind !== "scheduled"}
                 emails={emails}
@@ -2159,7 +2333,7 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
                   )
                 }
                 hasMore={hasMore && !searching}
-                onSelect={selectEmail}
+                onSelect={openFromList}
                 onLoadMore={() =>
                   // 只列未读的视图里, 留着的已读邮件 (正打开的那封) 服务端的结果里没有, 不计入翻页的起点;
                   // 少算只会与已有的重叠 (loadPage 会去重), 多算会漏掉一封。

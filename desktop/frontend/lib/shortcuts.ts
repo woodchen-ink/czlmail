@@ -123,7 +123,8 @@ const COMPOSE_RESERVED = new Set(["Alt+F10", "Ctrl+Shift+k", "Shift+Meta+k"]);
 const IGNORED_KEYS = new Set(["Shift", "Control", "Alt", "Meta", "AltGraph", "CapsLock", "NumLock", "ScrollLock", "Dead", "Process", "Unidentified", "OS", "Fn"]);
 /**
  * 不能绑的键: 界面本身的键盘操作 (Tab 走焦点, Enter / 空格激活, Esc 关闭),
- * 系统的复制粘贴, 模块切换 (Ctrl+1…6、Ctrl+,), 右侧面板开关 (Ctrl+Shift+P), 以及正文缩放 (Ctrl+加减号、Ctrl+0)。
+ * 系统的复制粘贴, 模块切换 (Ctrl+1…6、Ctrl+,), 右侧面板开关 (Ctrl+Shift+P), 正文缩放 (Ctrl+加减号、Ctrl+0),
+ * 以及列表的多选与翻页 (同 Outlook: Shift / Ctrl / Ctrl+Shift 加方向键, Home、End、PgUp、PgDn 及其组合, Ctrl+空格)。
  * Ctrl+Z 不在其中: 它是「撤销」动作的默认键位, 输入框里照旧是系统的撤销 (mail-shell 不处理输入框里的按键)。
  * Ctrl+R / Ctrl+F / Ctrl+P / F5 不必保留: Wails 在 Windows 上关掉了 WebView2 自带的快捷键
  * (AreBrowserAcceleratorKeysEnabled=false), 正式版里它们不会刷新、查找或打印。
@@ -133,6 +134,10 @@ const RESERVED = new Set([
   ...["c", "v", "x", "a", "y", "1", "2", "3", "4", "5", "6", ",", "+", "=", "-", "0"].flatMap((k) => [`Ctrl+${k}`, `Meta+${k}`]),
   "Ctrl+Shift+p",
   "Shift+Meta+p",
+  "Home", "End", "PageUp", "PageDown", "Ctrl+Space", "Meta+Space",
+  ...["ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"].flatMap((k) => [
+    `Shift+${k}`, `Ctrl+${k}`, `Ctrl+Shift+${k}`, `Meta+${k}`, `Shift+Meta+${k}`,
+  ]),
 ]);
 
 /** 按键事件对应的键位; 只按了修饰键时返回空串。 */
