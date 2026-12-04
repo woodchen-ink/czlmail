@@ -67,7 +67,8 @@ interface Props {
   /** 首次同步还没把文件夹取回来: 一个文件夹都没有时显示占位而不是空白。 */
   syncing?: boolean;
   /** 邮件从列表拖到 accountId 账号的 mailboxId 文件夹上放下。 */
-  onDropEmails?: (keys: string[], accountId: string, mailboxId: string) => void;
+  /** single: 拖的是展开会话里的一封 (见 MailboxTree)。 */
+  onDropEmails?: (keys: string[], accountId: string, mailboxId: string, single: boolean) => void;
   /** 账号名与颜色 (设置 → 账户), 外壳读一次传进来。 */
   looks: AccountLooks;
   /** 「收藏」里的文件夹 (右键文件夹收藏), 按收藏的先后。 */
@@ -455,7 +456,7 @@ export function MailSidebar({
               indent={1}
               quiet={muted.has(acc.id)}
               accountId={acc.id}
-              onDropEmails={onDropEmails && ((keys, box) => onDropEmails(keys, acc.id, box))}
+              onDropEmails={onDropEmails && ((keys, box, single) => onDropEmails(keys, acc.id, box, single))}
             />
           )}
         </div>
@@ -477,7 +478,7 @@ export function MailSidebar({
             favorites={favoriteSet(acc.id)}
             quiet={muted.has(acc.id)}
             accountId={acc.id}
-            onDropEmails={onDropEmails && ((keys, box) => onDropEmails(keys, acc.id, box))}
+            onDropEmails={onDropEmails && ((keys, box, single) => onDropEmails(keys, acc.id, box, single))}
           />
         ))
       : renderAccounts(list, true);
@@ -640,7 +641,7 @@ export function MailSidebar({
                             drop={
                               onDropEmails && {
                                 accountId: account.id,
-                                onDropEmails: (keys, boxId) => onDropEmails(keys, account.id, boxId),
+                                onDropEmails: (keys, boxId, single) => onDropEmails(keys, account.id, boxId, single),
                               }
                             }
                           />
@@ -711,7 +712,7 @@ export function MailSidebar({
                   drop={
                     onDropEmails && {
                       accountId: account.id,
-                      onDropEmails: (keys, boxId) => onDropEmails(keys, account.id, boxId),
+                      onDropEmails: (keys, boxId, single) => onDropEmails(keys, account.id, boxId, single),
                     }
                   }
                 />

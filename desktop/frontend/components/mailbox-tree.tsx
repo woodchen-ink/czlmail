@@ -65,7 +65,8 @@ interface Props {
   quiet?: boolean;
   /** 这棵树所属的账号与邮件拖到文件夹上放下时的回调; 不给时文件夹不接收拖放。 */
   accountId?: string;
-  onDropEmails?: (keys: string[], mailboxId: string) => void;
+  /** single: 拖的是展开会话里的一封, 只移它; 否则拖的是会话行, 调用方移动整个会话。 */
+  onDropEmails?: (keys: string[], mailboxId: string, single: boolean) => void;
   /** 这个账号里收藏的文件夹 id (侧栏「收藏」), 右键菜单据此显示「收藏」或「取消收藏」。 */
   favorites?: Set<string>;
 }
@@ -158,7 +159,7 @@ export function MailboxRow({
   onAction?: Props["onAction"];
   indent: number;
   quiet?: boolean;
-  drop?: { accountId: string; onDropEmails: (keys: string[], mailboxId: string) => void };
+  drop?: { accountId: string; onDropEmails: (keys: string[], mailboxId: string, single: boolean) => void };
   /** 换掉行里的文字与图标 (leading 不给时用文件夹图标), hint 是名字后的浅色小字; 右键菜单的标题仍是文件夹名。 */
   display?: { label: string; title: string; leading?: React.ReactNode; hint?: string };
   /** 已在侧栏「收藏」里。 */
@@ -193,7 +194,7 @@ export function MailboxRow({
           e.preventDefault();
           // 移走的行随即从列表消失, 源元素不在了就收不到 dragend, 这里先结束拖动。
           endEmailDrag();
-          drop.onDropEmails(keysToMove(items, node.id), node.id);
+          drop.onDropEmails(keysToMove(items, node.id), node.id, items.every((i) => i.member));
         },
       }
     : {};

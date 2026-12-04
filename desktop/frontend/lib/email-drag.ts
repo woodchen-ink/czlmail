@@ -17,6 +17,8 @@ export interface DraggedEmail {
   key: string;
   accountId: string;
   mailboxIds: string[];
+  /** 来自展开会话里的成员行: 只移它自己; 否则是会话行, 代表整个会话。 */
+  member?: boolean;
 }
 
 let current: DraggedEmail[] | null = null;
@@ -54,8 +56,8 @@ export function keysToMove(items: DraggedEmail[], boxId: string): string[] {
   return items.filter((i) => !i.mailboxIds.includes(boxId)).map((i) => i.key);
 }
 
-export function startEmailDrag(e: DragEvent, emails: EmailSummary[]) {
-  const items = emails.map((m) => ({ key: emailKey(m), accountId: m.accountId, mailboxIds: m.mailboxIds ?? [] }));
+export function startEmailDrag(e: DragEvent, emails: EmailSummary[], member = false) {
+  const items = emails.map((m) => ({ key: emailKey(m), accountId: m.accountId, mailboxIds: m.mailboxIds ?? [], member }));
   e.dataTransfer.effectAllowed = "move";
   // 只放自有类型: 带上 text/plain 的话, 松手在写信的正文里会插进一段文字。
   e.dataTransfer.setData(EMAIL_DRAG_TYPE, items.map((i) => i.key).join("\n"));

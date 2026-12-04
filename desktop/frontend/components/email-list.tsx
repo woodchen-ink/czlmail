@@ -145,15 +145,17 @@ export function EmailList({
   // 正被拖走的邮件键: 这些行变淡, 看得出拖的是哪几封。
   const [dragging, setDragging] = useState<Set<string>>(new Set());
   useEffect(() => onEmailDrag((items) => setDragging(new Set(items?.map((i) => i.key) ?? []))), []);
-  // 拖的行在多选里时拖走整个多选, 否则只拖这一封 (与右键菜单作用于谁一致)。
-  const dragProps = (email: EmailSummary) =>
+  // 拖的行在多选里时拖走整个多选, 否则只拖这一行 (与右键菜单作用于谁一致):
+  // 会话行代表整个会话, member (展开区里的一封) 只有它自己。
+  const dragProps = (email: EmailSummary, member = false) =>
     draggable
       ? {
           draggable: true,
           onDragStart: (e: React.DragEvent) => {
             const sel = checked ?? new Set<string>();
             const batch = sel.has(emailKey(email)) && sel.size > 1;
-            startEmailDrag(e, batch ? emails.filter((m) => sel.has(emailKey(m))) : [email]);
+            if (batch) startEmailDrag(e, emails.filter((m) => sel.has(emailKey(m))));
+            else startEmailDrag(e, [email], member);
           },
           onDragEnd: endEmailDrag,
         }
@@ -408,7 +410,8 @@ export function EmailList({
                 />
               )}
               {wrapRow(
-                email,
+                // 会话行的右键菜单按整个会话的未读判断「标记为已读 / 未读」(与行上的未读点一致)。
+                unread === email.isUnread ? email : ({ ...email, isUnread: unread } as EmailSummary),
                 <div
                   role="button"
                   tabIndex={0}
@@ -646,7 +649,7 @@ export function EmailList({
                             role="button"
                             tabIndex={0}
                             data-email-key={emailKey(m)}
-                            {...dragProps(m)}
+                            {...dragProps(m, true)}
                             onClick={() => onSelect(emailKey(m), m)}
                             onKeyDown={(e) => {
                               if (e.target !== e.currentTarget) return;

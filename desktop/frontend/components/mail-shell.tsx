@@ -1164,15 +1164,18 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
   );
 
   // 拖到侧栏文件夹: 进出垃圾邮件与「标记为垃圾邮件 / 不是垃圾邮件」一样打 $junk / $notjunk, 供服务端学习。
+  // 拖的是会话行时移动整个会话 (同「移动到」); single: 展开区里的一封, 只移它。
   const dropIds = useCallback(
-    (keys: string[], acc: string, target: string) => {
+    (keys: string[], acc: string, target: string, single: boolean) => {
       const kind = mailboxesByAccount[acc]?.find((m) => m.id === target)?.kind;
-      const own = keys.filter((key) => parseEmailKey(key).accountId === acc);
-      if (kind === "junk") junkIds(own, true);
-      else if (kind === "inbox" && currentKind === "junk") junkIds(own, false);
-      else moveIds(keys, acc, target);
+      onRows(keys, single, (all) => {
+        const own = all.filter((key) => parseEmailKey(key).accountId === acc);
+        if (kind === "junk") junkIds(own, true);
+        else if (kind === "inbox" && currentKind === "junk") junkIds(own, false);
+        else moveIds(all, acc, target);
+      });
     },
-    [mailboxesByAccount, currentKind, junkIds, moveIds],
+    [mailboxesByAccount, currentKind, onRows, junkIds, moveIds],
   );
 
   /** undoable 为 false 用于打开邮件时自动标为已读: 那不是用户的操作, 不该占掉 Ctrl+Z。 */
@@ -1188,6 +1191,19 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
         op: (acc, ids) => api.markRead(acc, ids, read),
       }),
     [mutate, unreadOnly],
+  );
+
+  /**
+   * 用户在列表行上标记已读 / 未读。会话行标为已读时整个会话在本文件夹里的邮件都标为已读,
+   * 否则行上的未读点 (会话里任一封未读) 不会消失; 标为未读只标会话行那一封, 足以让会话重新显示为未读,
+   * 不把整串往来都变回未读。single: 展开区里的一封, 只标它。
+   */
+  const markRowsRead = useCallback(
+    (rowKeys: string[], read: boolean, single = false) => {
+      if (!read || single) markReadIds(rowKeys, read);
+      else onRows(rowKeys, false, (keys) => markReadIds(keys, true));
+    },
+    [markReadIds, onRows],
   );
 
   /**
@@ -1598,7 +1614,7 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
     }),
     [withDetail, startReply, setDraft, markReadOnReply, forwardAsAttachments, archiveIds, trashIds, moveIds, junkIds, markReadIds, toggleFlag, taskFlagIds, togglePin, setLabelIds],
   );
-  // 会话行的右键菜单: 删除、归档、移动、垃圾邮件作用于整个会话 (展开区里的成员行用 menuActions, 只作用于那一封)。
+  // 会话行的右键菜单: 删除、归档、移动、垃圾邮件、标为已读作用于整个会话 (展开区里的成员行用 menuActions, 只作用于那一封)。
   const threadMenuActions = useMemo<EmailMenuActions>(
     () => ({
       ...menuActions,
@@ -1606,8 +1622,9 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
       trash: (keys) => deleteRows(keys),
       move: (keys, acc, target) => onRows(keys, false, (all) => moveIds(all, acc, target)),
       junk: (keys, junk) => onRows(keys, false, (all) => junkIds(all, junk)),
+      markRead: (keys, read) => markRowsRead(keys, read),
     }),
-    [menuActions, onRows, deleteRows, archiveIds, moveIds, junkIds],
+    [menuActions, onRows, deleteRows, archiveIds, moveIds, junkIds, markRowsRead],
   );
 
   /**
@@ -1755,21 +1772,31 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
         if (head) setSelectedKey(emailKey(head));
       };
 
-      /** 已读类操作的对象: 有多选时是多选, 否则是选中的那封。 */
-      const readTarget = (): { keys: string[]; unread: boolean; batch: boolean } | null => {
+      /** 列表行的未读: 会话行看整个会话 (同行上的未读点), 单封与平铺列表看它自己。 */
+      const rowUnread = (row: EmailSummary) => {
+        if (flatList) return row.isUnread;
+        const tk = threadKey(row);
+        return emails.some((m) => m.isUnread && threadKey(m) === tk);
+      };
+      /** 已读类操作的对象: 有多选时是多选 (都是会话行), 否则是选中的那一行; single: 展开区里的一封。 */
+      const readTarget = (): { keys: string[]; unread: boolean; batch: boolean; single: boolean } | null => {
         if (checked.size > 0) {
-          return { keys: [...checked], unread: emails.some((m) => m.isUnread && checked.has(emailKey(m))), batch: true };
+          const rows = emails.filter((m) => checked.has(emailKey(m)));
+          return { keys: [...checked], unread: rows.some(rowUnread), batch: true, single: false };
         }
+        const single = pickedMember.current === selectedKey;
+        const row = emails.find((m) => emailKey(m) === selectedKey);
+        if (row && !single) return { keys: [selectedKey], unread: rowUnread(row), batch: false, single };
         const shown = currentEmail.current;
         // 展开会话里不在本文件夹的邮件不在列表里, 用阅读栏里读到的详情。
-        const one = emails.find((m) => emailKey(m) === selectedKey) ?? (shown && emailKey(shown) === selectedKey ? shown : null);
-        return one ? { keys: [selectedKey], unread: one.isUnread, batch: false } : null;
+        const one = row ?? (shown && emailKey(shown) === selectedKey ? shown : null);
+        return one ? { keys: [selectedKey], unread: one.isUnread, batch: false, single } : null;
       };
       const setRead = (read: boolean | "toggle") => {
         const target = readTarget();
         if (!target) return;
         const value = read === "toggle" ? target.unread : read;
-        markReadIds(target.keys, value);
+        markRowsRead(target.keys, value, target.single);
         if (!value && !target.batch) leaveAfterUnread(target.keys[0]);
       };
 
@@ -1817,7 +1844,7 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
 
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [active, emails, selectedKey, checked, focusMode, currentKind, flatList, actionsFor, deleteRows, markReadIds, leaveAfterUnread, setDraft, undoLast]);
+  }, [active, emails, selectedKey, checked, focusMode, currentKind, flatList, actionsFor, deleteRows, markRowsRead, leaveAfterUnread, setDraft, undoLast]);
 
 
   /**
@@ -2028,7 +2055,7 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
             {checked.size > 0 && (
               <div className="border-border bg-secondary flex shrink-0 items-center gap-0.5 overflow-hidden border-b px-2 py-1 text-sm">
                 <span className="mr-auto pl-1 text-xs whitespace-nowrap tabular-nums">{t("已选{0}封", checked.size)}</span>
-                <BulkBtn label={t("标为已读")} onClick={() => markReadIds([...checked], true)}>
+                <BulkBtn label={t("标为已读")} onClick={() => markRowsRead([...checked], true)}>
                   <MailOpen />
                 </BulkBtn>
                 <BulkBtn label={t("归档")} onClick={() => onRows([...checked], false, archiveIds)}>
