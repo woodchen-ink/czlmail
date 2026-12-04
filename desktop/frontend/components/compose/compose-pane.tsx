@@ -9,6 +9,7 @@ import {
   BookmarkPlus,
   CalendarClock,
   ChevronDown,
+  Eye,
   FileText,
   Loader2,
   MailCheck,
@@ -25,6 +26,7 @@ import { toast } from "sonner";
 
 import { RichEditor } from "@/components/compose/rich-editor";
 import { SignatureMenu, SignaturePreview, signatureOf, type SignatureOverride } from "@/components/compose/signature-block";
+import { SendPreviewDialog } from "@/components/compose/send-preview";
 import { SpellLanguageButton, SpellMenu, useSpellcheck } from "@/components/compose/spellcheck-ui";
 import { fixKeyboardLayout, isKeyboardFixShortcut, KeyboardFixButton, KeyboardFixHint } from "@/components/compose/keyboard-fix";
 import { czechLayoutSetting } from "@/lib/keyboard-layout";
@@ -183,6 +185,8 @@ export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourc
   const [confirm, setConfirm] = useState<null | { message: string; proceed: () => void }>(null);
   const [aiPanel, setAIPanel] = useState<null | { title: string; text: string; running: boolean }>(null);
   const [replyIntentOpen, setReplyIntentOpen] = useState(false);
+  // 「预览发出的邮件」打开时拼好的整封 HTML; null = 没有打开。
+  const [previewHtml, setPreviewHtml] = useState<string | null>(null);
   const [intent, setIntent] = useState("");
 
   const editorRef = useRef<Editor | null>(null);
@@ -312,6 +316,13 @@ export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourc
   }, [sendAccount]);
 
   const identity = identities.find((i) => i.id === identityId);
+
+  // 「预览发出的邮件」里的内嵌图片: cid → 本地地址 (与阅读栏相同, 按页面源解析成完整地址)。
+  const previewImages = useMemo(
+    () => Object.fromEntries(inlineParts.map((p) => [p.cid.toLowerCase(), new URL(blobUrl(sendAccount, p), window.location.origin).href])),
+    [inlineParts, sendAccount],
+  );
+
   const ownSignature = useMemo(() => signatureOf(identity), [identity]);
   const signatureHtml = sigOverride ? sigOverride.html : ownSignature;
   const separator = settings?.signatureSeparator ?? true;
@@ -984,6 +995,11 @@ export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourc
         </IconBtn>
 
         <div className="flex-1" />
+        {/* 预览是发送前最后看一眼, 与丢弃 / 发送放一组; 底栏窄时这一组整体换到下一行, 不会拆开。 */}
+        <div className="flex items-center gap-1">
+        <IconBtn label={t("预览发出的邮件")} onClick={() => setPreviewHtml(buildRequest().htmlBody)}>
+          <Eye />
+        </IconBtn>
         <Button variant="ghost" size="sm" onClick={discard} disabled={sending}>
           {t("丢弃")}</Button>
         <div className="flex">
@@ -1022,6 +1038,7 @@ export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourc
               </DropdownMenuContent>
             </DropdownMenu>
           )}
+        </div>
         </div>
       </footer>
 
@@ -1074,6 +1091,19 @@ export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourc
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <SendPreviewDialog
+        open={previewHtml !== null}
+        onOpenChange={(open) => !open && setPreviewHtml(null)}
+        html={previewHtml ?? ""}
+        inlineImages={previewImages}
+        from={identity ? fromLabel(identity) : ""}
+        to={to}
+        cc={cc}
+        bcc={bcc}
+        subject={subject}
+        attachments={attachments.map((a) => a.name)}
+      />
 
       <AlertDialog open={confirm !== null} onOpenChange={(o) => !o && setConfirm(null)}>
         <AlertDialogContent>
