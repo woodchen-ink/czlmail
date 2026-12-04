@@ -34,10 +34,19 @@ import { emailKey } from "@/lib/email-key";
 import { threadKey, threadRows } from "@/lib/thread-rows";
 import { endEmailDrag, onEmailDrag, startEmailDrag } from "@/lib/email-drag";
 
+/**
+ * 键盘移动到的一行。member: 展开会话里的一封 (操作只作用于它), 否则是会话行 (代表整个会话)。
+ * 会话行那封在展开区里也有一行, 两者键相同, 只有列表知道停在哪一行。
+ */
+export interface NavTarget {
+  email: EmailSummary;
+  member: boolean;
+}
+
 /** 列表交给 mail-shell 的键盘移动接口: 屏幕上有哪些行 (展开会话里的往来) 只有列表知道。 */
 export interface ListNav {
   /**
-   * 从选中的那封往下 (delta = 1) 或往上 (-1) 移一行, 返回那一行的邮件; 落在会话行上时像点击一样展开它。
+   * 从选中的那封往下 (delta = 1) 或往上 (-1) 移一行, 返回那一行; 落在会话行上时像点击一样展开它。
    * selected: 选中的那封不在列表里时 (展开区里别的文件夹的), 由调用方给出, 用来找它所在的会话行。
    * later: 选中的会话行刚展开、成员还没读回来时往下走, 先返回 null, 成员到了再用第一封调它。
    */
@@ -45,8 +54,8 @@ export interface ListNav {
     selectedKey: string,
     delta: number,
     selected?: { accountId: string; threadId?: string; id: string } | null,
-    later?: (email: EmailSummary) => void,
-  ): EmailSummary | null;
+    later?: (target: NavTarget) => void,
+  ): NavTarget | null;
   /**
    * 展开 (open) 或收起选中的那封所在的会话。收起时选中的是会话里的一封, 返回会话行那封, 选中回到会话行;
    * 其余情况返回 null, 选中不变。
@@ -220,7 +229,7 @@ export function EmailList({
   // 键盘上下移动按屏幕上的行走, 同 Outlook: 落到会话行就展开它 (与点击一样, 同时收起别的会话),
   // 展开的会话里逐封走, 包括别的文件夹里的往来。会话行代表的那封在展开区里也有一行, 不重复走。
   // 刚展开、成员还没读回来的会话上按 ↓: 记下来, 成员到了再走到第一封, 否则连按时直接跳过整个会话。
-  const pendingStep = useRef<{ from: string; thread: string; later: (email: EmailSummary) => void } | null>(null);
+  const pendingStep = useRef<{ from: string; thread: string; later: (target: NavTarget) => void } | null>(null);
   useEffect(() => {
     const p = pendingStep.current;
     if (!p || threads[p.thread] === undefined) return;
@@ -228,7 +237,7 @@ export function EmailList({
     if (p.from !== selectedKey || expanded !== p.thread) return;
     const head = rows.find((r) => threadKey(r.head) === p.thread)?.head;
     const first = [...threads[p.thread]].reverse().find((m) => !head || emailKey(m) !== emailKey(head));
-    if (first) p.later(first);
+    if (first) p.later({ email: first, member: true });
     // 只在成员读回来时接着走。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [threads]);
@@ -263,7 +272,7 @@ export function EmailList({
         return null;
       }
       if (next.head) expandThread(next.email);
-      return next.email;
+      return { email: next.email, member: !next.head };
     },
     setOpen(selectedKey, open, selected) {
       if (flat) return null;

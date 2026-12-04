@@ -1609,12 +1609,6 @@
   "新建今天到期的任务": "New task due today",
   "今天要做什么？按 Enter 添加": "What's for today? Press Enter to add",
   "没有过期或今天到期的待办": "Nothing overdue or due today",
-  "删除整个会话": "Delete the whole conversation",
-  "删除会作用于这个文件夹里属于该会话的全部邮件（{0} 封）。": "This deletes every email of this conversation in this folder ({0}).",
-  "以后不再询问": "Don't ask again",
-  "删除这些邮件": "Delete these emails",
   "这个会话里的 {0} 封邮件": "the {0} emails of this conversation",
-  "彻底删除（不放入回收站）": "Delete permanently (skip Trash)",
-  "删除会话前确认": "Confirm before deleting a conversation",
-  "删除会话行会删除这个文件夹里属于该会话的全部邮件，删除前先询问": "Deleting a conversation row deletes all its emails in this folder; ask first"
+  "彻底删除（不放入回收站）": "Delete permanently (skip Trash)"
 }
