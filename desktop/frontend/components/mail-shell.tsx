@@ -1975,7 +1975,12 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
           archive: () => onRows(keys, false, archiveIds),
           trash: () => deleteRows(keys),
           trashForever: () => deleteRows(keys, { permanent: true }),
-          toggleFlag: () => flagIds(keys, !emails.filter((m) => checked.has(emailKey(m))).every((m) => m.isFlagged)),
+          // 全都已有旗标 (待办) 时取消星标 / 标为完成, 否则都加上; 旗标模式下改 $flagged 与 $completed 两个, 同批量工具条。
+          toggleFlag: () => {
+            const allFlagged = emails.filter((m) => checked.has(emailKey(m))).every((m) => m.isFlagged);
+            if (marks.taskFlags) taskFlagIds(keys, allFlagged ? "completed" : "flagged");
+            else flagIds(keys, !allFlagged);
+          },
           junk: () => onRows(keys, false, (all) => junkIds(all, currentKind !== "junk")),
           forward: () => forwardAsAttachments(keys),
         };
@@ -2012,7 +2017,7 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
 
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [active, emails, selectedKey, checked, focusMode, currentKind, flatList, actionsFor, deleteRows, markRowsRead, leaveAfterUnread, setDraft, undoLast, cursorRowOf, pickRows, onRows, archiveIds, flagIds, junkIds, forwardAsAttachments]);
+  }, [active, emails, selectedKey, checked, focusMode, currentKind, flatList, actionsFor, deleteRows, markRowsRead, leaveAfterUnread, setDraft, undoLast, cursorRowOf, pickRows, onRows, archiveIds, flagIds, taskFlagIds, marks.taskFlags, junkIds, forwardAsAttachments]);
 
 
   /**
