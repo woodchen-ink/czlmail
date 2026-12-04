@@ -60,7 +60,8 @@ export function SendPreviewDialog({ open, onOpenChange, html, inlineImages, from
               html={html}
               text=""
               senderEmail=""
-              senderTrusted={false}
+              // 自己写的信: 签名里的远程图片 (如公司 logo) 照常显示, 与收件人看到的一致; 仍经 /czl-remote 代理加载。
+              senderTrusted
               onTrustSender={() => {}}
               mode={bodyMode}
               inlineImages={inlineImages}

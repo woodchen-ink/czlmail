@@ -976,9 +976,6 @@ export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourc
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
-        <IconBtn label={t("预览发出的邮件")} onClick={() => setPreviewHtml(buildRequest().htmlBody)}>
-          <Eye />
-        </IconBtn>
         {/* 左边往信里加东西, 右边是这封信的发送选项 (开关, 打开时高亮)。 */}
         <div aria-hidden className="bg-border mx-1 h-4 w-px" />
         <IconBtn label={receipt ? t("已请求已读回执") : t("请求已读回执")} active={receipt} onClick={() => (setReceipt(!receipt), markDirty())}>
@@ -998,6 +995,11 @@ export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourc
         </IconBtn>
 
         <div className="flex-1" />
+        {/* 预览是发送前最后看一眼, 与丢弃 / 发送放一组; 底栏窄时这一组整体换到下一行, 不会拆开。 */}
+        <div className="flex items-center gap-1">
+        <IconBtn label={t("预览发出的邮件")} onClick={() => setPreviewHtml(buildRequest().htmlBody)}>
+          <Eye />
+        </IconBtn>
         <Button variant="ghost" size="sm" onClick={discard} disabled={sending}>
           {t("丢弃")}</Button>
         <div className="flex">
@@ -1036,6 +1038,7 @@ export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourc
               </DropdownMenuContent>
             </DropdownMenu>
           )}
+        </div>
         </div>
       </footer>
 
