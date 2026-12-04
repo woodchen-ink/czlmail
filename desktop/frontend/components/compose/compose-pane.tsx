@@ -289,7 +289,18 @@ export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourc
       // 续编草稿: 草稿里的签名与身份自己的不同 (当时借用了别的签名) 就照草稿里的用。
       const saved = draft.signatureHtml ? sanitizeInline(draft.signatureHtml) : "";
       const squash = (h: string) => h.replace(/\s+/g, " ").trim();
-      if (squash(saved) && squash(saved) !== squash(signatureOf(chosen))) setSigOverride({ html: saved });
+      if (squash(saved) && squash(saved) !== squash(signatureOf(chosen))) {
+        setSigOverride({ html: saved });
+        // 草稿里的签名是「我的签名」之一时照样注明是哪一个 (菜单里打勾、可编辑)。
+        api
+          .listLibrarySignatures()
+          .then((lib) => {
+            const hit = (lib ?? []).find((s) => squash(sanitizeInline(s.html)) === squash(saved));
+            if (!hit || cancelled) return;
+            setSigOverride((cur) => (cur && cur.html === saved && !cur.libraryId ? { ...cur, libraryId: hit.id, libraryName: hit.name } : cur));
+          })
+          .catch(() => {});
+      }
       // 自己的地址: 所有登录的登录名与发件身份, 回复时据此不发给自己、从抄送里去掉自己。
       const own = new Set([login, ...list.map((i) => i.email.toLowerCase()), ...(ownList ?? [])].filter(Boolean));
       const orig = draft.original;

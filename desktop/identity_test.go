@@ -67,3 +67,42 @@ func TestEnsureCacheOwner(t *testing.T) {
 		t.Fatal("a different user must not see the previous user's cache")
 	}
 }
+
+// 换人登录时, 上一个人的「我的签名」与标签定义 (同步自主登录的网盘) 要清掉, 不然会被同步进新人的网盘;
+// 有附加登录与没有附加登录两条路径都要清。
+func TestEnsureCacheOwnerClearsSignaturesAndTags(t *testing.T) {
+	for _, withExtra := range []bool{false, true} {
+		ctx := context.Background()
+		st, err := store.Open(ctx, filepath.Join(t.TempDir(), "cache.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		a := &App{ctx: ctx, log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+		if withExtra {
+			a.extra = []*signIn{{id: "s1"}}
+		}
+		wood := config.Config{SessionEndpoint: "https://mail.example/jmap/session", Username: "wood@example"}
+		other := config.Config{SessionEndpoint: wood.SessionEndpoint, Username: "someone@example"}
+		if err := a.ensureCacheOwner(ctx, st, wood, sessionWith("c")); err != nil {
+			t.Fatal(err)
+		}
+		for _, key := range []string{librarySignaturePrefix + "sig1", messageTagPrefix + "$work"} {
+			if err := st.SetStringSetting(ctx, key, `{"name":"x"}`); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := a.ensureCacheOwner(ctx, st, other, sessionWith("u")); err != nil {
+			t.Fatalf("withExtra=%v: %v", withExtra, err)
+		}
+		for _, prefix := range []string{librarySignaturePrefix, messageTagPrefix} {
+			rows, err := st.TimedSettingsWithPrefix(ctx, prefix)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(rows) != 0 {
+				t.Errorf("withExtra=%v: %q settings of the previous user survived: %v", withExtra, prefix, rows)
+			}
+		}
+		st.Close()
+	}
+}

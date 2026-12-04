@@ -21,6 +21,7 @@ export type Address = store.Address;
 export type Identity = main.Identity;
 export type ComposeIdentityGroup = main.ComposeIdentityGroup;
 export type SignatureOption = main.SignatureOption;
+export type LibrarySignature = main.LibrarySignature;
 export type SessionStatus = main.SessionStatus;
 export type SignInInfo = main.SignInInfo;
 export type SignInSyncStatus = main.SignInSyncStatus;
@@ -189,6 +190,9 @@ export const api = {
   listIdentities: guard(App.ListIdentities),
   listComposeIdentities: guard(App.ListComposeIdentities),
   listSignatures: guard(App.ListSignatures),
+  listLibrarySignatures: guard(App.ListLibrarySignatures),
+  saveLibrarySignature: guard(App.SaveLibrarySignature),
+  deleteLibrarySignature: guard(App.DeleteLibrarySignature),
   ownAddresses: guard(App.OwnAddresses),
   transferAttachments: guard(App.TransferAttachments),
   sendEmail: guard(App.SendEmail),
@@ -438,11 +442,14 @@ const ERROR_MESSAGES: Record<string, () => string> = {
   "2155": () => t("应用所在文件夹没有写入权限，已在访达中显示新版本，请手动拖入「应用程序」。"),
   "2162": () => t("这不是模板导出文件。"),
   "2168": () => t("网盘里的附加登录同步文件已损坏。"),
+  "2169": () => t("网盘里的签名同步文件已损坏。"),
   "2170": () => t("当前系统不支持这项功能。"),
   "2171": () => t("CZL Mail 不是从应用包运行的，无法开启这项设置。"),
   "2172": () => t("请先把 CZL Mail 拖到「应用程序」文件夹，再开启开机自启。"),
   "2175": () => t("个人网盘还没同步完，请稍后再试。"),
   "2176": () => t("个人网盘正在被其它设备更新，请稍后再试。"),
+  "2177": () => t("签名太大 (最多 256 KB)，请换用较小的图片。"),
+  "2178": () => t("请填写签名名称。"),
   "2185": () => t("同步口令不对。"),
   "2186": () => t("同步口令至少要 8 个字符。"),
   "2187": () => t("网盘里的同步加密设置已损坏，请重设同步口令。"),
