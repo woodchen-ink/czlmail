@@ -114,7 +114,7 @@ function ReceiptBanner({ accountId, email, to }: { accountId: string; email: Ema
   );
 }
 
-function hasInvite(email: EmailDetail) {
+export function hasInvite(email: EmailDetail) {
   return (email.attachments ?? []).some((a) => {
     const t = (a.type || "").toLowerCase();
     return t === "text/calendar" || t === "application/ics" || (a.name || "").toLowerCase().endsWith(".ics");

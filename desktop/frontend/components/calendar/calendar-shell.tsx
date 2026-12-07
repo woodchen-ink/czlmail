@@ -244,7 +244,13 @@ export function CalendarShell({ active }: { active: boolean }) {
       if (y && m && d) setCursor(new Date(y, m - 1, d));
       if (target?.kind === "edit") setTarget(target);
       if (target?.kind === "new")
-        setTarget({ kind: "new", start: new Date(target.start), end: new Date(target.end), allDay: target.allDay });
+        setTarget({
+          kind: "new",
+          start: new Date(target.start),
+          end: new Date(target.end),
+          allDay: target.allDay,
+          prefill: target.prefill,
+        });
     };
     const pending = takePendingCalendarOpen();
     if (pending) apply(pending);
@@ -765,7 +771,7 @@ export function CalendarShell({ active }: { active: boolean }) {
 function panelKey(t: EventTarget): string {
   return t.kind === "edit"
     ? `${t.accountId}/${t.eventId}/${t.recurrenceId}`
-    : `new/${t.start.getTime()}/${t.allDay}`;
+    : `new/${t.start.getTime()}/${t.allDay}/${t.prefill?.title ?? ""}`;
 }
 
 function nextHalfHour(): Date {

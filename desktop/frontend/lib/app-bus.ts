@@ -30,7 +30,19 @@ export interface AppMessages {
 
 export type CalendarOpenTarget =
   | { kind: "edit"; accountId: string; eventId: string; recurrenceId: string; occurrenceStart?: string }
-  | { kind: "new"; start: string; end: string; allDay: boolean };
+  | { kind: "new"; start: string; end: string; allDay: boolean; prefill?: EventPrefill };
+
+/** Fields of a new event filled in from elsewhere (an event found in a message). */
+export interface EventPrefill {
+  title?: string;
+  location?: string;
+  virtualLocation?: string;
+  description?: string;
+  /** IANA zone the event is stored in; empty for the user's own zone. */
+  timeZone?: string;
+  /** accountId/calendarId to preselect. */
+  calendar?: string;
+}
 
 const PREFIX = "czl:";
 
