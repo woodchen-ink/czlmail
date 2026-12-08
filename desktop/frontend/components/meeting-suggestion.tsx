@@ -6,6 +6,10 @@
  * clashes with the user's calendar and adds the event. The message is read locally by
  * lib/meeting-parse — no AI, nothing leaves the computer.
  *
+ * A message with an .ics invitation gets the invite banner (Accept / Maybe / Decline) when the
+ * server can read the invitation. When it cannot (no calendar on that account, a gateway, an .eml
+ * file), this card takes the event from the .ics file instead, so it can still be added.
+ *
  * People named in the message go into the description only: as attendees the server would send
  * them invitations.
  */
@@ -18,12 +22,12 @@ import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { api, errorMessage, type Calendar, type EmailDetail, type EventOccurrence } from "@/lib/api";
+import { api, blobUrl, errorMessage, type Calendar, type EmailDetail, type EventOccurrence } from "@/lib/api";
 import { useAccounts } from "@/lib/account-features";
 import { requestCalendarOpen } from "@/lib/app-bus";
 import { hm, toDateInput, toLocalDateTime, toRFC3339 } from "@/lib/date";
 import { htmlToText } from "@/lib/html";
-import { findEvent, type FoundEvent } from "@/lib/meeting-parse";
+import { findEvent, findEventInIcs, type FoundEvent } from "@/lib/meeting-parse";
 import { hasInvite } from "@/components/email-banners";
 import { main } from "@/wailsjs/go/models";
 
@@ -60,17 +64,68 @@ function calendarKey(c: Calendar) {
   return `${c.accountId}/${c.id}`;
 }
 
-/** The event a message mentions, unless it is an invitation (that has its own banner) or a draft. */
-function eventIn(email: EmailDetail, ownAddresses: Set<string>): FoundEvent | null {
-  if (!email.bodyFetched || email.isDraft || hasInvite(email)) return null;
+function senderOf(email: EmailDetail, ownAddresses: Set<string>): string {
   const from = email.from?.[0];
-  const sender = from && !ownAddresses.has((from.email || "").toLowerCase()) ? from.name || from.email : "";
+  if (!from || ownAddresses.has((from.email || "").toLowerCase())) return "";
+  return from.name || from.email || "";
+}
+
+/** The event a message's text mentions (drafts excepted). */
+function eventIn(email: EmailDetail, ownAddresses: Set<string>): FoundEvent | null {
+  if (!email.bodyFetched || email.isDraft) return null;
   return findEvent({
     subject: email.subject ?? "",
     text: email.bodyText || htmlToText(email.bodyHtml ?? ""),
     sentAt: new Date(email.receivedAt),
-    sender,
+    sender: senderOf(email, ownAddresses),
   });
+}
+
+/**
+ * The reader's addresses: the user's own, plus the message's only recipient (an .eml file or an
+ * alias the user's identities do not list), so a calendar file does not name the reader as a guest.
+ */
+function readerAddresses(email: EmailDetail, ownAddresses: Set<string>): Set<string> {
+  const to = email.to ?? [];
+  if (to.length !== 1 || (email.cc ?? []).length || !senderOf(email, ownAddresses)) return ownAddresses;
+  const only = (to[0].email || "").toLowerCase();
+  return only && !ownAddresses.has(only) ? new Set([...ownAddresses, only]) : ownAddresses;
+}
+
+function icsAttachment(email: EmailDetail) {
+  return (email.attachments ?? []).find((a) => {
+    const type = (a.type || "").toLowerCase();
+    return type.startsWith("text/calendar") || type === "application/ics" || (a.name || "").toLowerCase().endsWith(".ics");
+  });
+}
+
+/**
+ * For a message with an .ics file: undefined while checking, null when the invite banner covers it,
+ * otherwise the event from the file (or from the text when the file cannot be read).
+ */
+function useInviteEvent(accountId: string, email: EmailDetail, ownAddresses: Set<string>, fromText: FoundEvent | null) {
+  const [found, setFound] = useState<FoundEvent | null | undefined>(undefined);
+  const invite = email.bodyFetched && !email.isDraft && hasInvite(email);
+  useEffect(() => {
+    if (!invite) return;
+    let cancelled = false;
+    (async () => {
+      const banner = await api.getInvite(accountId, email.id).catch(() => null);
+      if (banner) return null;
+      const file = icsAttachment(email);
+      if (!file) return fromText;
+      try {
+        const res = await fetch(blobUrl(accountId, file));
+        return (res.ok && findEventInIcs(await res.text(), senderOf(email, ownAddresses), readerAddresses(email, ownAddresses))) || fromText;
+      } catch {
+        return fromText;
+      }
+    })().then((e) => !cancelled && setFound(e));
+    return () => {
+      cancelled = true;
+    };
+  }, [invite, accountId, email, ownAddresses, fromText]);
+  return invite ? found : fromText;
 }
 
 /** The card above the message body for an event found in it. Mount it with key={email.id}. */
@@ -85,7 +140,8 @@ export function MeetingCard({
 }) {
   useI18n();
   const key = `${accountId}/${email.id}`;
-  const event = useMemo(() => eventIn(email, ownAddresses), [email, ownAddresses]);
+  const fromText = useMemo(() => eventIn(email, ownAddresses), [email, ownAddresses]);
+  const event = useInviteEvent(accountId, email, ownAddresses, fromText) ?? null;
   const accounts = useAccounts();
   const [calendars, setCalendars] = useState<Calendar[]>([]);
   const [target, setTarget] = useState("");
@@ -135,7 +191,7 @@ export function MeetingCard({
 
   if (!event || state === "dismissed") return null;
   const added = state ?? null;
-  const title = event.title || t("(无标题)");
+  const title = event.title || email.subject || t("(无标题)");
 
   const sameEvent = (clashes ?? []).find(
     (o) =>

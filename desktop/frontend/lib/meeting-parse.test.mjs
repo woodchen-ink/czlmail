@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 // The user of these tests lives in Prague; the parser reads times without a zone in the local one.
 process.env.TZ = "Europe/Prague";
 
-const { findEvent } = await import("./meeting-parse.ts");
+const { findEvent, findEventInIcs } = await import("./meeting-parse.ts");
 
 const sent = new Date(2026, 11, 7, 15, 0); // Monday 7.12.2026 15:00
 const pad = (n) => String(n).padStart(2, "0");
@@ -119,4 +119,48 @@ test("Chinese dates, times and words", () => {
   assert.equal(local(e.start), "2026-12-16 19:30");
 
   assert.equal(find("发票", "发票付款截止12月20日下午5点。"), null);
+});
+
+test("Calendar files the server cannot read", () => {
+  const ics = (lines) => ["BEGIN:VCALENDAR", "METHOD:REQUEST", "BEGIN:VEVENT", ...lines, "END:VEVENT", "END:VCALENDAR"].join("\r\n");
+
+  let e = findEventInIcs(
+    ics([
+      "UID:abc@example.com",
+      "SUMMARY:45 Min meeting with Example Golf Resort",
+      "DTSTART;TZID=Europe/Prague:20261202T150000",
+      "DTEND;TZID=Europe/Prague:20261202T154500",
+      "LOCATION:Example Golf Resort\\, Main Street 1",
+      "ORGANIZER;CN=Anna Berg:mailto:anna@example.com",
+      "ATTENDEE;CN=Me:mailto:me@example.com",
+      "DESCRIPTION:Join: https://meet.google.com/abc-defg-hij\\nSee you",
+    ]),
+    "",
+    new Set(["me@example.com"]),
+  );
+  assert.equal(local(e.start), "2026-12-02 15:00");
+  assert.equal(local(e.end), "2026-12-02 15:45");
+  assert.equal(e.timeZone, "");
+  assert.equal(e.location, "Example Golf Resort, Main Street 1");
+  assert.equal(e.virtualLocation, "https://meet.google.com/abc-defg-hij");
+  assert.deepEqual(e.people, ["Anna Berg"]);
+
+  // UTC, a folded line, a length instead of an end.
+  e = findEventInIcs(ics(["SUMMARY:Quick", "  call", "DTSTART:20261210T140000Z", "DURATION:PT30M"]));
+  assert.equal(e.title, "Quick call");
+  assert.equal(local(e.start), "2026-12-10 15:00");
+  assert.equal(local(e.end), "2026-12-10 15:30");
+  assert.equal(e.sourceTime, "");
+
+  // Outlook's Windows zone names; another zone keeps the note.
+  e = findEventInIcs(ics(["SUMMARY:Sync", 'DTSTART;TZID="Eastern Standard Time":20261210T090000', "DTEND;TZID=\"Eastern Standard Time\":20261210T100000"]));
+  assert.equal(local(e.start), "2026-12-10 15:00");
+  assert.equal(e.timeZone, "America/New_York");
+
+  e = findEventInIcs(ics(["SUMMARY:Vánoce", "DTSTART;VALUE=DATE:20261224", "DTEND;VALUE=DATE:20261227"]));
+  assert.ok(e.allDay);
+  assert.equal(local(e.end), "2026-12-27 00:00");
+
+  assert.equal(findEventInIcs(ics(["SUMMARY:Gone", "STATUS:CANCELLED", "DTSTART:20261210T140000Z"])), null);
+  assert.equal(findEventInIcs("not a calendar"), null);
 });

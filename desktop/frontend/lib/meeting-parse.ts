@@ -552,16 +552,122 @@ export function findEvent({ subject, text, sentAt, sender }: MessageInput): Foun
     end = new Date(start.getTime() + mins * 60000);
   }
 
-  // Store in the message's zone only when it really differs from the user's at that moment.
-  let timeZone = "";
-  let sourceTime = "";
-  if (zone) {
-    const zoneOff = "offset" in zone ? zone.offset : zoneOffset(zone.iana, start.getTime());
-    const localOff = -start.getTimezoneOffset();
-    if (zoneOff !== localOff) {
-      timeZone = "iana" in zone ? zone.iana : "";
-      sourceTime = `${String(time.h).padStart(2, "0")}:${String(time.min).padStart(2, "0")} ${zone.label}`;
-    }
+  return { title, start, end, allDay: false, ...zoneNote(zone, start, time.h, time.min), location, virtualLocation: link, people };
+}
+
+/** Store in the message's zone only when it really differs from the user's at that moment. */
+function zoneNote(zone: Zone | null, start: Date, h: number, min: number): { timeZone: string; sourceTime: string } {
+  if (!zone) return { timeZone: "", sourceTime: "" };
+  const zoneOff = "offset" in zone ? zone.offset : zoneOffset(zone.iana, start.getTime());
+  if (zoneOff === -start.getTimezoneOffset()) return { timeZone: "", sourceTime: "" };
+  return {
+    timeZone: "iana" in zone ? zone.iana : "",
+    sourceTime: `${String(h).padStart(2, "0")}:${String(min).padStart(2, "0")} ${zone.label}`,
+  };
+}
+
+// ---- calendar files ----------------------------------------------------------------------
+
+/** Windows zone names Outlook and Exchange write in TZID. */
+const WINDOWS_ZONES: Record<string, string> = {
+  "central europe standard time": "Europe/Prague",
+  "central european standard time": "Europe/Warsaw",
+  "w. europe standard time": "Europe/Berlin",
+  "romance standard time": "Europe/Paris",
+  "gmt standard time": "Europe/London",
+  "greenwich standard time": "UTC",
+  "e. europe standard time": "Europe/Bucharest",
+  "fle standard time": "Europe/Kiev",
+  "russian standard time": "Europe/Moscow",
+  "eastern standard time": "America/New_York",
+  "central standard time": "America/Chicago",
+  "mountain standard time": "America/Denver",
+  "pacific standard time": "America/Los_Angeles",
+  "china standard time": "Asia/Shanghai",
+  "tokyo standard time": "Asia/Tokyo",
+  "utc": "UTC",
+};
+
+function icsZone(tzid: string | undefined): Zone | null {
+  if (!tzid) return null;
+  const name = tzid.replace(/^"|"$/g, "").replace(/^\/+/, "").trim();
+  if (isZone(name)) return { iana: name, label: name };
+  const win = WINDOWS_ZONES[name.toLowerCase()];
+  if (win) return { iana: win, label: win };
+  return zoneAfter(name); // "(UTC+01:00) Amsterdam, Berlin…"
+}
+
+function icsText(v: string): string {
+  return v.replace(/\\([\\;,nN])/g, (_, c: string) => (c === "n" || c === "N" ? "\n" : c)).trim();
+}
+
+function icsDuration(v: string): number {
+  const r = /^([+-])?P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/.exec(v.trim());
+  if (!r) return 0;
+  const [, sign, w, d, h, m, sec] = r;
+  const ms = (((+(w ?? 0) * 7 + +(d ?? 0)) * 24 + +(h ?? 0)) * 60 + +(m ?? 0)) * 60000 + +(sec ?? 0) * 1000;
+  return sign === "-" ? -ms : ms;
+}
+
+/** The first event in an .ics file, for a message whose invitation the server cannot read. */
+export function findEventInIcs(ics: string, sender?: string, own?: Set<string>): FoundEvent | null {
+  const text = ics.replace(/\r?\n[ \t]/g, "");
+  if (/^METHOD:CANCEL/im.test(text)) return null;
+  const block = /BEGIN:VEVENT\r?\n([\s\S]*?)END:VEVENT/i.exec(text)?.[1];
+  if (!block) return null;
+  const props = new Map<string, { params: Record<string, string>; value: string }[]>();
+  for (const line of block.split(/\r?\n/)) {
+    const r = /^([A-Za-z0-9-]+)((?:;[^:;]+=(?:"[^"]*"|[^:;]*))*):(.*)$/.exec(line);
+    if (!r) continue;
+    const params: Record<string, string> = {};
+    for (const p of r[2].matchAll(/;([^=;]+)=("[^"]*"|[^:;]*)/g)) params[p[1].toUpperCase()] = p[2].replace(/^"|"$/g, "");
+    const name = r[1].toUpperCase();
+    props.set(name, [...(props.get(name) ?? []), { params, value: r[3] }]);
   }
-  return { title, start, end, allDay: false, timeZone, sourceTime, location, virtualLocation: link, people };
+  const one = (name: string) => props.get(name)?.[0];
+  if (/^cancelled$/i.test(one("STATUS")?.value ?? "")) return null;
+
+  const when = (p: { params: Record<string, string>; value: string } | undefined) => {
+    const r = p && /^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})?(Z)?)?$/.exec(p.value.trim());
+    if (!r) return null;
+    const [, y, mo, d, h, mi, , utc] = r;
+    if (h === undefined) return { date: new Date(+y, +mo - 1, +d), allDay: true, zone: null, h: 0, min: 0 };
+    const zone: Zone | null = utc ? { iana: "UTC", label: "UTC" } : icsZone(p.params.TZID);
+    return { date: wallTimeIn(zone, +y, +mo, +d, +h, +mi), allDay: false, zone, h: +h, min: +mi };
+  };
+  const start = when(one("DTSTART"));
+  if (!start) return null;
+  let end = when(one("DTEND"))?.date ?? null;
+  if (!end) {
+    const dur = icsDuration(one("DURATION")?.value ?? "");
+    end = new Date(start.date.getTime() + (dur > 0 ? dur : start.allDay ? 86400000 : DEFAULT_MINUTES * 60000));
+  }
+  if (end <= start.date) end = new Date(start.date.getTime() + (start.allDay ? 86400000 : DEFAULT_MINUTES * 60000));
+
+  const description = icsText(one("DESCRIPTION")?.value ?? "");
+  const link =
+    [one("X-MICROSOFT-SKYPETEAMSMEETINGURL")?.value, one("URL")?.value, MEETING_LINK.exec(description)?.[0]]
+      .map((v) => (v ?? "").trim())
+      .find((v) => MEETING_LINK.test(v)) ?? "";
+  const people: string[] = [];
+  for (const p of [...(props.get("ORGANIZER") ?? []), ...(props.get("ATTENDEE") ?? [])]) {
+    const address = p.value.replace(/^mailto:/i, "").trim().toLowerCase();
+    if (own?.has(address)) continue; // the reader themselves
+    const name = p.params.CN || address;
+    if (name && !people.includes(name)) people.push(name);
+  }
+  if (sender && people.length === 0) people.push(sender);
+
+  // A UTC time in the file is just how it was written down: show it in the user's zone, no note.
+  const zone = start.zone && "iana" in start.zone && start.zone.iana === "UTC" ? null : start.zone;
+  return {
+    title: icsText(one("SUMMARY")?.value ?? ""),
+    start: start.date,
+    end,
+    allDay: start.allDay,
+    ...(start.allDay ? { timeZone: "", sourceTime: "" } : zoneNote(zone, start.date, start.h, start.min)),
+    location: icsText(one("LOCATION")?.value ?? ""),
+    virtualLocation: link,
+    people: people.slice(0, 8),
+  };
 }
