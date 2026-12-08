@@ -5,9 +5,46 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 )
+
+// 远程图片的 UA 必须带平台标识, 否则 CloudFront 等会返回空的 404; 请求头里要真的带上它。
+func TestRemoteImageUserAgent(t *testing.T) {
+	for goos, platform := range map[string]string{
+		"windows": "(Windows NT 10.0; Win64; x64)",
+		"darwin":  "(Macintosh; Intel Mac OS X 10_15_7)",
+		"linux":   "(X11; Linux x86_64)",
+	} {
+		ua := remoteImageUserAgent(goos, "v2026.12.10")
+		if !strings.HasPrefix(ua, "Mozilla/5.0 "+platform+" AppleWebKit/") {
+			t.Errorf("%s: %q lacks the platform token", goos, ua)
+		}
+		if !strings.HasSuffix(ua, " Safari/537.36 CZLMail/2026.12.10") {
+			t.Errorf("%s: %q lacks the app token", goos, ua)
+		}
+		if strings.Contains(ua, "compatible") {
+			t.Errorf("%s: %q uses the compatible form", goos, ua)
+		}
+	}
+	if ua := remoteImageUserAgent("windows", ""); strings.Contains(ua, "CZLMail") {
+		t.Errorf("empty version: %q", ua)
+	}
+
+	var got string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.UserAgent()
+		w.Write(tinyGIF)
+	}))
+	defer srv.Close()
+	if _, _, err := fetchRemoteImage(context.Background(), srv.Client(), srv.URL+"/logo.gif"); err != nil {
+		t.Fatalf("fetch: %v", err)
+	}
+	if !strings.Contains(got, "AppleWebKit/") || !strings.Contains(got, "CZLMail/") {
+		t.Fatalf("request sent User-Agent %q", got)
+	}
+}
 
 // 1x1 透明 GIF。
 var tinyGIF = []byte("GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff!\xf9\x04\x01\x00\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;")
