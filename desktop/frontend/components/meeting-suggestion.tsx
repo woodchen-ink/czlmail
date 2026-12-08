@@ -17,7 +17,7 @@
 import { dateLocale, t } from "@/lib/i18n";
 import { useI18n } from "@/components/locale-provider";
 import { useEffect, useMemo, useState } from "react";
-import { AlertTriangle, CalendarCheck, CalendarPlus, Check, Loader2, MapPin, Pencil, Users, Video, X } from "lucide-react";
+import { AlertTriangle, CalendarPlus, Check, Loader2, MapPin, Pencil, Users, Video, X } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -62,6 +62,13 @@ function whenLabel(e: FoundEvent): string {
 
 function calendarKey(c: Calendar) {
   return `${c.accountId}/${c.id}`;
+}
+
+// Calendars and senders shorten or decorate titles a little ("Re:", a booking number…).
+function sameTitle(a: string, b: string): boolean {
+  const x = a.trim().toLowerCase();
+  const y = b.trim().toLowerCase();
+  return !!x && !!y && (x === y || x.includes(y) || y.includes(x));
 }
 
 function senderOf(email: EmailDetail, ownAddresses: Set<string>): string {
@@ -148,11 +155,18 @@ export function MeetingCard({
   const [clashes, setClashes] = useState<EventOccurrence[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [state, setState] = useState(() => handled.get(key));
+  // Added from this card on an earlier visit: it is in the calendar now, nothing to offer.
+  const [addedBefore] = useState(() => typeof handled.get(key) === "object");
   const [now] = useState(() => Date.now());
+  // Like Outlook, an event that is already over is not offered.
+  const past = !!event && event.end.getTime() < now;
+  const offer = !!event && !past && !addedBefore;
+  // The card waits for the calendar check, so it does not flash up for an event that is already there.
+  const [checked, setChecked] = useState(false);
 
   // Calendars the event can go to: the message's own account first, then the personal one.
   useEffect(() => {
-    if (!event) return;
+    if (!event || !offer) return;
     let cancelled = false;
     api
       .listCalendars()
@@ -172,34 +186,41 @@ export function MeetingCard({
     return () => {
       cancelled = true;
     };
-  }, [event, accountId, accounts]);
+  }, [event, offer, accountId, accounts]);
 
   // What else is in the calendar at that time (and whether this event is there already).
   useEffect(() => {
-    if (!event) return;
+    if (!event || !offer) return;
     let cancelled = false;
     api
       .listEvents(toRFC3339(event.start), toRFC3339(event.end))
       .then((list) => {
-        if (!cancelled) setClashes((list ?? []).filter((o) => o.status !== "cancelled" && (event.allDay || !o.allDay)));
+        if (cancelled) return;
+        setClashes((list ?? []).filter((o) => o.status !== "cancelled" && (event.allDay || !o.allDay)));
+        setChecked(true);
       })
-      .catch(() => !cancelled && setClashes(null));
+      .catch(() => {
+        if (cancelled) return;
+        setClashes(null);
+        setChecked(true);
+      });
     return () => {
       cancelled = true;
     };
-  }, [event, state]);
+  }, [event, offer, state]);
 
-  if (!event || state === "dismissed") return null;
+  if (!event || !offer || !checked || state === "dismissed") return null;
   const added = state ?? null;
   const title = event.title || email.subject || t("(无标题)");
 
   const sameEvent = (clashes ?? []).find(
     (o) =>
       new Date(o.start).getTime() === event.start.getTime() &&
-      (!!added || o.title.trim().toLowerCase() === title.trim().toLowerCase()),
+      (!!added || sameTitle(o.title, title)),
   );
+  // Already in the calendar (accepted invitation, added by hand or on another device): nothing to offer.
+  if (sameEvent && !added) return null;
   const others = (clashes ?? []).filter((o) => o !== sameEvent && !(added && o.eventId === added.eventId));
-  const past = event.end.getTime() < now;
 
   const description = [
     t("来自邮件：{0}", email.subject || t("(无标题)")),
@@ -330,15 +351,10 @@ export function MeetingCard({
       </dl>
 
       <div className="text-muted-foreground ml-8 flex flex-col gap-0.5 text-xs">
-        {past && <span>{t("这个日程已经过去了。")}</span>}
-        {added ? null : sameEvent ? (
-          <span className="flex items-center gap-1.5">
-            <CalendarCheck className="size-3.5" />
-            {t("日历里已经有这个日程。")}</span>
-        ) : clashes === null ? null : others.length === 0 ? (
+        {added ? null : clashes === null ? null : others.length === 0 ? (
           <span>{t("这段时间日历里没有其他安排。")}</span>
         ) : null}
-        {!sameEvent &&
+        {!added &&
           others.slice(0, 3).map((o) => (
             <span key={`${o.accountId}/${o.eventId}/${o.recurrenceId}`} className="text-foreground flex items-center gap-1.5">
               <AlertTriangle className="size-3.5 shrink-0 text-amber-600" />

@@ -1644,8 +1644,6 @@
   "（邮件里写的是 {0}）": "(the message says {0})",
   "日程参与者：": "Who:",
   "日程地点：": "Where:",
-  "这个日程已经过去了。": "This event is already over.",
-  "日历里已经有这个日程。": "This event is already in your calendar.",
   "这段时间日历里没有其他安排。": "No conflicts with other events in your calendar.",
   "与「{0}」冲突（全天）": "Conflicts with “{0}” (all day)",
   "与「{0}」冲突（{1}）": "Conflicts with “{0}” ({1})",
