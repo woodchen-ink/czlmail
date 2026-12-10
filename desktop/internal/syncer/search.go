@@ -17,6 +17,47 @@ func (s *Syncer) SearchServer(ctx context.Context, accountID, text string, limit
 	return s.QueryServer(ctx, accountID, EmailFilter{Text: text}, limit)
 }
 
+// SearchServerIn 同 SearchServer, 只在这些文件夹里找 (界面上的搜索范围「当前文件夹」「含子文件夹」); 为空时等于 SearchServer。
+//
+// 每个文件夹各发一个 Email/query (同一个请求里), 不用 OR 组合条件: 网关后面的 Exchange、Gmail 未必支持 FilterOperator,
+// inMailbox 是都支持的。命中的 id 去重, 顺序不保证 (调用方按本地的收件时间重排)。
+func (s *Syncer) SearchServerIn(ctx context.Context, accountID, text string, mailboxIDs []string, limit int) ([]string, error) {
+	if len(mailboxIDs) == 0 {
+		return s.SearchServer(ctx, accountID, text, limit)
+	}
+	req := &jmap.Request{Context: ctx}
+	for _, box := range mailboxIDs {
+		req.Invoke(&email.Query{
+			Account: s.server(accountID),
+			Filter:  &email.FilterCondition{Text: text, InMailbox: jmap.ID(box)},
+			Sort:    []*email.SortComparator{{Property: "receivedAt", IsAscending: false}},
+			Limit:   uint64(limit),
+		})
+	}
+	resp, err := s.do(req)
+	if err != nil {
+		return nil, err
+	}
+	seen := map[jmap.ID]bool{}
+	var ids []jmap.ID
+	for _, inv := range resp.Responses {
+		q, ok := inv.Args.(*email.QueryResponse)
+		if !ok {
+			return nil, &Error{Code: CodeUnhandled, Msg: "unexpected response to Email/query"}
+		}
+		for _, id := range q.IDs {
+			if !seen[id] {
+				seen[id] = true
+				ids = append(ids, id)
+			}
+		}
+	}
+	if _, err := s.cacheMissing(ctx, accountID, ids); err != nil {
+		return nil, err
+	}
+	return idsToStrings(ids), nil
+}
+
 // EmailFilter 是服务端 Email/query 的条件子集, 各项之间为"且"。零值字段不参与过滤。
 type EmailFilter struct {
 	Text      string

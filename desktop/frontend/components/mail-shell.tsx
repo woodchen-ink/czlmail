@@ -3,10 +3,11 @@
 import { t } from "@/lib/i18n";
 import { useI18n } from "@/components/locale-provider";
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   Archive,
   ArrowUpToLine,
+  ChevronDown,
   FolderInput,
   Forward,
   Loader2,
@@ -30,6 +31,9 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSub,
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
@@ -57,6 +61,15 @@ import {
   type TaskFlagState,
 } from "@/lib/message-tags";
 import { useFavoriteFolders } from "@/lib/favorite-folders";
+import {
+  SEARCH_SCOPES,
+  defaultSearchScope,
+  effectiveSearchScope,
+  searchScope as storedSearchScope,
+  setSearchScope,
+  subscribeSearchScope,
+  type SearchScopeKind,
+} from "@/lib/search-scope";
 import { mailboxLabel } from "@/components/mailbox-tree";
 import { MobileNavButton, PaneLayout, type MobilePane } from "@/components/pane-layout";
 import { MAIL_SIDEBAR_ROW_HEIGHT, MAIL_TOOLBAR_ROW } from "@/lib/mail-toolbar-layout";
@@ -170,6 +183,34 @@ function patchOp(accountId: string, ids: string[], patch: Partial<EmailSummary>)
   return Promise.resolve();
 }
 
+/** 搜索范围在下拉里的名字, 同 Outlook。 */
+function searchScopeLabel(kind: SearchScopeKind): string {
+  switch (kind) {
+    case "folder":
+      return t("当前文件夹");
+    case "subfolders":
+      return t("子文件夹");
+    case "account":
+      return t("当前邮箱");
+    case "all":
+      return t("全部邮箱");
+  }
+}
+
+/** 搜索框的占位文字, 说明这次在哪里搜。 */
+function searchScopePlaceholder(kind: SearchScopeKind): string {
+  switch (kind) {
+    case "folder":
+      return t("搜索当前文件夹");
+    case "subfolders":
+      return t("搜索当前文件夹及子文件夹");
+    case "account":
+      return t("搜索当前邮箱");
+    case "all":
+      return t("搜索全部邮箱");
+  }
+}
+
 export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOut: () => void }) {
   useI18n();
   const { bodyMode, bodyAppearance, setBodyAppearance } = useAppearance();
@@ -230,6 +271,9 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
   const [searching, setSearching] = useState(false);
   // 本地结果已出、正在等服务端全文检索补齐。
   const [searchingServer, setSearchingServer] = useState(false);
+  // 搜索范围 (搜索框左边的下拉, 同 Outlook), 存在这台机器上。
+  const searchScope = useSyncExternalStore(subscribeSearchScope, storedSearchScope, defaultSearchScope);
+  const scopeKind = effectiveSearchScope(searchScope, unified);
   // 邮件列表滚离顶部后, 刷新按钮换成「回到顶部」。
   const listScrollRef = useRef<HTMLDivElement | null>(null);
   const setListScrollEl = useCallback((el: HTMLDivElement | null) => {
@@ -783,14 +827,15 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
 
     // 防抖：本地搜索很快，但每次按键重查仍会让长列表反复重排；服务端检索更不能每键一发。
     // 先出本地结果，再用服务端全文检索补上缓存之外的邮件（归档里的旧邮件多半不在本地）。
+    // 范围由搜索框左边的下拉决定; 统一视图里「当前文件夹」是视图里各账号的那些文件夹。
+    const scope = { kind: scopeKind, view: unified, accountId: unified ? "" : accountId, mailboxId: unified ? "" : mailboxId };
     const timer = setTimeout(async () => {
       loadToken.current += 1;
       const token = loadToken.current;
       setSearching(true);
       setLoading(true);
       try {
-        // 统一视图里搜全部账号。
-        const found = unified ? await api.searchAllEmails(q, 100) : await api.searchEmails(accountId, q, 100);
+        const found = await api.searchEmailsScoped(scope, q, 100);
         if (token !== loadToken.current) return;
         // 搜索结果不是文件夹列表, 不记进列表缓存。
         listView.current = "";
@@ -804,9 +849,7 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
       if (token !== loadToken.current) return;
       setSearchingServer(true);
       try {
-        const merged = unified
-          ? await api.searchAllEmailsOnServer(q, 100)
-          : await api.searchEmailsOnServer(accountId, q, 100);
+        const merged = await api.searchEmailsScopedOnServer(scope, q, 100);
         if (token === loadToken.current) {
           listView.current = "";
           setEmails(overlay(merged ?? []));
@@ -821,7 +864,7 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
     return () => clearTimeout(timer);
     // searching 由本 effect 自己设置，列进依赖会造成循环。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query, unified, accountId, reload, loadPrefix, overlay]);
+  }, [query, unified, accountId, mailboxId, scopeKind, reload, loadPrefix, overlay]);
 
   /* ---------- 操作 ---------- */
 
@@ -2162,7 +2205,45 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
                 onCheckedChange={(v) => setChecked(v === true ? new Set(emails.map(emailKey)) : new Set())}
               />
               <div className="relative min-w-0 flex-1">
-                <Search className="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2" />
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <button
+                      type="button"
+                      className="text-muted-foreground hover:text-foreground hover:bg-accent data-[state=open]:bg-accent absolute top-1/2 left-1 z-10 flex h-6 -translate-y-1/2 items-center gap-0.5 rounded px-1"
+                      aria-label={t("搜索范围：{0}", searchScopeLabel(scopeKind))}
+                      title={t("搜索范围：{0}", searchScopeLabel(scopeKind))}
+                    >
+                      <Search className="size-4" />
+                      <ChevronDown className="size-3" />
+                    </button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent
+                    align="start"
+                    className="w-60"
+                    // 选完接着打字: 焦点回到搜索框, 不回到这个按钮。
+                    onCloseAutoFocus={(e) => {
+                      e.preventDefault();
+                      searchRef.current?.focus();
+                    }}
+                  >
+                    <DropdownMenuLabel>{t("搜索范围")}</DropdownMenuLabel>
+                    <DropdownMenuRadioGroup
+                      value={scopeKind}
+                      onValueChange={(v) => setSearchScope(v as SearchScopeKind)}
+                    >
+                      {SEARCH_SCOPES.map((k) => (
+                        <DropdownMenuRadioItem
+                          key={k}
+                          value={k}
+                          // 统一视图里没有当前邮箱。
+                          disabled={k === "account" && effectiveSearchScope("account", unified) !== "account"}
+                        >
+                          {searchScopeLabel(k)}
+                        </DropdownMenuRadioItem>
+                      ))}
+                    </DropdownMenuRadioGroup>
+                  </DropdownMenuContent>
+                </DropdownMenu>
                 <Input
                   ref={searchRef}
                   value={query}
@@ -2173,12 +2254,8 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
                       e.currentTarget.blur();
                     }
                   }}
-                  placeholder={
-                    searchHint
-                      ? unified ? t("搜索全部账号（{0}）", searchHint) : t("搜索全部文件夹（{0}）", searchHint)
-                      : unified ? t("搜索全部账号") : t("搜索全部文件夹")
-                  }
-                  className="h-8 pr-8 pl-8"
+                  placeholder={searchHint ? t("{0}（{1}）", searchScopePlaceholder(scopeKind), searchHint) : searchScopePlaceholder(scopeKind)}
+                  className="h-8 pr-8 pl-12"
                   aria-label={t("搜索邮件")}
                 />
                 {searching && searchingServer && (

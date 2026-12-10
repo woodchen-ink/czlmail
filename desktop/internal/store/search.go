@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"strings"
 )
 
@@ -59,6 +60,45 @@ func (s *Store) searchByPrefix(ctx context.Context, accountID, query string, lim
 	}
 	defer rows.Close()
 
+	return scanSummaries(rows)
+}
+
+// SearchEmailsIn 同 SearchEmails, 只在 boxes 里、满足 f 的邮件中找 (界面上的搜索范围「当前文件夹」「含子文件夹」)。
+// boxes 可以跨账号; 为空时没有结果。
+func (s *Store) SearchEmailsIn(ctx context.Context, boxes []MailboxRef, f EmailFilter, query string, limit int) ([]EmailSummary, error) {
+	query = strings.TrimSpace(query)
+	if query == "" || len(boxes) == 0 {
+		return nil, nil
+	}
+	where, args := filterWhere(boxes, f)
+
+	var rows *sql.Rows
+	var err error
+	if len([]rune(query)) < minSearchLength {
+		pattern := "%" + escapeLike(query) + "%"
+		args = append(args, pattern, pattern, limit)
+		rows, err = s.rd.QueryContext(ctx, `
+			SELECT `+summaryColumns+threadCountColumn+`
+			FROM emails e
+			WHERE `+where+`
+			  AND (e.subject LIKE ? ESCAPE '\' OR e.from_json LIKE ? ESCAPE '\')
+			ORDER BY e.received_at DESC
+			LIMIT ?`, args...)
+	} else {
+		args = append([]any{ftsQuote(query)}, args...)
+		args = append(args, limit)
+		rows, err = s.rd.QueryContext(ctx, `
+			SELECT `+summaryColumns+threadCountColumn+`
+			FROM emails_fts f
+			JOIN emails e ON e.rowid = f.rowid
+			WHERE emails_fts MATCH ? AND `+where+`
+			ORDER BY e.received_at DESC
+			LIMIT ?`, args...)
+	}
+	if err != nil {
+		return nil, wrap(CodeQuery, "search emails in mailboxes", err)
+	}
+	defer rows.Close()
 	return scanSummaries(rows)
 }
 
