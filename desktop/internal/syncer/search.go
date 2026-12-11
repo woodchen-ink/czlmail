@@ -17,19 +17,22 @@ func (s *Syncer) SearchServer(ctx context.Context, accountID, text string, limit
 	return s.QueryServer(ctx, accountID, EmailFilter{Text: text}, limit)
 }
 
-// SearchServerIn 同 SearchServer, 只在这些文件夹里找 (界面上的搜索范围「当前文件夹」「含子文件夹」); 为空时等于 SearchServer。
+// SearchServerIn 按条件查询服务端, 只在这些文件夹里找 (搜索范围「当前文件夹」「含子文件夹」); 为空时在整个账号里找。
+// 语义同 QueryServer: 命中而本地没有的补元数据进缓存, 返回命中的 id (去重, 顺序不保证, 调用方按本地的收件时间重排)。
 //
 // 每个文件夹各发一个 Email/query (同一个请求里), 不用 OR 组合条件: 网关后面的 Exchange、Gmail 未必支持 FilterOperator,
-// inMailbox 是都支持的。命中的 id 去重, 顺序不保证 (调用方按本地的收件时间重排)。
-func (s *Syncer) SearchServerIn(ctx context.Context, accountID, text string, mailboxIDs []string, limit int) ([]string, error) {
+// inMailbox 是都支持的。f.MailboxID 不用。
+func (s *Syncer) SearchServerIn(ctx context.Context, accountID string, f EmailFilter, mailboxIDs []string, limit int) ([]string, error) {
 	if len(mailboxIDs) == 0 {
-		return s.SearchServer(ctx, accountID, text, limit)
+		return s.QueryServer(ctx, accountID, f, limit)
 	}
 	req := &jmap.Request{Context: ctx}
 	for _, box := range mailboxIDs {
+		g := f
+		g.MailboxID = box
 		req.Invoke(&email.Query{
 			Account: s.server(accountID),
-			Filter:  &email.FilterCondition{Text: text, InMailbox: jmap.ID(box)},
+			Filter:  g.condition(),
 			Sort:    []*email.SortComparator{{Property: "receivedAt", IsAscending: false}},
 			Limit:   uint64(limit),
 		})
@@ -73,6 +76,13 @@ type EmailFilter struct {
 	HasAttachment bool
 	// Keyword 是必须有的关键字 (标签、$completed 等); 与 Flagged 同时给时以 Flagged 为准。
 	Keyword string
+	// Read 只要已读 ($seen); 与 Keyword、Flagged 同时给时让位于它们 (条件里只能有一个 hasKeyword), 调用方在本地再筛。
+	Read bool
+	// Body 是正文里要包含的文字。
+	Body string
+	// MinSize / MaxSize 是邮件大小 (字节) 的下限与上限, 0 不限。
+	MinSize int64
+	MaxSize int64
 }
 
 // Empty 表示没有任何条件, 这时查询等于列出整个账号, 调用方应拒绝。
@@ -92,9 +102,10 @@ func (s *Syncer) FillFromServer(ctx context.Context, accountID string, f EmailFi
 	return added, err
 }
 
-func (s *Syncer) queryServer(ctx context.Context, accountID string, f EmailFilter, limit int) ([]string, int, error) {
+// condition 是 f 对应的 Email/query 条件。
+func (f EmailFilter) condition() *email.FilterCondition {
 	cond := &email.FilterCondition{
-		Text: f.Text, From: f.From, To: f.To, Subject: f.Subject,
+		Text: f.Text, From: f.From, To: f.To, Subject: f.Subject, Body: f.Body,
 		InMailbox: jmap.ID(f.MailboxID), HasAttachment: f.HasAttachment,
 	}
 	if !f.After.IsZero() {
@@ -103,8 +114,17 @@ func (s *Syncer) queryServer(ctx context.Context, accountID string, f EmailFilte
 	if !f.Before.IsZero() {
 		cond.Before = &f.Before
 	}
+	if f.MinSize > 0 {
+		cond.MinSize = uint64(f.MinSize)
+	}
+	if f.MaxSize > 0 {
+		cond.MaxSize = uint64(f.MaxSize)
+	}
 	if f.Unread {
 		cond.NotKeyword = "$seen"
+	}
+	if f.Read {
+		cond.HasKeyword = "$seen"
 	}
 	if f.Keyword != "" {
 		cond.HasKeyword = f.Keyword
@@ -112,11 +132,14 @@ func (s *Syncer) queryServer(ctx context.Context, accountID string, f EmailFilte
 	if f.Flagged {
 		cond.HasKeyword = "$flagged"
 	}
+	return cond
+}
 
+func (s *Syncer) queryServer(ctx context.Context, accountID string, f EmailFilter, limit int) ([]string, int, error) {
 	req := &jmap.Request{Context: ctx}
 	req.Invoke(&email.Query{
 		Account: s.server(accountID),
-		Filter:  cond,
+		Filter:  f.condition(),
 		Sort:    []*email.SortComparator{{Property: "receivedAt", IsAscending: false}},
 		Limit:   uint64(limit),
 	})

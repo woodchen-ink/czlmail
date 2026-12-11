@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"strings"
+	"time"
 )
 
 // MailboxRef 指定某个账号的一个文件夹。
@@ -63,6 +64,22 @@ type EmailFilter struct {
 	Attachment bool
 	// From 是发件人 (名字或地址) 里要包含的文字, 不分大小写 (仅 ASCII 字母)。
 	From string
+
+	// 以下是搜索面板的条件 (筛选文件夹不用)。
+
+	// Read 只列已读; 与 Unread 同时给时没有结果。
+	Read bool
+	// To 是收件人或抄送 (名字或地址) 里要包含的文字, Subject 是主题里要包含的文字, 规则同 From。
+	To      string
+	Subject string
+	// After / Before 是收件时间的下限 (含) 与上限 (不含), 零值不限。
+	After  time.Time
+	Before time.Time
+	// MinSize / MaxSize 是邮件大小 (字节) 的下限 (含) 与上限 (不含), 0 不限。
+	MinSize int64
+	MaxSize int64
+	// NotKeywords 里的关键字一个都不能有 (界面上的「无标签」传入全部标签的关键字)。
+	NotKeywords []string
 }
 
 // hasKeywordSQL 是"邮件 e 有关键字 kw"的条件; kw 只来自本文件的常量。
@@ -82,6 +99,14 @@ func filterWhere(boxes []MailboxRef, f EmailFilter) (string, []any) {
 	where := []string{`EXISTS (SELECT 1 FROM email_mailboxes m
 	              WHERE m.account_id = e.account_id AND m.email_id = e.id
 	                AND (` + strings.Join(conds, " OR ") + `))`}
+	more, moreArgs := filterConds(f)
+	return strings.Join(append(where, more...), "\n\t\t  AND "), append(args, moreArgs...)
+}
+
+// filterConds 是 f 的各条件 (表别名 e), 不含在哪些文件夹里。
+func filterConds(f EmailFilter) ([]string, []any) {
+	var where []string
+	var args []any
 	if f.Unread {
 		where = append(where, "NOT "+hasKeywordSQL("$seen"))
 	}
@@ -106,7 +131,42 @@ func filterWhere(boxes []MailboxRef, f EmailFilter) (string, []any) {
 		where = append(where, `e.from_json LIKE ? ESCAPE '\'`)
 		args = append(args, "%"+escapeLike(from)+"%")
 	}
-	return strings.Join(where, "\n\t\t  AND "), args
+	if f.Read {
+		where = append(where, hasKeywordSQL("$seen"))
+	}
+	if to := strings.TrimSpace(f.To); to != "" {
+		where = append(where, `(e.to_json LIKE ? ESCAPE '\' OR e.cc_json LIKE ? ESCAPE '\')`)
+		args = append(args, "%"+escapeLike(to)+"%", "%"+escapeLike(to)+"%")
+	}
+	if subject := strings.TrimSpace(f.Subject); subject != "" {
+		where = append(where, `e.subject LIKE ? ESCAPE '\'`)
+		args = append(args, "%"+escapeLike(subject)+"%")
+	}
+	if !f.After.IsZero() {
+		where = append(where, "e.received_at >= ?")
+		args = append(args, f.After.Unix())
+	}
+	if !f.Before.IsZero() {
+		where = append(where, "e.received_at < ?")
+		args = append(args, f.Before.Unix())
+	}
+	if f.MinSize > 0 {
+		where = append(where, "e.size >= ?")
+		args = append(args, f.MinSize)
+	}
+	if f.MaxSize > 0 {
+		where = append(where, "e.size < ?")
+		args = append(args, f.MaxSize)
+	}
+	if len(f.NotKeywords) > 0 {
+		where = append(where, `NOT EXISTS (SELECT 1 FROM email_keywords k
+		        WHERE k.account_id = e.account_id AND k.email_id = e.id
+		          AND k.keyword IN (?`+strings.Repeat(", ?", len(f.NotKeywords)-1)+`))`)
+		for _, kw := range f.NotKeywords {
+			args = append(args, kw)
+		}
+	}
+	return where, args
 }
 
 // FilteredEmails 跨账号列出若干文件夹里满足 f 的邮件, 按收件时间倒序; 同一封邮件只出现一次。
