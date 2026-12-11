@@ -131,18 +131,10 @@ func fetchRemoteImage(ctx context.Context, client *http.Client, target string) (
 	return data, imgcache.ImageType(data, resp.Header.Get("Content-Type")), nil
 }
 
-// remoteImageUserAgent 返回下载远程图片用的 UA: 浏览器样式, 带操作系统平台标识,
-// 末尾附 CZLMail/版本。有的图床拒绝没有 UA 的请求; CloudFront 等 CDN/WAF 对
-// "Mozilla/5.0 (compatible; ...)" 这类不带平台的 UA 直接返回空的 404 (例如 OBI 邮件里的 logo)。
+// remoteImageUserAgent 返回下载远程图片用的 UA: 浏览器样式 (见 safehttp.BrowserUserAgent),
+// 末尾附 CZLMail/版本。
 func remoteImageUserAgent(goos, appVersion string) string {
-	platform := "Windows NT 10.0; Win64; x64"
-	switch goos {
-	case "darwin":
-		platform = "Macintosh; Intel Mac OS X 10_15_7"
-	case "linux":
-		platform = "X11; Linux x86_64"
-	}
-	ua := "Mozilla/5.0 (" + platform + ") AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+	ua := safehttp.BrowserUserAgent(goos)
 	if v := strings.TrimPrefix(appVersion, "v"); v != "" {
 		ua += " CZLMail/" + v
 	}

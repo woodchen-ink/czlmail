@@ -16,6 +16,8 @@ func TestRemoteImageUserAgent(t *testing.T) {
 		"windows": "(Windows NT 10.0; Win64; x64)",
 		"darwin":  "(Macintosh; Intel Mac OS X 10_15_7)",
 		"linux":   "(X11; Linux x86_64)",
+		"ios":     "(iPhone; CPU iPhone OS 18_0 like Mac OS X)",
+		"android": "(Linux; Android 10; K)",
 	} {
 		ua := remoteImageUserAgent(goos, "v2026.12.10")
 		if !strings.HasPrefix(ua, "Mozilla/5.0 "+platform+" AppleWebKit/") {
@@ -32,15 +34,16 @@ func TestRemoteImageUserAgent(t *testing.T) {
 		t.Errorf("empty version: %q", ua)
 	}
 
-	var got string
+	sent := make(chan string, 1)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		got = r.UserAgent()
+		sent <- r.UserAgent()
 		w.Write(tinyGIF)
 	}))
 	defer srv.Close()
 	if _, _, err := fetchRemoteImage(context.Background(), srv.Client(), srv.URL+"/logo.gif"); err != nil {
 		t.Fatalf("fetch: %v", err)
 	}
+	got := <-sent
 	if !strings.Contains(got, "AppleWebKit/") || !strings.Contains(got, "CZLMail/") {
 		t.Fatalf("request sent User-Agent %q", got)
 	}

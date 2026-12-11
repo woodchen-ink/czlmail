@@ -11,6 +11,7 @@ import (
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
 
+	"github.com/woodchen-ink/czlmail/desktop/internal/safehttp"
 	"github.com/woodchen-ink/czlmail/desktop/internal/store"
 )
 
@@ -233,4 +234,4 @@ func contains(list []string, v string) bool {
 }
 
 // userAgent 用常见浏览器标识: 不少站点对非浏览器 UA 直接返回 403 或验证页。
-const userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36"
+var userAgent = safehttp.BrowserUserAgent("")
