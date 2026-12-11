@@ -114,11 +114,35 @@ function ReceiptBanner({ accountId, email, to }: { accountId: string; email: Ema
   );
 }
 
-function hasInvite(email: EmailDetail) {
-  return (email.attachments ?? []).some((a) => {
+/** 邮件里的日历文件附件 (邀请); 类型可能带参数 (text/calendar; method=REQUEST)。 */
+export function inviteAttachment(email: EmailDetail) {
+  return (email.attachments ?? []).find((a) => {
     const t = (a.type || "").toLowerCase();
-    return t === "text/calendar" || t === "application/ics" || (a.name || "").toLowerCase().endsWith(".ics");
+    return t.startsWith("text/calendar") || t === "application/ics" || (a.name || "").toLowerCase().endsWith(".ics");
   });
+}
+
+export function hasInvite(email: EmailDetail) {
+  return !!inviteAttachment(email);
+}
+
+const invitesInFlight = new Map<string, Promise<Invite | null>>();
+
+/**
+ * 让服务器解析邮件里的邀请 (CalendarEvent/parse)。邀请横幅与日程建议卡片同时挂载, 在途的请求共用一个;
+ * 完成即丢掉, 回复邀请后重新打开邮件时取的是新状态。
+ */
+export function loadInvite(accountId: string, emailId: string): Promise<Invite | null> {
+  const key = `${accountId}/${emailId}`;
+  let p = invitesInFlight.get(key);
+  if (!p) {
+    p = api
+      .getInvite(accountId, emailId)
+      .then((inv) => inv ?? null)
+      .finally(() => invitesInFlight.delete(key));
+    invitesInFlight.set(key, p);
+  }
+  return p;
 }
 
 function InviteBanner({ accountId, email }: { accountId: string; email: EmailDetail }) {
@@ -129,9 +153,8 @@ function InviteBanner({ accountId, email }: { accountId: string; email: EmailDet
   useEffect(() => {
     if (!email.bodyFetched || !hasInvite(email)) return;
     let cancelled = false;
-    api
-      .getInvite(accountId, email.id)
-      .then((inv) => !cancelled && setInvite(inv ?? null))
+    loadInvite(accountId, email.id)
+      .then((inv) => !cancelled && setInvite(inv))
       .catch(() => {});
     return () => {
       cancelled = true;

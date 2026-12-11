@@ -67,6 +67,7 @@ import {
 } from "@/lib/date";
 import { main } from "@/wailsjs/go/models";
 import { MEETING_LINK, openMeetingLink } from "@/lib/external";
+import type { EventPrefill } from "@/lib/app-bus";
 
 /** 打开面板的目标：已有事件（可能是重复事件的某一次），或新建时的初始时间。 */
 export type EventTarget =
@@ -77,7 +78,7 @@ export type EventTarget =
       recurrenceId: string;
       occurrenceStart?: string;
     }
-  | { kind: "new"; start: Date; end: Date; allDay: boolean };
+  | { kind: "new"; start: Date; end: Date; allDay: boolean; prefill?: EventPrefill };
 
 interface Props {
   target: EventTarget;
@@ -159,13 +160,25 @@ export function EventPanel({
             c.isDefault &&
             accounts.find((a) => a.id === c.accountId)?.isPersonal,
         ) ?? writable[0];
+      const p = target.prefill;
+      const preset =
+        p?.calendar && writable.some((c) => calendarKey(c.accountId, c.id) === p.calendar) ? p.calendar : "";
+      const blank = blankForm(
+        target.start,
+        target.end,
+        target.allDay,
+        preset || (def ? calendarKey(def.accountId, def.id) : ""),
+      );
       setForm(
-        blankForm(
-          target.start,
-          target.end,
-          target.allDay,
-          def ? calendarKey(def.accountId, def.id) : "",
-        ),
+        p
+          ? {
+              ...blank,
+              title: p.title ?? "",
+              location: p.location ?? "",
+              virtualLocation: p.virtualLocation ?? "",
+              description: p.description ?? "",
+            }
+          : blank,
       );
       return;
     }
@@ -198,6 +211,19 @@ export function EventPanel({
     // 面板按 target 重新挂载, 这里只在首次运行。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // 从别处打开时日历模块可能还没读到日历（首次打开日历、从邮件识别出的日程）：日历到了再选上。
+  const pendingCalendar = target.kind === "new" && !!form && !form.calendar && writable.length > 0;
+  useEffect(() => {
+    if (!pendingCalendar || target.kind !== "new") return;
+    const preset = target.prefill?.calendar;
+    const def =
+      (preset ? writable.find((c) => calendarKey(c.accountId, c.id) === preset) : undefined) ??
+      writable.find((c) => c.isDefault && accounts.find((a) => a.id === c.accountId)?.isPersonal) ??
+      writable[0];
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setForm((f) => (f && !f.calendar ? { ...f, calendar: calendarKey(def.accountId, def.id) } : f));
+  }, [pendingCalendar, target, writable, accounts]);
 
   const isEdit = target.kind === "edit";
   const recurrenceId = target.kind === "edit" ? target.recurrenceId : "";
@@ -281,7 +307,9 @@ export function EventPanel({
           start: toLocalDateTime(sendStart),
           end: toLocalDateTime(sendEnd),
           allDay: form.allDay,
-          timeZone: form.allDay ? "" : detail?.timeZone || "",
+          timeZone: form.allDay
+            ? ""
+            : detail?.timeZone || (target.kind === "new" ? target.prefill?.timeZone : "") || "",
           recurrence,
           alertMinutes: [...new Set(form.alerts)],
           scope,

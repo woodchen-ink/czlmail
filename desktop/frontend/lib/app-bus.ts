@@ -30,7 +30,19 @@ export interface AppMessages {
 
 export type CalendarOpenTarget =
   | { kind: "edit"; accountId: string; eventId: string; recurrenceId: string; occurrenceStart?: string }
-  | { kind: "new"; start: string; end: string; allDay: boolean };
+  | { kind: "new"; start: string; end: string; allDay: boolean; prefill?: EventPrefill };
+
+/** 从别处预填的新日程字段（邮件里识别出的日程）。 */
+export interface EventPrefill {
+  title?: string;
+  location?: string;
+  virtualLocation?: string;
+  description?: string;
+  /** 日程存进哪个 IANA 时区；空为用户本机时区。 */
+  timeZone?: string;
+  /** 预选的 accountId/calendarId。 */
+  calendar?: string;
+}
 
 const PREFIX = "czl:";
 

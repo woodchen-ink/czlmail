@@ -1636,5 +1636,19 @@
   "选择或取消选择焦点所在的邮件": "Přidat zprávu do výběru nebo ji z něj odebrat",
   "Ctrl+点击 / Shift+点击": "Ctrl+klik / Shift+klik",
   "加选一封 / 选择一个区间": "Přidat zprávu do výběru / vybrat rozsah",
-  "取消多选": "Zrušit výběr více zpráv"
+  "取消多选": "Zrušit výběr více zpráv",
+  "来自邮件：{0}": "Ze zprávy: {0}",
+  "参与者：{0}": "Účastníci: {0}",
+  "在这封邮件里发现了一个日程": "Našli jsme událost",
+  "日程时间：": "Kdy:",
+  "（邮件里写的是 {0}）": "(ve zprávě {0})",
+  "日程参与者：": "Kdo:",
+  "日程地点：": "Kde:",
+  "这段时间日历里没有其他安排。": "Nekoliduje s žádnou událostí v kalendáři.",
+  "与「{0}」冲突（全天）": "Koliduje s „{0}“ (celý den)",
+  "与「{0}」冲突（{1}）": "Koliduje s „{0}“ ({1})",
+  "加入日历": "Přidat do kalendáře",
+  "编辑后加入…": "Upravit…",
+  "识别邮件里的日程": "Rozpoznávat události ve zprávách",
+  "邮件提到会议的日期与时间时，在正文上方提示加入日历；只在本机识别": "Když zpráva zmiňuje datum a čas schůzky, nabídnout nad textem přidání do kalendáře. Rozpoznává se jen v tomto zařízení"
 }

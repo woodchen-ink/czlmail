@@ -299,6 +299,14 @@ export function ReadingSection({ active }: { active: boolean }) {
             ]}
           />
         </Row>
+        <Divider />
+        <Row title={t("识别邮件里的日程")} desc={t("邮件提到会议的日期与时间时，在正文上方提示加入日历；只在本机识别")}>
+          <Switch
+            checked={settings?.meetingSuggestions ?? true}
+            disabled={!settings}
+            onCheckedChange={(on) => save({ meetingSuggestions: on })}
+          />
+        </Row>
       </Card>
     </>
   );

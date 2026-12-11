@@ -1636,5 +1636,19 @@
   "选择或取消选择焦点所在的邮件": "Add the focused message to the selection or remove it",
   "Ctrl+点击 / Shift+点击": "Ctrl+click / Shift+click",
   "加选一封 / 选择一个区间": "Add one message / select a range",
-  "取消多选": "Clear the selection"
+  "取消多选": "Clear the selection",
+  "来自邮件：{0}": "From the message: {0}",
+  "参与者：{0}": "Attendees: {0}",
+  "在这封邮件里发现了一个日程": "We found an event",
+  "日程时间：": "When:",
+  "（邮件里写的是 {0}）": "(the message says {0})",
+  "日程参与者：": "Who:",
+  "日程地点：": "Where:",
+  "这段时间日历里没有其他安排。": "No conflicts with other events in your calendar.",
+  "与「{0}」冲突（全天）": "Conflicts with “{0}” (all day)",
+  "与「{0}」冲突（{1}）": "Conflicts with “{0}” ({1})",
+  "加入日历": "Add to calendar",
+  "编辑后加入…": "Edit…",
+  "识别邮件里的日程": "Detect events in messages",
+  "邮件提到会议的日期与时间时，在正文上方提示加入日历；只在本机识别": "When a message mentions the date and time of a meeting, offer to add it to the calendar above the body. Detection runs on this device only"
 }
