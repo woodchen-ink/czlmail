@@ -9,6 +9,8 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"sync"
 	"time"
 
@@ -109,8 +111,7 @@ func fetchRemoteImage(ctx context.Context, client *http.Client, target string) (
 	if err != nil {
 		return nil, "", err
 	}
-	// 有的图床拒绝没有 UA 的请求。
-	req.Header.Set("User-Agent", "Mozilla/5.0 (compatible; CZL Mail)")
+	req.Header.Set("User-Agent", remoteImageUserAgent(runtime.GOOS, version))
 	req.Header.Set("Accept", "image/avif,image/webp,image/*,*/*;q=0.8")
 	resp, err := client.Do(req)
 	if err != nil {
@@ -128,6 +129,16 @@ func fetchRemoteImage(ctx context.Context, client *http.Client, target string) (
 		return nil, "", fmt.Errorf("image too large")
 	}
 	return data, imgcache.ImageType(data, resp.Header.Get("Content-Type")), nil
+}
+
+// remoteImageUserAgent 返回下载远程图片用的 UA: 浏览器样式 (见 safehttp.BrowserUserAgent),
+// 末尾附 CZLMail/版本。
+func remoteImageUserAgent(goos, appVersion string) string {
+	ua := safehttp.BrowserUserAgent(goos)
+	if v := strings.TrimPrefix(appVersion, "v"); v != "" {
+		ua += " CZLMail/" + v
+	}
+	return ua
 }
 
 func writeCachedImage(w http.ResponseWriter, typ string, data []byte) {
