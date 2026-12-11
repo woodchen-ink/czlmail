@@ -164,3 +164,26 @@ test("Calendar files the server cannot read", () => {
   assert.equal(findEventInIcs(ics(["SUMMARY:Gone", "STATUS:CANCELLED", "DTSTART:20261210T140000Z"])), null);
   assert.equal(findEventInIcs("not a calendar"), null);
 });
+
+test("Chinese: CST is China time, bare 「N点」 counts only next to a date", () => {
+  process.env.TZ = "Europe/Prague";
+  let e = find("电话会议", "12月10日 下午3点 CST 开会。");
+  assert.ok(e);
+  assert.equal(e.timeZone, "Asia/Shanghai");
+  assert.equal(local(e.start), "2026-12-10 08:00");
+
+  assert.equal(find("项目周会纪要", "12月10日会议提出了以下3点意见，请大家查看。")?.start.getHours() ?? null, null);
+  e = find("会议", "明天开会，请准备好2点材料。");
+  assert.ok(!e || e.allDay);
+
+  e = find("会议", "明天3点开会");
+  assert.equal(local(e.start), "2026-12-08 15:00");
+  e = find("面试", "下周三3点钟见");
+  assert.equal(local(e.start), "2026-12-16 15:00");
+});
+
+test("English: version numbers and decimals are not times", () => {
+  const e = find("Release meeting", "We will meet on Wednesday to discuss version 2.10 and 3.5 hours of work.");
+  assert.ok(!e || e.allDay || e.start.getHours() !== 2);
+  assert.equal(local(find("Call", "Call on Wednesday at 9.30 please.").start), "2026-12-09 09:30");
+});

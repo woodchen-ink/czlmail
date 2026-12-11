@@ -693,7 +693,7 @@ export function EmailView({
             </div>
           )}
 
-          <MeetingCard key={email.id} accountId={accountId} email={email} ownAddresses={own} />
+          {!reference && <MeetingCard key={email.id} accountId={accountId} email={email} ownAddresses={own} />}
 
           {trustPending ? null : loading && !email.bodyFetched ? (
             <div className="text-muted-foreground flex items-center gap-2 text-sm">

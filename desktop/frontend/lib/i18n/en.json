@@ -1648,5 +1648,7 @@
   "与「{0}」冲突（全天）": "Conflicts with “{0}” (all day)",
   "与「{0}」冲突（{1}）": "Conflicts with “{0}” ({1})",
   "加入日历": "Add to calendar",
-  "编辑后加入…": "Edit…"
+  "编辑后加入…": "Edit…",
+  "识别邮件里的日程": "Detect events in messages",
+  "邮件提到会议的日期与时间时，在正文上方提示加入日历；只在本机识别": "When a message mentions the date and time of a meeting, offer to add it to the calendar above the body. Detection runs on this device only"
 }

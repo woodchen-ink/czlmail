@@ -212,8 +212,7 @@ export function EventPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Opened from elsewhere before the calendar module had loaded its calendars (an event found in a
-  // message, the first time the calendar is shown): pick the calendar once they arrive.
+  // 从别处打开时日历模块可能还没读到日历（首次打开日历、从邮件识别出的日程）：日历到了再选上。
   const pendingCalendar = target.kind === "new" && !!form && !form.calendar && writable.length > 0;
   useEffect(() => {
     if (!pendingCalendar || target.kind !== "new") return;

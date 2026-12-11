@@ -1,24 +1,22 @@
 /**
- * Finds an event (meeting, call, appointment) mentioned in a message, the way Outlook's
- * "Suggested Meetings" does: locally, with rules for Czech, English, German and Chinese, no AI.
+ * 找出邮件里提到的日程（会议、通话、预约），类似 Outlook 的「建议的会议」：本机按规则识别捷克语、英语、德语、中文，不用 AI。
  *
- * It looks for dates (9.12.2026, 9. prosince, December 9, 2026-12-09, 12月9日, ve středu, 下周三,
- * zítra, 明天 …) and times (15:00, 9.30, 3 pm, v 15 h, um 15 Uhr, 下午3点, 15:00–16:30 …) that stand close together, scores
- * each pair by meeting words around it and by words that mean the date is something else (an
- * invoice due date, a delivery), and keeps the best one. A time zone written after the time
- * ("15:00 (Europe/Prague)", "9 AM EST", "(UTC+01:00)") is honoured: the wall time is read in that
- * zone, never shifted by hand, so "15:00 (Europe/Prague)" stays 15:00 for a user in Prague.
+ * 找日期（9.12.2026、9. prosince、December 9、2026-12-09、12月9日、ve středu、下周三、zítra、明天 …）
+ * 与时间（15:00、9.30、3 pm、v 15 h、um 15 Uhr、下午3点、15:00–16:30 …）挨在一起的组合，
+ * 按周围的会议用词加分、按表示别的意思的词（发票到期、送货）减分，取最高的一个。
+ * 时间后面写了时区（「15:00 (Europe/Prague)」「9 AM EST」「(UTC+01:00)」）时按该时区读墙上时间，
+ * 不手工平移：「15:00 (Europe/Prague)」对布拉格的用户仍是 15:00。
  */
 
 export interface FoundEvent {
   title: string;
   start: Date;
-  /** Exclusive for all-day events (the day after the last day), as in the calendar form. */
+  /** 全天日程为开区间（最后一天的次日），与日历表单一致。 */
   end: Date;
   allDay: boolean;
-  /** IANA zone to store the event in; empty for the user's own zone. */
+  /** 日程存进哪个 IANA 时区；空为用户本机时区。 */
   timeZone: string;
-  /** The start as the message wrote it ("15:00 America/New_York"), when its zone differs from the user's. */
+  /** 时区与用户不同时，邮件原文写的开始时间（「15:00 America/New_York」）。 */
   sourceTime: string;
   location: string;
   virtualLocation: string;
@@ -28,16 +26,16 @@ export interface FoundEvent {
 export interface MessageInput {
   subject: string;
   text: string;
-  /** When the message was sent; relative dates and missing years are read from it. */
+  /** 邮件发出时间；相对日期与省略的年份据此推算。 */
   sentAt: Date;
-  /** Display name of the sender, shown as the other person taking part. */
+  /** 发件人显示名，作为另一位参与者显示。 */
   sender?: string;
 }
 
 const DEFAULT_MINUTES = 60;
 const L = String.raw`\p{L}`;
 
-// ---- words ---------------------------------------------------------------------------------
+// ---- 词表 --------------------------------------------------------------------------------
 
 const MONTH_NAMES: Record<string, number> = {};
 function months(names: string, month: number) {
@@ -85,30 +83,30 @@ const MONTH_RE = alt(Object.keys(MONTH_NAMES));
 const WEEKDAY_RE = alt(Object.keys(WEEKDAY_NAMES));
 const RELATIVE_RE = alt(Object.keys(RELATIVE_DAYS));
 
-/** Words near a date that make it a meeting. */
+/** 出现在日期附近、说明这是会议的词。 */
 const MEETING_WORDS = new RegExp(
   `(?<![${L}])(?:schůz|sejdem|sejít|sejdu|setkán|porad|jednán|hovor|telefonát|videohovor|webinář|konferenc|pozvánk|rezervac|termín|návštěv|prohlídk|oběd|večeř|snídan|kafe|kávu|školení|workshop|meeting|meet\\b|call|appointment|reservation|booking|invitation|invite|webinar|conference|interview|lunch|dinner|breakfast|coffee|visit|training|besprechung|treffen|termin|einladung|sitzung|teams|zoom|webex)|会议|开会|例会|见面|会面|面谈|面试|约见|拜访|电话|通话|视频|聚餐|午饭|晚饭|培训|讲座|研讨`,
   "iu",
 );
 
-/** Words just before a date that make it something other than an event. */
+/** 紧挨在日期前、说明它不是日程的词。 */
 const NOT_EVENT_WORDS = new RegExp(
   `(?:splatn|splatnost|faktur|vystaven|zdaniteln|objednáv|objednan|doruč|odeslán|expedic|platnost|platí do|narozen|due|invoice|order|ship|deliver|dispatch|valid|expir|issued|born|payment|rechnung|fällig|bestell|liefer|versand|gültig|zahlung|截止|到期|付款|发票|账单|订单|发货|快递|有效期|生日)[^\\n]{0,30}$`,
   "iu",
 );
 
-// ---- dates -------------------------------------------------------------------------------
+// ---- 日期 --------------------------------------------------------------------------------
 
 interface DateHit {
   index: number;
   length: number;
-  /** Year, month (1–12), day; year 0 means the message did not say. */
+  /** 年、月（1–12）、日；年为 0 表示邮件没写。 */
   y: number;
   m: number;
   d: number;
 }
 
-/** Czech or German texts write 9/12 as the 9th of December; English ones as September 12th. */
+/** 捷克语、德语里 9/12 是 12 月 9 日，英语里是 9 月 12 日。 */
 function daysFirst(text: string): boolean {
   return /[ěščřžůťďňÄÖÜäöüß]/.test(text);
 }
@@ -188,7 +186,7 @@ function findDates(text: string, sent: Date): DateHit[] {
     hits.push({ index: r.index, length: r[0].length, y: day.getFullYear(), m: day.getMonth() + 1, d: day.getDate() });
   }
 
-  // zítra, tomorrow, morgen ("heute Morgen" is this morning)
+  // zítra、tomorrow、morgen（「heute Morgen」是今天早上）
   const relative = new RegExp(`(?<![${L}])(${RELATIVE_RE})(?![${L}])`, "giu");
   while ((r = relative.exec(text))) {
     const word = r[1].toLowerCase();
@@ -197,7 +195,7 @@ function findDates(text: string, sent: Date): DateHit[] {
     hits.push({ index: r.index, length: r[0].length, y: day.getFullYear(), m: day.getMonth() + 1, d: day.getDate() });
   }
 
-  // (příští) středu, (next) Wednesday, (nächsten) Mittwoch — unless a date follows right after
+  // (příští) středu、(next) Wednesday、(nächsten) Mittwoch，后面紧跟日期时不算
   const weekdays = new RegExp(
     `(?<![${L}])(?:(příští|přístí|next|nächste[nrm]?|kommende[nrm]?)\\s+)?(${WEEKDAY_RE})(?![${L}])`,
     "giu",
@@ -208,7 +206,7 @@ function findDates(text: string, sent: Date): DateHit[] {
     const target = WEEKDAY_NAMES[r[2].toLowerCase()];
     let ahead = (target - sent.getDay() + 7) % 7 || 7;
     if (r[1]) {
-      // "next Wednesday" said on a Monday is the one in the next week, not the day after tomorrow.
+      // 周一说的「next Wednesday」是下周三，不是后天。
       const sameWeek = ahead + ((sent.getDay() + 6) % 7) < 7;
       if (sameWeek) ahead += 7;
     }
@@ -216,19 +214,19 @@ function findDates(text: string, sent: Date): DateHit[] {
     hits.push({ index: r.index, length: r[0].length, y: day.getFullYear(), m: day.getMonth() + 1, d: day.getDate() });
   }
 
-  // The same span found by two patterns: keep the longer one.
+  // 两个写法命中同一段时保留较长的。
   hits.sort((a, b) => a.index - b.index || b.length - a.length);
   return hits.filter((h, i) => !hits.slice(0, i).some((o) => h.index < o.index + o.length && h.index >= o.index));
 }
 
-// ---- times -------------------------------------------------------------------------------
+// ---- 时间 --------------------------------------------------------------------------------
 
 interface TimeHit {
   index: number;
   length: number;
   h: number;
   min: number;
-  /** End of a range ("15:00–16:30"), if any. */
+  /** 区间（「15:00–16:30」）的结束时间。 */
   end?: { h: number; min: number };
 }
 
@@ -249,10 +247,12 @@ function validTime(h: number, m: number) {
 
 function findTimes(text: string): TimeHit[] {
   const hits: TimeHit[] = [];
+  // 9.30 写法只在捷克语、德语里常见; 其它语言里 2.10、3.5 多是版本号与数量。
+  const dotTimes = daysFirst(text);
   let r: RegExpExecArray | null;
   const money = /^\s*(?:kč|czk|eur|€|\$|usd|%|,-)/i;
 
-  // A clock time needs minutes, am/pm or an hour word, so that plain numbers are not times.
+  // 钟点要带分钟、am/pm 或「点钟」类的词，光秃秃的数字不算时间。
   const range = new RegExp(
     String.raw`(?<![\d.:/])(?:(?:od|from|von|between|mezi)\s+)?${CLOCK}\s*(${HOUR_WORD})?\s*(?:-|–|—|až|do|to|till|until|bis|and|a)\s*${CLOCK}\s*(${HOUR_WORD})?(?![\d.:])`,
     "giu",
@@ -260,6 +260,8 @@ function findTimes(text: string): TimeHit[] {
   while ((r = range.exec(text))) {
     const [, h1s, m1s, ap1, hw1, h2s, m2s, ap2, hw2] = r;
     if (!(m1s || ap1 || hw1 || m2s || ap2 || hw2)) continue;
+    const ranged = /^(?:od|from|von|between|mezi)\s/i.test(r[0]);
+    if (!dotTimes && !(ap1 || hw1 || ap2 || hw2 || ranged) && /^\D*\d{1,2}\.\d{2}/.test(r[0])) continue;
     if (money.test(text.slice(r.index + r[0].length))) continue;
     let h1 = to24(+h1s, ap1);
     const h2 = to24(+h2s, ap2);
@@ -267,7 +269,7 @@ function findTimes(text: string): TimeHit[] {
     const m1 = +(m1s ?? 0);
     const m2 = +(m2s ?? 0);
     if (!validTime(h1, m1) || !validTime(h2, m2)) continue;
-    // "9.12. - 10.12." are dates, and "1 - 2 h" is a length.
+    // 「9.12. - 10.12.」是日期，「1 - 2 h」是时长。
     if (/^\./.test(text.slice(r.index + r[0].length))) continue;
     hits.push({ index: r.index, length: r[0].length, h: h1, min: m1, end: { h: h2, min: m2 } });
   }
@@ -280,10 +282,11 @@ function findTimes(text: string): TimeHit[] {
     const [whole, hs, sep, ms, ap, hw] = r;
     const prep = /^(?:v|ve|od|at|um|ab|from|von|kolem|around|gegen)\s/i.test(whole);
     if (!(ms || ap || hw)) continue;
+    if (sep === "." && !(ap || hw || prep) && !dotTimes) continue; // 版本 2.10
     if (sep === "." && !(ap || hw) && /^\./.test(text.slice(r.index + whole.length))) continue; // 9.12.
     if (sep === "." && !(ap || hw || prep) && /^\s*\d/.test(text.slice(r.index + whole.length))) continue; // 1.5 2
     if (money.test(text.slice(r.index + whole.length))) continue;
-    // "2 h" without a preposition is more often a length than a time.
+    // 没有介词的「2 h」多半是时长而不是时间。
     if (hw && !ms && !ap && !prep) continue;
     const h = to24(+hs, ap);
     const min = +(ms ?? 0);
@@ -297,7 +300,15 @@ function findTimes(text: string): TimeHit[] {
   const chineseTime = new RegExp(`${CN}(?:\\s*(?:到|至|-|–|~)\\s*${CN})?`, "g");
   while ((r = chineseTime.exec(text))) {
     const [whole, p1, h1s, m1s, k1, p2, h2s, m2s, k2] = r;
-    if (!/[点時时]|上午|下午|晚上|早上|中午/.test(whole)) continue; // plain 15:00 is handled above
+    if (!/[点時时]|上午|下午|晚上|早上|中午/.test(whole)) continue; // 不带「点」的 15:00 上面已处理
+    // 光秃秃的「3点」也可能是条数（以下3点意见、2点材料）: 没写时段、分钟与区间时,
+    // 要求紧跟在日期、介词之后, 或后面是「钟 / 整 / 开 / 见」。
+    if (!p1 && m1s === undefined && !k1 && !h2s) {
+      const before = text.slice(Math.max(0, r.index - 4), r.index).replace(/\s+$/, "");
+      const after = text.slice(r.index + whole.length, r.index + whole.length + 2);
+      const dated = /(?:[日号天在于约从到是]|(?:周|星期|礼拜)[一二三四五六日天])$/.test(before);
+      if (!dated && !/^(?:钟|整|开|见)/.test(after)) continue;
+    }
     // Without 上午/下午, "3点" in a work message means the afternoon.
     const cnHour = (h: number, part?: string) =>
       (part === "下午" || part === "晚上") && h < 12 ? h + 12 : (part === "中午" || !part) && h >= 1 && h <= 6 ? h + 12 : h;
@@ -322,7 +333,7 @@ function findTimes(text: string): TimeHit[] {
   return hits.sort((a, b) => a.index - b.index);
 }
 
-// ---- time zones --------------------------------------------------------------------------
+// ---- 时区 --------------------------------------------------------------------------------
 
 const ZONE_ABBR: Record<string, string> = {
   CET: "Europe/Berlin", CEST: "Europe/Berlin", MEZ: "Europe/Berlin", MESZ: "Europe/Berlin", SEČ: "Europe/Prague", SELČ: "Europe/Prague",
@@ -358,8 +369,8 @@ function isZone(name: string): boolean {
   }
 }
 
-/** A zone written right after the time: "(Europe/Prague)", "EST", "GMT+1", "(UTC+01:00) Prague". */
-function zoneAfter(text: string): Zone | null {
+/** 紧跟在时间后的时区：「(Europe/Prague)」「EST」「GMT+1」「(UTC+01:00) Prague」。 */
+function zoneAfter(text: string, han = false): Zone | null {
   const s = text.slice(0, 40).replace(/^[\s,(，（]*/, "");
   let r = /^([A-Z][A-Za-z]+\/[A-Z][A-Za-z_]+(?:\/[A-Za-z_]+)?)/.exec(s);
   if (r && isZone(r[1])) return { iana: r[1], label: r[1] };
@@ -369,12 +380,14 @@ function zoneAfter(text: string): Zone | null {
     if (Math.abs(off) <= 14 * 60) return { offset: off, label: `UTC${r[1] === "+" ? "+" : "-"}${r[2]}${r[3] ? `:${r[3]}` : ""}` };
   }
   r = /^([A-ZČ]{1,5})(?![\p{L}])/u.exec(s);
+  // 中文邮件里的 CST 指中国标准时间, 不是美国中部时间。
+  if (r && r[1] === "CST" && han) return { iana: "Asia/Shanghai", label: r[1] };
   if (r && ZONE_ABBR[r[1]]) return { iana: ZONE_ABBR[r[1]], label: r[1] };
   for (const [re, iana] of ZONE_WORDS) if (re.test(s)) return { iana, label: iana };
   return null;
 }
 
-/** Minutes the zone is ahead of UTC at that moment. */
+/** 该时刻此时区比 UTC 快多少分钟。 */
 function zoneOffset(zone: string, at: number): number {
   const parts = new Intl.DateTimeFormat("en-US", {
     timeZone: zone,
@@ -390,7 +403,7 @@ function zoneOffset(zone: string, at: number): number {
   return Math.round((asUTC - Math.floor(at / 60000) * 60000) / 60000);
 }
 
-/** The moment a wall time in a zone is. */
+/** 某时区的墙上时间对应的时刻。 */
 export function wallTimeIn(zone: Zone | null, y: number, m: number, d: number, h: number, min: number): Date {
   if (!zone) return new Date(y, m - 1, d, h, min);
   const guess = Date.UTC(y, m - 1, d, h, min);
@@ -405,7 +418,7 @@ export function wallTimeIn(zone: Zone | null, y: number, m: number, d: number, h
   return new Date(t);
 }
 
-// ---- lengths, places, people -------------------------------------------------------------
+// ---- 时长、地点、参与者 -------------------------------------------------------------------
 
 const DURATION = new RegExp(
   String.raw`(?<![\d.,:])(\d{1,3}(?:[.,]\d)?)\s*-?\s*((?:min(?:ut[ay]?|utes?|uten|\.)?|hodin[ay]?|hodinu|hod\.|hours?|hrs?|stunden?|std\.)(?![\p{L}])|分钟|个?小时)`,
@@ -435,9 +448,9 @@ const MEETING_LINK =
 const PEOPLE_LINE =
   /(?:^|[.!?;]\s+|[。！？；]\s*)[ \t*•-]*(?:attendees|participants|who|účastníci|kdo|teilnehmer|wer|参会人员?|参与者|与会者|参加人员?)\s*[:：]\s*(.{2,200}?)\s*$/imu;
 
-// ---- putting it together -----------------------------------------------------------------
+// ---- 组合 --------------------------------------------------------------------------------
 
-/** Cut quoted history so an old date further down a reply is not offered. */
+/** 截掉引用的往来，回复下面的旧日期不再提供。 */
 function ownText(text: string): string {
   const cut = text.search(
     /^(?:>|-{2,}\s*(?:original message|původní zpráva|ursprüngliche nachricht|原始邮件)|_{5,}\s*$|(?:from|od|von|发件人)[:：]\s*.+\n(?:sent|odesláno|datum|gesendet|date|发送时间|日期)[:：]|on .{6,80} wrote:|dne .{6,80} napsal|am .{6,80} schrieb)/im,
@@ -449,7 +462,7 @@ function addDays(d: Date, n: number): Date {
   return new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
 }
 
-/** Subject without Re:/Fwd:/Reminder: and without the date and time it ends with. */
+/** 去掉 Re:/Fwd:/Reminder: 前缀与结尾日期时间的主题。 */
 function titleFrom(subject: string, cutAt: number): string {
   let s = subject.replace(
     /^\s*(?:(?:re|fw|fwd|aw|wg|odp|vs|tr|reminder|připomínka|připomenutí|erinnerung|pozvánka|invitation|einladung|updated invitation|aktualizovaná pozvánka|回复|答复|转发|提醒|邀请)\s*[:：]\s*)+/i,
@@ -466,7 +479,7 @@ function titleFrom(subject: string, cutAt: number): string {
   return s.trim();
 }
 
-/** The best event in a message, or null. */
+/** 邮件里最像日程的一个，没有为 null。 */
 export function findEvent({ subject, text, sentAt, sender }: MessageInput): FoundEvent | null {
   const head = (subject || "").replace(/\s+/g, " ").trim();
   const body = ownText(text || "")
@@ -484,13 +497,13 @@ export function findEvent({ subject, text, sentAt, sender }: MessageInput): Foun
   let best: { score: number; date: DateHit; time?: TimeHit } | null = null;
   for (const date of dates) {
     const dateEnd = date.index + date.length;
-    // The nearest time on the same line, after the date (up to 60 characters) or before it (40).
+    // 同一行里最近的时间：日期后 60 字以内或日期前 40 字以内。
     let time: TimeHit | undefined;
     let gap = Infinity;
     for (const t of times) {
       const between =
         t.index >= dateEnd ? all.slice(dateEnd, t.index) : t.index + t.length <= date.index ? all.slice(t.index + t.length, date.index) : null;
-      // Same paragraph and sentence: "15.12. sleva 30 %. Otevírací doba 9–17 h" is two things.
+      // 须在同段同句：「15.12. sleva 30 %. Otevírací doba 9–17 h」是两件事。
       if (between === null || between.includes("\n\n") || /[.!?;](?:\s|$)|[。！？；]/.test(between)) continue;
       const g = between.length;
       const limit = t.index >= dateEnd ? 60 : 40;
@@ -505,15 +518,15 @@ export function findEvent({ subject, text, sentAt, sender }: MessageInput): Foun
     if (MEETING_WORDS.test(around)) score += 2;
     if (date.index < subjectEnd) score += 2;
     if (NOT_EVENT_WORDS.test(all.slice(Math.max(0, date.index - 40), date.index))) score -= 5;
-    // A date before the message was sent is history, not a plan.
-    // Without a year, a day up to two months back is history too ("na schůzce 1.12."), later ones are next year.
+    // 早于发信时间的日期是往事，不是安排。
+    // 没写年份时两个月内的过去日期也算往事（「na schůzce 1.12.」），更早的视为明年。
     const when = new Date(date.y || sentAt.getFullYear(), date.m - 1, date.d);
     if (when < addDays(sentDay, -1) && (date.y || when >= addDays(sentDay, -60))) score -= 4;
     if (score < 3 || (!time && score < 4)) continue;
     if (!best || score > best.score) best = { score, date, time };
   }
   if (!best) return null;
-  // A newsletter full of dates: only take one the subject itself names.
+  // 满篇日期的通讯邮件：只认主题里写的那个。
   if (distinctDays > 6 && best.date.index > subjectEnd) return null;
 
   const { date, time } = best;
@@ -541,7 +554,7 @@ export function findEvent({ subject, text, sentAt, sender }: MessageInput): Foun
     return { title, start, end: addDays(start, 1), allDay: true, timeZone: "", sourceTime: "", location, virtualLocation: link, people };
   }
 
-  const zone = zoneAfter(all.slice(time.index + time.length));
+  const zone = zoneAfter(all.slice(time.index + time.length), /\p{Script=Han}/u.test(all));
   const start = wallTimeIn(zone, y, date.m, date.d, time.h, time.min);
   let end: Date;
   if (time.end) {
@@ -555,7 +568,7 @@ export function findEvent({ subject, text, sentAt, sender }: MessageInput): Foun
   return { title, start, end, allDay: false, ...zoneNote(zone, start, time.h, time.min), location, virtualLocation: link, people };
 }
 
-/** Store in the message's zone only when it really differs from the user's at that moment. */
+/** 只在该时刻邮件时区确实与用户不同时才按邮件时区存。 */
 function zoneNote(zone: Zone | null, start: Date, h: number, min: number): { timeZone: string; sourceTime: string } {
   if (!zone) return { timeZone: "", sourceTime: "" };
   const zoneOff = "offset" in zone ? zone.offset : zoneOffset(zone.iana, start.getTime());
@@ -566,9 +579,9 @@ function zoneNote(zone: Zone | null, start: Date, h: number, min: number): { tim
   };
 }
 
-// ---- calendar files ----------------------------------------------------------------------
+// ---- 日历文件 ----------------------------------------------------------------------------
 
-/** Windows zone names Outlook and Exchange write in TZID. */
+/** Outlook 与 Exchange 写进 TZID 的 Windows 时区名。 */
 const WINDOWS_ZONES: Record<string, string> = {
   "central europe standard time": "Europe/Prague",
   "central european standard time": "Europe/Warsaw",
@@ -609,7 +622,7 @@ function icsDuration(v: string): number {
   return sign === "-" ? -ms : ms;
 }
 
-/** The first event in an .ics file, for a message whose invitation the server cannot read. */
+/** .ics 文件里的第一个事件，给服务器解析不了邀请的邮件用。不展开 RRULE：重复会议只取第一次。 */
 export function findEventInIcs(ics: string, sender?: string, own?: Set<string>): FoundEvent | null {
   const text = ics.replace(/\r?\n[ \t]/g, "");
   if (/^METHOD:CANCEL/im.test(text)) return null;
@@ -652,13 +665,13 @@ export function findEventInIcs(ics: string, sender?: string, own?: Set<string>):
   const people: string[] = [];
   for (const p of [...(props.get("ORGANIZER") ?? []), ...(props.get("ATTENDEE") ?? [])]) {
     const address = p.value.replace(/^mailto:/i, "").trim().toLowerCase();
-    if (own?.has(address)) continue; // the reader themselves
+    if (own?.has(address)) continue; // 读信人自己
     const name = p.params.CN || address;
     if (name && !people.includes(name)) people.push(name);
   }
   if (sender && people.length === 0) people.push(sender);
 
-  // A UTC time in the file is just how it was written down: show it in the user's zone, no note.
+  // 文件里的 UTC 只是写法：按用户时区显示，不加注。
   const zone = start.zone && "iana" in start.zone && start.zone.iana === "UTC" ? null : start.zone;
   return {
     title: icsText(one("SUMMARY")?.value ?? ""),

@@ -1,37 +1,67 @@
 "use client";
 
 /**
- * Events found in a message, like Outlook's "Suggested Meetings": when a message mentions a
- * meeting with a date and time, a card above the body shows when, who and where, warns about
- * clashes with the user's calendar and adds the event. The message is read locally by
- * lib/meeting-parse — no AI, nothing leaves the computer.
+ * 邮件里识别出的日程，类似 Outlook 的「建议的会议」：邮件提到带日期与时间的会议时，正文上方的卡片显示
+ * 时间、参与者与地点，提示与日历里已有安排的冲突，并可加入日历。识别在本机由 lib/meeting-parse 完成，
+ * 不用 AI，不外发。可在 设置 → 阅读 关闭（`meetingSuggestions`）。
  *
- * A message with an .ics invitation gets the invite banner (Accept / Maybe / Decline) when the
- * server can read the invitation. When it cannot (no calendar on that account, a gateway, an .eml
- * file), this card takes the event from the .ics file instead, so it can still be added.
+ * 带 .ics 邀请的邮件在服务器能解析时显示邀请横幅（接受 / 暂定 / 拒绝）；解析不了时（该账号没有日历、
+ * 经网关的账号、.eml 文件）卡片改从 .ics 文件取日程，仍可加入日历。
  *
- * People named in the message go into the description only: as attendees the server would send
- * them invitations.
+ * 邮件里提到的人只写进日程说明：加成参加者的话服务器会给他们发邀请。
  */
 
 import { dateLocale, t } from "@/lib/i18n";
 import { useI18n } from "@/components/locale-provider";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { AlertTriangle, CalendarPlus, Check, Loader2, MapPin, Pencil, Users, Video, X } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { api, blobUrl, errorMessage, type Calendar, type EmailDetail, type EventOccurrence } from "@/lib/api";
+import { Events, api, blobUrl, errorMessage, onEvent, type Calendar, type EmailDetail, type EventOccurrence } from "@/lib/api";
 import { useAccounts } from "@/lib/account-features";
 import { requestCalendarOpen } from "@/lib/app-bus";
 import { hm, toDateInput, toLocalDateTime, toRFC3339 } from "@/lib/date";
 import { htmlToText } from "@/lib/html";
 import { findEvent, findEventInIcs, type FoundEvent } from "@/lib/meeting-parse";
-import { hasInvite } from "@/components/email-banners";
+import { hasInvite, inviteAttachment, loadInvite } from "@/components/email-banners";
 import { main } from "@/wailsjs/go/models";
 
-/** Cards closed or events added in this session, so switching back keeps them that way. */
+// ---- 设置开关 ----------------------------------------------------------------------------
+
+let suggestionsOn: boolean | undefined;
+const settingListeners = new Set<() => void>();
+let settingWatched = false;
+
+function reloadSetting() {
+  api
+    .getSettings()
+    .then((s) => {
+      suggestionsOn = s?.meetingSuggestions !== false;
+      settingListeners.forEach((l) => l());
+    })
+    .catch(() => {});
+}
+
+function watchSetting(listener: () => void) {
+  settingListeners.add(listener);
+  if (!settingWatched) {
+    settingWatched = true;
+    reloadSetting();
+    onEvent(Events.settingsChanged, reloadSetting);
+  }
+  return () => settingListeners.delete(listener);
+}
+
+/** 设置 → 阅读「识别邮件里的日程」; 读到之前按关处理, 卡片本来也要等日历查询完才出现。 */
+function useSuggestionsOn(): boolean {
+  return useSyncExternalStore(watchSetting, () => suggestionsOn ?? false, () => false);
+}
+
+// ---- 卡片 --------------------------------------------------------------------------------
+
+/** 本次运行里关掉的卡片与加过的日程，切回这封邮件时保持原样。 */
 const handled = new Map<string, "dismissed" | { accountId: string; eventId: string }>();
 const HANDLED_MAX = 200;
 
@@ -41,7 +71,7 @@ function remember(key: string, state: "dismissed" | { accountId: string; eventId
   if (handled.size > HANDLED_MAX) handled.delete(handled.keys().next().value!);
 }
 
-/** "11.12." style dates without spaces, with the weekday and, for another year, the year. */
+/** 「11.12.」式不带空格的日期，带星期；不是今年时带年份。 */
 function dayLabel(d: Date): string {
   const opts: Intl.DateTimeFormatOptions = { weekday: "short", day: "numeric", month: "numeric" };
   if (d.getFullYear() !== new Date().getFullYear()) opts.year = "numeric";
@@ -64,7 +94,7 @@ function calendarKey(c: Calendar) {
   return `${c.accountId}/${c.id}`;
 }
 
-// Calendars and senders shorten or decorate titles a little ("Re:", a booking number…).
+// 日历与发件人会把标题略作缩写或修饰（「Re:」、预订号…）。
 function sameTitle(a: string, b: string): boolean {
   const x = a.trim().toLowerCase();
   const y = b.trim().toLowerCase();
@@ -77,7 +107,7 @@ function senderOf(email: EmailDetail, ownAddresses: Set<string>): string {
   return from.name || from.email || "";
 }
 
-/** The event a message's text mentions (drafts excepted). */
+/** 邮件正文提到的日程（草稿除外）。 */
 function eventIn(email: EmailDetail, ownAddresses: Set<string>): FoundEvent | null {
   if (!email.bodyFetched || email.isDraft) return null;
   return findEvent({
@@ -89,8 +119,8 @@ function eventIn(email: EmailDetail, ownAddresses: Set<string>): FoundEvent | nu
 }
 
 /**
- * The reader's addresses: the user's own, plus the message's only recipient (an .eml file or an
- * alias the user's identities do not list), so a calendar file does not name the reader as a guest.
+ * 读信人的地址：用户自己的，再加上邮件唯一的收件人（.eml 文件或身份里没有的别名），
+ * 免得把读信人自己列成日历文件里的来宾。
  */
 function readerAddresses(email: EmailDetail, ownAddresses: Set<string>): Set<string> {
   const to = email.to ?? [];
@@ -99,43 +129,50 @@ function readerAddresses(email: EmailDetail, ownAddresses: Set<string>): Set<str
   return only && !ownAddresses.has(only) ? new Set([...ownAddresses, only]) : ownAddresses;
 }
 
-function icsAttachment(email: EmailDetail) {
-  return (email.attachments ?? []).find((a) => {
-    const type = (a.type || "").toLowerCase();
-    return type.startsWith("text/calendar") || type === "application/ics" || (a.name || "").toLowerCase().endsWith(".ics");
-  });
-}
-
 /**
- * For a message with an .ics file: undefined while checking, null when the invite banner covers it,
- * otherwise the event from the file (or from the text when the file cannot be read).
+ * 带 .ics 文件的邮件：检查中为 undefined，邀请横幅已覆盖为 null，否则是文件里的日程（读不了文件时用正文识别的）。
+ * 请求只跟着附件走：自己的地址稍后才读到时只重新解析，不重复请求。
  */
-function useInviteEvent(accountId: string, email: EmailDetail, ownAddresses: Set<string>, fromText: FoundEvent | null) {
-  const [found, setFound] = useState<FoundEvent | null | undefined>(undefined);
-  const invite = email.bodyFetched && !email.isDraft && hasInvite(email);
+function useInviteEvent(
+  enabled: boolean,
+  accountId: string,
+  email: EmailDetail,
+  ownAddresses: Set<string>,
+  fromText: FoundEvent | null,
+) {
+  const invite = enabled && email.bodyFetched && !email.isDraft && hasInvite(email);
+  const file = invite ? inviteAttachment(email) : undefined;
+  const url = file ? blobUrl(accountId, file) : "";
+  // text 为 null: 邀请横幅已覆盖; "": 文件读不到。
+  const [ics, setIcs] = useState<{ url: string; text: string | null }>();
   useEffect(() => {
-    if (!invite) return;
+    if (!url) return;
     let cancelled = false;
     (async () => {
-      const banner = await api.getInvite(accountId, email.id).catch(() => null);
-      if (banner) return null;
-      const file = icsAttachment(email);
-      if (!file) return fromText;
+      if (await loadInvite(accountId, email.id).catch(() => null)) return null;
       try {
-        const res = await fetch(blobUrl(accountId, file));
-        return (res.ok && findEventInIcs(await res.text(), senderOf(email, ownAddresses), readerAddresses(email, ownAddresses))) || fromText;
+        const res = await fetch(url);
+        return res.ok ? await res.text() : "";
       } catch {
-        return fromText;
+        return "";
       }
-    })().then((e) => !cancelled && setFound(e));
+    })().then((text) => !cancelled && setIcs({ url, text }));
     return () => {
       cancelled = true;
     };
-  }, [invite, accountId, email, ownAddresses, fromText]);
-  return invite ? found : fromText;
+  }, [accountId, email.id, url]);
+  const fromFile = useMemo(
+    () => (ics?.text ? findEventInIcs(ics.text, senderOf(email, ownAddresses), readerAddresses(email, ownAddresses)) : null),
+    [ics, email, ownAddresses],
+  );
+  if (!invite) return fromText;
+  if (!url) return fromText;
+  if (ics?.url !== url) return undefined;
+  if (ics.text === null) return null;
+  return fromFile ?? fromText;
 }
 
-/** The card above the message body for an event found in it. Mount it with key={email.id}. */
+/** 正文上方的日程卡片。挂载时带 key={email.id}。写回复时盖在上面的原邮件（reference）里不要挂。 */
 export function MeetingCard({
   accountId,
   email,
@@ -147,24 +184,25 @@ export function MeetingCard({
 }) {
   useI18n();
   const key = `${accountId}/${email.id}`;
-  const fromText = useMemo(() => eventIn(email, ownAddresses), [email, ownAddresses]);
-  const event = useInviteEvent(accountId, email, ownAddresses, fromText) ?? null;
+  const enabled = useSuggestionsOn();
+  const fromText = useMemo(() => (enabled ? eventIn(email, ownAddresses) : null), [enabled, email, ownAddresses]);
+  const event = useInviteEvent(enabled, accountId, email, ownAddresses, fromText) ?? null;
   const accounts = useAccounts();
   const [calendars, setCalendars] = useState<Calendar[]>([]);
   const [target, setTarget] = useState("");
   const [clashes, setClashes] = useState<EventOccurrence[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [state, setState] = useState(() => handled.get(key));
-  // Added from this card on an earlier visit: it is in the calendar now, nothing to offer.
+  // 之前从这张卡片加过：已在日历里，不再提供。
   const [addedBefore] = useState(() => typeof handled.get(key) === "object");
   const [now] = useState(() => Date.now());
-  // Like Outlook, an event that is already over is not offered.
+  // 同 Outlook，已经结束的日程不提供。
   const past = !!event && event.end.getTime() < now;
   const offer = !!event && !past && !addedBefore;
-  // The card waits for the calendar check, so it does not flash up for an event that is already there.
+  // 等日历查完再显示，已在日历里的日程不会闪一下。
   const [checked, setChecked] = useState(false);
 
-  // Calendars the event can go to: the message's own account first, then the personal one.
+  // 可加入的日历：先邮件所在账号的，再个人账号的。
   useEffect(() => {
     if (!event || !offer) return;
     let cancelled = false;
@@ -188,7 +226,7 @@ export function MeetingCard({
     };
   }, [event, offer, accountId, accounts]);
 
-  // What else is in the calendar at that time (and whether this event is there already).
+  // 那段时间日历里还有什么（以及这个日程是否已经在了）。
   useEffect(() => {
     if (!event || !offer) return;
     let cancelled = false;
@@ -218,7 +256,7 @@ export function MeetingCard({
       new Date(o.start).getTime() === event.start.getTime() &&
       (!!added || sameTitle(o.title, title)),
   );
-  // Already in the calendar (accepted invitation, added by hand or on another device): nothing to offer.
+  // 已在日历里（接受过邀请、手动或在别的设备上加过）：不再提供。
   if (sameEvent && !added) return null;
   const others = (clashes ?? []).filter((o) => o !== sameEvent && !(added && o.eventId === added.eventId));
 
@@ -357,7 +395,7 @@ export function MeetingCard({
         {!added &&
           others.slice(0, 3).map((o) => (
             <span key={`${o.accountId}/${o.eventId}/${o.recurrenceId}`} className="text-foreground flex items-center gap-1.5">
-              <AlertTriangle className="size-3.5 shrink-0 text-amber-600" />
+              <AlertTriangle className="size-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
               {o.allDay
                 ? t("与「{0}」冲突（全天）", o.title || t("(无标题)"))
                 : t("与「{0}」冲突（{1}）", o.title || t("(无标题)"), `${hm(new Date(o.start))}–${hm(new Date(o.end))}`)}

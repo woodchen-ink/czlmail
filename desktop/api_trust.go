@@ -193,6 +193,8 @@ type AppSettings struct {
 	TaskFlags bool `json:"taskFlags"`
 	// MarkRead 是打开邮件后标记已读的时机: immediate / delay / never。
 	MarkRead string `json:"markRead"`
+	// MeetingSuggestions 为真时阅读栏识别正文里的会议, 在正文上方给出加入日历的卡片。
+	MeetingSuggestions bool `json:"meetingSuggestions"`
 	// SignatureSeparator 为真时在签名前插入 RFC 3676 的 "-- " 分隔行。
 	SignatureSeparator bool `json:"signatureSeparator"`
 	// ReadReceiptDefault 写信时默认请求已读回执。
@@ -228,6 +230,7 @@ var boolSettings = []struct {
 	{"readReceiptDefault", false, func(s *AppSettings) *bool { return &s.ReadReceiptDefault }},
 	{"warnEmptySubject", true, func(s *AppSettings) *bool { return &s.WarnEmptySubject }},
 	{"warnMissingAttachment", true, func(s *AppSettings) *bool { return &s.WarnMissingAttachment }},
+	{"meetingSuggestions", true, func(s *AppSettings) *bool { return &s.MeetingSuggestions }},
 }
 
 func (a *App) GetSettings() (AppSettings, error) {

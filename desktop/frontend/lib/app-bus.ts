@@ -32,15 +32,15 @@ export type CalendarOpenTarget =
   | { kind: "edit"; accountId: string; eventId: string; recurrenceId: string; occurrenceStart?: string }
   | { kind: "new"; start: string; end: string; allDay: boolean; prefill?: EventPrefill };
 
-/** Fields of a new event filled in from elsewhere (an event found in a message). */
+/** 从别处预填的新日程字段（邮件里识别出的日程）。 */
 export interface EventPrefill {
   title?: string;
   location?: string;
   virtualLocation?: string;
   description?: string;
-  /** IANA zone the event is stored in; empty for the user's own zone. */
+  /** 日程存进哪个 IANA 时区；空为用户本机时区。 */
   timeZone?: string;
-  /** accountId/calendarId to preselect. */
+  /** 预选的 accountId/calendarId。 */
   calendar?: string;
 }
 
