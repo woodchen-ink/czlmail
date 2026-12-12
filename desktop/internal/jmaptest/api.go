@@ -403,7 +403,7 @@ func (a *Account) queryEmailsLocked(args map[string]any) map[string]any {
 	return res
 }
 
-// emailMatches 实现客户端用到的 Email/query 条件: 邮箱、关键字、文本 (主题/发件人/正文包含)、AND/OR/NOT。
+// emailMatches 实现客户端用到的 Email/query 条件: 邮箱、关键字、文本 (主题/发件人/收件人/抄送/正文包含)、AND/OR/NOT。
 func emailMatches(m, f map[string]any) bool {
 	if f == nil {
 		return true
@@ -455,6 +455,7 @@ func emailMatches(m, f map[string]any) bool {
 	subject, _ := m["subject"].(string)
 	from, _ := json.Marshal(m["from"])
 	to, _ := json.Marshal(m["to"])
+	cc, _ := json.Marshal(m["cc"])
 	contains := func(hay, needle string) bool {
 		return strings.Contains(strings.ToLower(hay), strings.ToLower(needle))
 	}
@@ -465,6 +466,9 @@ func emailMatches(m, f map[string]any) bool {
 		return false
 	}
 	if v, ok := f["to"].(string); ok && !contains(string(to), v) {
+		return false
+	}
+	if v, ok := f["cc"].(string); ok && !contains(string(cc), v) {
 		return false
 	}
 	if v, ok := f["body"].(string); ok && !contains(bodyText(m), v) {

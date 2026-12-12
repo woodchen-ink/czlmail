@@ -230,6 +230,7 @@ type Email struct {
 	Subject string
 	From    string
 	To      []string
+	CC      []string
 	// Mailbox 是邮箱 id, 默认 "inbox"。
 	Mailbox    string
 	Seen       bool
@@ -274,6 +275,10 @@ func (a *Account) addEmailLocked(e Email) string {
 	for _, addr := range e.To {
 		to = append(to, map[string]any{"name": nil, "email": addr})
 	}
+	cc := []any{}
+	for _, addr := range e.CC {
+		cc = append(cc, map[string]any{"name": nil, "email": addr})
+	}
 	body := e.Body
 	if body == "" {
 		body = "Body of " + e.Subject
@@ -299,7 +304,7 @@ func (a *Account) addEmailLocked(e Email) string {
 		"size": len(body), "receivedAt": e.ReceivedAt.UTC().Format(time.RFC3339), "sentAt": e.ReceivedAt.UTC().Format(time.RFC3339),
 		"from": []any{map[string]any{"name": nil, "email": e.From}},
 		"to":   to,
-		"cc":   []any{}, "bcc": []any{}, "replyTo": []any{},
+		"cc":   cc, "bcc": []any{}, "replyTo": []any{},
 		"subject": e.Subject, "preview": preview(body), "hasAttachment": len(e.Attachments) > 0,
 		"messageId": []any{e.ID + "@jmaptest"}, "inReplyTo": nil, "references": nil,
 		"bodyStructure": structure,

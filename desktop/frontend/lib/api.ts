@@ -38,6 +38,7 @@ export type FileNode = store.FileNode;
 export type Recipient = store.Recipient;
 export type Template = store.Template;
 export type HeaderInfo = syncer.HeaderInfo;
+export type SearchScope = main.SearchScope;
 export type AuthResult = syncer.AuthResult;
 export type EventOccurrence = main.EventOccurrence;
 export type EventDetail = main.EventDetail;
@@ -169,10 +170,8 @@ export const api = {
   listUnified: guard(App.ListUnified),
   getEmail: guard(App.GetEmail),
   fetchBody: guard(App.FetchBody),
-  searchEmails: guard(App.SearchEmails),
-  searchEmailsOnServer: guard(App.SearchEmailsOnServer),
-  searchAllEmails: guard(App.SearchAllEmails),
-  searchAllEmailsOnServer: guard(App.SearchAllEmailsOnServer),
+  searchEmailsScoped: guard(App.SearchEmailsScoped),
+  searchEmailsScopedOnServer: guard(App.SearchEmailsScopedOnServer),
   locateEmail: guard(App.LocateEmail),
   syncNow: guard(App.SyncNow),
   getMailSyncStatus: guard(App.GetMailSyncStatus),

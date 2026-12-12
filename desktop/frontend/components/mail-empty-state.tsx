@@ -12,7 +12,7 @@ export function MailEmptyState({ kind, searching, unreadOnly }: { kind: string; 
   useI18n();
 
   if (searching) {
-    return <Message title={t("没有找到相关邮件")} hint={t("换个关键词试试，搜索范围是账号里的全部文件夹。")} />;
+    return <Message title={t("没有找到相关邮件")} hint={t("换个关键词，或在搜索条件里放宽条件与搜索范围。")} />;
   }
   if (unreadOnly) {
     return <Message title={t("未读邮件都看完了")} />;

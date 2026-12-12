@@ -118,66 +118,6 @@ func (a *App) unifiedMailboxes(st *store.Store, view string) ([]store.MailboxRef
 	return out, nil
 }
 
-// SearchAllEmails 在全部账号的本地缓存里检索, 供统一视图的搜索框使用。
-func (a *App) SearchAllEmails(query string, limit int) ([]store.EmailSummary, error) {
-	return a.searchAllAccounts(query, limit, func(st *store.Store, acc string, limit int) ([]store.EmailSummary, error) {
-		list, err := st.SearchEmails(a.ctx, acc, query, limit)
-		if err != nil {
-			return nil, err
-		}
-		return list, st.FillMailboxIDs(a.ctx, acc, list)
-	})
-}
-
-// SearchAllEmailsOnServer 让每个账号的服务端各检索一遍, 与本地结果合并; 各账号并行。
-func (a *App) SearchAllEmailsOnServer(query string, limit int) ([]store.EmailSummary, error) {
-	query = strings.TrimSpace(query)
-	if query == "" {
-		return nil, nil
-	}
-	return a.searchAllAccounts(query, limit, func(st *store.Store, acc string, limit int) ([]store.EmailSummary, error) {
-		return a.searchAccountOnServer(st, acc, query, limit)
-	})
-}
-
-// searchAllAccounts 对每个账号执行 search, 合并后按时间倒序取前 limit 封。
-// 单个账号失败只记日志: 一个共享邮箱出错不该让整个搜索没有结果。
-func (a *App) searchAllAccounts(
-	query string, limit int,
-	search func(st *store.Store, acc string, limit int) ([]store.EmailSummary, error),
-) ([]store.EmailSummary, error) {
-	st, err := a.currentStore()
-	if err != nil {
-		return nil, err
-	}
-	if limit <= 0 || limit > 200 {
-		limit = 50
-	}
-	accounts, err := st.Accounts(a.ctx)
-	if err != nil {
-		return nil, err
-	}
-	results := make([][]store.EmailSummary, len(accounts))
-	var wg sync.WaitGroup
-	for i, acc := range accounts {
-		wg.Go(func() {
-			list, err := search(st, acc.ID, limit)
-			if err != nil {
-				a.log.Warn("search account", "account", acc.ID, "err", err)
-				return
-			}
-			results[i] = list
-		})
-	}
-	wg.Wait()
-	merged := slices.Concat(results...)
-	slices.SortStableFunc(merged, func(x, y store.EmailSummary) int { return y.ReceivedAt.Compare(x.ReceivedAt) })
-	if len(merged) > limit {
-		merged = merged[:limit]
-	}
-	return merged, nil
-}
-
 // fillUnreadPage 让服务端补齐一个账号「未读」的 [offset, offset+limit)。只问本地没缓存全、又有未读的文件夹:
 // 缓存全了的文件夹里的未读本地都有, 都缓存全时不发请求。从第一页依次翻下来时, 这些文件夹的前 offset+limit 封未读都已在本地,
 // 合并后的这一页不会漏。离线或超时退回本地结果。

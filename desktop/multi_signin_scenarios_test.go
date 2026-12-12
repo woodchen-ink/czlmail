@@ -80,7 +80,7 @@ func TestMultiSignInCollidingAccountIDs(t *testing.T) {
 	if len(unified) != 2 {
 		t.Fatalf("unified inbox = %+v", unified)
 	}
-	found, err := ta.a.SearchAllEmails("hello", 50)
+	found, err := ta.a.SearchEmailsScoped(SearchScope{Kind: searchScopeAll}, "hello", 50)
 	if err != nil {
 		t.Fatal(err)
 	}
