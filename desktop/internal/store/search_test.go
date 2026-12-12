@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"strings"
 	"testing"
 	"time"
 )
@@ -154,5 +155,56 @@ func TestEmailsByIDsAndMailboxes(t *testing.T) {
 	}
 	if len(got[0].MailboxIDs) != 2 || len(got[1].MailboxIDs) != 1 || got[1].MailboxIDs[0] != "archive" {
 		t.Fatalf("文件夹不对: %v / %v", got[0].MailboxIDs, got[1].MailboxIDs)
+	}
+}
+
+// 搜索范围「当前文件夹」: 只在给定的文件夹里找, 可以跨账号, 并带上视图的条件; 短查询走子串匹配。
+func TestSearchEmailsIn(t *testing.T) {
+	ctx := context.Background()
+	s := openTemp(t)
+	at := func(i int) time.Time { return time.Unix(int64(1700000000+i), 0) }
+	if err := s.WithTx(ctx, func(tx *sql.Tx) error {
+		if err := UpsertEmails(ctx, tx, "c", []Email{
+			{ID: "in", Subject: "Faktura za prosinec", MailboxIDs: []string{"inbox"}, ReceivedAt: at(3)},
+			{ID: "arch", Subject: "Faktura za listopad", MailboxIDs: []string{"archive"}, ReceivedAt: at(2), Keywords: []string{"$seen"}},
+			{ID: "sub", Subject: "Faktura za říjen", MailboxIDs: []string{"inbox-sub"}, ReceivedAt: at(1)},
+		}); err != nil {
+			return err
+		}
+		return UpsertEmails(ctx, tx, "f", []Email{
+			{ID: "in", Subject: "Faktura sdílená", MailboxIDs: []string{"inbox"}, ReceivedAt: at(4), Keywords: []string{"$seen"}},
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ids := func(list []EmailSummary) string {
+		var out []string
+		for _, e := range list {
+			out = append(out, e.AccountID+"/"+e.ID)
+		}
+		return strings.Join(out, " ")
+	}
+
+	got, err := s.SearchEmailsIn(ctx, []MailboxRef{{AccountID: "c", MailboxID: "inbox"}}, EmailFilter{}, "faktura", 20)
+	if err != nil || ids(got) != "c/in" {
+		t.Fatalf("one folder: %q, %v", ids(got), err)
+	}
+	got, err = s.SearchEmailsIn(ctx, []MailboxRef{
+		{AccountID: "c", MailboxID: "inbox"}, {AccountID: "c", MailboxID: "inbox-sub"}, {AccountID: "f", MailboxID: "inbox"},
+	}, EmailFilter{}, "faktura", 20)
+	if err != nil || ids(got) != "f/in c/in c/sub" {
+		t.Fatalf("folders across accounts: %q, %v", ids(got), err)
+	}
+	got, err = s.SearchEmailsIn(ctx, []MailboxRef{{AccountID: "c", MailboxID: "inbox"}, {AccountID: "f", MailboxID: "inbox"}},
+		EmailFilter{Unread: true}, "faktura", 20)
+	if err != nil || ids(got) != "c/in" {
+		t.Fatalf("unread only: %q, %v", ids(got), err)
+	}
+	got, err = s.SearchEmailsIn(ctx, []MailboxRef{{AccountID: "c", MailboxID: "archive"}}, EmailFilter{}, "li", 20)
+	if err != nil || ids(got) != "c/arch" {
+		t.Fatalf("short query: %q, %v", ids(got), err)
+	}
+	if got, err := s.SearchEmailsIn(ctx, nil, EmailFilter{}, "faktura", 20); err != nil || len(got) != 0 {
+		t.Fatalf("no folders: %q, %v", ids(got), err)
 	}
 }

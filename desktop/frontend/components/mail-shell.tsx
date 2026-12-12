@@ -3,12 +3,13 @@
 import { t } from "@/lib/i18n";
 import { useI18n } from "@/components/locale-provider";
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   Archive,
   ArrowUpToLine,
   FolderInput,
   Forward,
+  ListFilter,
   Loader2,
   MailOpen,
   MoreHorizontal,
@@ -57,6 +58,18 @@ import {
   type TaskFlagState,
 } from "@/lib/message-tags";
 import { useFavoriteFolders } from "@/lib/favorite-folders";
+import {
+  EMPTY_FILTERS,
+  activeFilterCount,
+  defaultSearchScope,
+  effectiveSearchScope,
+  filterConditions,
+  searchScope as storedSearchScope,
+  setSearchScope,
+  subscribeSearchScope,
+  type SearchFilters,
+} from "@/lib/search-scope";
+import { SearchFilterPanel } from "@/components/search-filter-panel";
 import { mailboxLabel } from "@/components/mailbox-tree";
 import { MobileNavButton, PaneLayout, type MobilePane } from "@/components/pane-layout";
 import { MAIL_SIDEBAR_ROW_HEIGHT, MAIL_TOOLBAR_ROW } from "@/lib/mail-toolbar-layout";
@@ -89,6 +102,7 @@ import { emailKey, groupByAccount, parseEmailKey } from "@/lib/email-key";
 import { warmEmails } from "@/lib/email-cache";
 import { cachedList, rememberList } from "@/lib/list-cache";
 import { beginDraftIntent } from "@/lib/draft-transition";
+import { cn } from "@/lib/utils";
 import { formatKey, shortcutActionOf, useShortcuts, type ShortcutAction } from "@/lib/shortcuts";
 import { clearSessionCaches } from "@/lib/session-caches";
 
@@ -230,6 +244,13 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
   const [searching, setSearching] = useState(false);
   // 本地结果已出、正在等服务端全文检索补齐。
   const [searchingServer, setSearchingServer] = useState(false);
+  // 搜索面板 (搜索框右边的筛选按钮): 条件只在本次运行里有效, 范围存在这台机器上。
+  const [filters, setFilters] = useState<SearchFilters>(EMPTY_FILTERS);
+  const [filterOpen, setFilterOpen] = useState(false);
+  const filterCount = activeFilterCount(filters);
+  const searchScope = useSyncExternalStore(subscribeSearchScope, storedSearchScope, defaultSearchScope);
+  const scopeKind = effectiveSearchScope(searchScope, unified);
+  const conditions = useMemo(() => filterConditions(filters, marks.tags.map((tag) => tag.keyword)), [filters, marks.tags]);
   // 邮件列表滚离顶部后, 刷新按钮换成「回到顶部」。
   const listScrollRef = useRef<HTMLDivElement | null>(null);
   const setListScrollEl = useCallback((el: HTMLDivElement | null) => {
@@ -638,6 +659,7 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
     setSelectedKey(pending?.key ?? "");
     setHasMore(true);
     setQuery("");
+    setFilters(EMPTY_FILTERS);
     setChecked(new Set());
     minDepth.current = pending ? locateDepth(pending.index) : 0;
     const cached = pending ? undefined : cachedList(`${unified}|${accountId}|${mailboxId}`);
@@ -762,7 +784,7 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
 
   useEffect(() => {
     const q = query.trim();
-    if (!q) {
+    if (!q && filterCount === 0) {
       if (searching) {
         setSearching(false);
         // 退出搜索是为了打开某封邮件时, 直接加载到它所在的那一页。
@@ -783,14 +805,21 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
 
     // 防抖：本地搜索很快，但每次按键重查仍会让长列表反复重排；服务端检索更不能每键一发。
     // 先出本地结果，再用服务端全文检索补上缓存之外的邮件（归档里的旧邮件多半不在本地）。
+    // 范围与条件来自搜索面板, 条件可以单独搜 (不输文字); 统一视图里「当前文件夹」是视图里各账号的那些文件夹。
+    const scope = {
+      kind: scopeKind,
+      view: unified,
+      accountId: unified ? "" : accountId,
+      mailboxId: unified ? "" : mailboxId,
+      ...conditions,
+    };
     const timer = setTimeout(async () => {
       loadToken.current += 1;
       const token = loadToken.current;
       setSearching(true);
       setLoading(true);
       try {
-        // 统一视图里搜全部账号。
-        const found = unified ? await api.searchAllEmails(q, 100) : await api.searchEmails(accountId, q, 100);
+        const found = await api.searchEmailsScoped(scope, q, 100);
         if (token !== loadToken.current) return;
         // 搜索结果不是文件夹列表, 不记进列表缓存。
         listView.current = "";
@@ -804,9 +833,7 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
       if (token !== loadToken.current) return;
       setSearchingServer(true);
       try {
-        const merged = unified
-          ? await api.searchAllEmailsOnServer(q, 100)
-          : await api.searchEmailsOnServer(accountId, q, 100);
+        const merged = await api.searchEmailsScopedOnServer(scope, q, 100);
         if (token === loadToken.current) {
           listView.current = "";
           setEmails(overlay(merged ?? []));
@@ -821,7 +848,7 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
     return () => clearTimeout(timer);
     // searching 由本 effect 自己设置，列进依赖会造成循环。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query, unified, accountId, reload, loadPrefix, overlay]);
+  }, [query, conditions, filterCount, unified, accountId, mailboxId, scopeKind, reload, loadPrefix, overlay]);
 
   /* ---------- 操作 ---------- */
 
@@ -2173,30 +2200,49 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
                       e.currentTarget.blur();
                     }
                   }}
-                  placeholder={
-                    searchHint
-                      ? unified ? t("搜索全部账号（{0}）", searchHint) : t("搜索全部文件夹（{0}）", searchHint)
-                      : unified ? t("搜索全部账号") : t("搜索全部文件夹")
-                  }
-                  className="h-8 pr-8 pl-8"
+                  placeholder={t("搜索邮件")}
+                  className="h-8 pr-16 pl-8"
                   aria-label={t("搜索邮件")}
                 />
-                {searching && searchingServer && (
-                  <Loader2
-                    className="text-muted-foreground absolute top-1/2 right-7 size-3.5 -translate-y-1/2 animate-spin"
-                    aria-label={t("正在搜索服务器")}
-                  />
-                )}
-                {query && (
+                <div className="absolute top-1/2 right-1 flex -translate-y-1/2 items-center gap-1">
+                  {searching && searchingServer && (
+                    <Loader2 className="text-muted-foreground size-3.5 animate-spin" aria-label={t("正在搜索服务器")} />
+                  )}
+                  {query ? (
+                    <button
+                      type="button"
+                      onClick={() => setQuery("")}
+                      aria-label={t("清除搜索")}
+                      title={t("清除搜索")}
+                      className="text-muted-foreground hover:text-foreground flex size-6 items-center justify-center rounded"
+                    >
+                      <X className="size-3.5" />
+                    </button>
+                  ) : (
+                    searchHint && (
+                      <kbd className="text-muted-foreground border-border pointer-events-none rounded border px-1 font-mono text-[10px] leading-4">
+                        {searchHint}
+                      </kbd>
+                    )
+                  )}
                   <button
                     type="button"
-                    onClick={() => setQuery("")}
-                    aria-label={t("清除搜索")}
-                    className="text-muted-foreground hover:text-foreground absolute top-1/2 right-2 -translate-y-1/2"
+                    onClick={() => setFilterOpen((v) => !v)}
+                    aria-pressed={filterOpen}
+                    aria-expanded={filterOpen}
+                    aria-label={filterCount > 0 ? t("搜索条件（{0}）", filterCount) : t("搜索条件")}
+                    title={filterCount > 0 ? t("搜索条件（{0}）", filterCount) : t("搜索条件")}
+                    className={cn(
+                      "relative flex size-6 items-center justify-center rounded transition-colors",
+                      filterCount > 0 || filterOpen
+                        ? "bg-brand-soft text-brand-strong"
+                        : "text-muted-foreground hover:text-foreground hover:bg-accent",
+                    )}
                   >
-                    <X className="size-3.5" />
+                    <ListFilter className="size-4" />
+                    {filterCount > 0 && <span className="bg-brand-strong absolute top-0.5 right-0.5 size-1.5 rounded-full" />}
                   </button>
-                )}
+                </div>
               </div>
 
               {scrolledAway ? (
@@ -2224,6 +2270,23 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
                 </Button>
               )}
             </div>
+
+            {filterOpen && (
+              <SearchFilterPanel
+                filters={filters}
+                onChange={(patch) => setFilters((f) => ({ ...f, ...patch }))}
+                onClear={() => setFilters(EMPTY_FILTERS)}
+                onDone={() => {
+                  setFilterOpen(false);
+                  searchRef.current?.focus();
+                }}
+                scope={scopeKind}
+                onScope={setSearchScope}
+                unifiedView={unified}
+                taskFlags={marks.taskFlags}
+                hasTags={marks.tags.length > 0}
+              />
+            )}
 
             {checked.size > 0 && (
               <div className="border-border bg-secondary flex shrink-0 items-center gap-0.5 overflow-hidden border-b px-2 py-1 text-sm">
