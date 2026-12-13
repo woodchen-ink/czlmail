@@ -9,6 +9,7 @@ ICO; installation, tray integration and a multi-size macOS icon remain untested.
 The only app command, `mail_preview`, accepts a fixed enum with positional
 arguments mirroring the existing client. It does not expose generic RPC or SQL:
 
+- `GetEmail([accountId, id])` reads one local sample, without fetching or marking it read.
 - `ListMailboxes([accountId])` reads the ordered mailbox rows.
 - `ListEmails([accountId, mailboxId, limit, offset])` puts pins first.
 - `ListUnified([view, limit, offset])` sorts by time, deduplicates, and accepts
@@ -40,7 +41,8 @@ minimal fixture and verifies both databases reject writes.
 
 ## Not covered
 
-The view shows only the first page. No runtime integration with the original
+The sample shows two rows per page and a text-only reading view. It does not
+render HTML, fetch missing content or launch attachments. No runtime integration with the original
 Next application, real account state, login, mailbox sync, smart folders,
 body/attachment retrieval, composing or sending, one-time-code detection,
 notifications, calendar, contacts, files, notes, permission prompts, AI, MCP,

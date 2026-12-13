@@ -91,3 +91,47 @@ fn legacy_summary_columns_for_all_sample_rows() {
     actual.sort_by_key(|row| (row["accountId"].to_string(), row["id"].to_string()));
     assert_eq!(actual, expected);
 }
+
+#[test]
+fn detail_keeps_message_identity_and_does_not_mark_as_read() {
+    let preview = Preview::synthetic().unwrap();
+    let before = call(&preview, "ListUnified", json!(["unread", 50, 0]));
+    let personal = call(&preview, "GetEmail", json!(["c", "1"]));
+    assert_eq!(personal["accountId"], "c");
+    assert_eq!(personal["threadCount"], 0);
+    assert_eq!(personal["draftCount"], 0);
+    assert_eq!(personal["cc"][0]["email"], "cc@example.invalid");
+    assert_eq!(personal["attachments"][0]["name"], "计划.pdf");
+    assert_eq!(personal["mdnSent"], true);
+    assert_eq!(personal["unsubscribe"]["oneClick"], false);
+    assert!(personal.get("attachmentNames").is_none());
+    let shared = call(&preview, "GetEmail", json!(["s2~c", "1"]));
+    assert_eq!(shared["accountId"], "s2~c");
+    assert_eq!(shared["attachments"], json!([]));
+    assert_eq!(shared["mdnSent"], false);
+    assert_eq!(shared["unsubscribe"], Value::Null);
+    assert_ne!(shared["bodyText"], personal["bodyText"]);
+    assert_eq!(
+        before,
+        call(&preview, "ListUnified", json!(["unread", 50, 0]))
+    );
+    assert_eq!(
+        preview
+            .dispatch(Request::GetEmail("s2~c".into(), "2".into()))
+            .unwrap_err()
+            .to_string(),
+        "1007 record not found"
+    );
+}
+
+#[test]
+fn cached_plain_text_and_not_fetched_are_distinct() {
+    let preview = Preview::synthetic().unwrap();
+    let old = call(&preview, "GetEmail", json!(["c", "2"]));
+    assert_eq!(old["bodyHtml"], "");
+    assert_eq!(old["bodyFetched"], true);
+    assert!(old["bodyText"].as_str().unwrap().contains('\n'));
+    let draft = call(&preview, "GetEmail", json!(["c", "3"]));
+    assert_eq!(draft["bodyFetched"], false);
+    assert_eq!(draft["bodyText"], "");
+}

@@ -1,5 +1,5 @@
 -- Fixed sample only. No schema creation is performed against an existing cache.
--- This is a reduced in-memory mirror of the columns used by the three queries.
+-- This is a reduced in-memory mirror of the columns used by the preview queries.
 PRAGMA user_version=15;
 CREATE TABLE accounts (id TEXT PRIMARY KEY, name TEXT NOT NULL, is_personal INT, is_primary INT, updated_at INT NOT NULL);
 CREATE TABLE mailboxes (
@@ -12,6 +12,10 @@ CREATE TABLE emails (
     account_id TEXT, id TEXT, thread_id TEXT, subject TEXT, preview TEXT,
     received_at INT, size INT DEFAULT 0, from_json TEXT DEFAULT '[]', to_json TEXT DEFAULT '[]',
     has_attachment INT DEFAULT 0, signed INT DEFAULT 0, attachment_names TEXT,
+    cc_json TEXT DEFAULT '[]', bcc_json TEXT DEFAULT '[]', reply_to_json TEXT DEFAULT '[]',
+    blob_id TEXT DEFAULT '', message_id TEXT DEFAULT '', in_reply_to TEXT DEFAULT '',
+    attachments_json TEXT DEFAULT '[]', body_text TEXT, body_html TEXT,
+    body_fetched_at INTEGER, list_unsubscribe TEXT,
     PRIMARY KEY (account_id,id)
 );
 CREATE TABLE email_mailboxes (account_id TEXT, email_id TEXT, mailbox_id TEXT,
@@ -35,3 +39,15 @@ UPDATE emails SET has_attachment=1, attachment_names='["计划.pdf"]',signed=1 W
 INSERT INTO email_mailboxes VALUES ('c','1','in'),('c','1','a'),('c','2','in'),('c','3','dr'),('c','4','tr'),('s2~c','1','in');
 INSERT INTO email_keywords VALUES ('c','1','work'),('c','1','blue'),('c','1','Junk'),('c','1','$flagged'),
     ('c','2','$seen'),('c','2','$pinned'),('c','3','$draft'),('c','4','$draft'),('s2~c','1','$completed');
+UPDATE emails SET body_text='请确认以下两项：
+一、交付清单
+二、下周安排', body_fetched_at=1700000420,
+    message_id='plan@example.invalid', blob_id='demo-1', list_unsubscribe='',
+    attachments_json='[{"blobId":"demo-pdf","partId":"2","name":"计划.pdf","type":"application/pdf","size":128,"cid":"","inline":false}]',
+    cc_json='[{"name":"同事","email":"cc@example.invalid"}]' WHERE account_id='c' AND id='1';
+UPDATE emails SET body_text='这是旧版纯文本缓存。
+这里是第二行。', body_fetched_at=1700000220 WHERE account_id='c' AND id='2';
+UPDATE emails SET body_html=body_text WHERE account_id='c' AND id='2';
+UPDATE emails SET body_text='周五 09:30 确认团队日程。', body_html='<p>周五 09:30 确认团队日程。</p>',
+    body_fetched_at=1700000450 WHERE account_id='s2~c' AND id='1';
+INSERT INTO email_keywords VALUES ('c','1','$mdnsent');

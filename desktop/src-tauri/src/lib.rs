@@ -1,4 +1,5 @@
 //! Small, typed, read-only bridge. No arbitrary path, SQL or dynamic method names.
+mod detail;
 mod summary;
 
 use czlmail_core::{Cache, Error};
@@ -9,6 +10,7 @@ use serde_json::Value;
 #[derive(Deserialize, Debug)]
 #[serde(tag = "method", content = "args", deny_unknown_fields)]
 pub enum Request {
+    GetEmail(String, String),
     ListMailboxes((String,)),
     ListEmails(String, String, i64, i64),
     ListUnified(String, i64, i64),
@@ -29,6 +31,7 @@ impl Preview {
     pub fn dispatch(&self, request: Request) -> Result<Value, Error> {
         let cache = Cache::new(&self.0)?;
         let keys = match request {
+            Request::GetEmail(account, id) => return detail::read(&self.0, account, id),
             Request::ListMailboxes((account,)) => {
                 let folders = cache.mailboxes(&account)?;
                 if folders.is_empty() {
@@ -87,6 +90,8 @@ mod tests {
         let baseline = Preview(db);
         let sample = Preview::synthetic().unwrap();
         for request in [
+            r#"{"method":"GetEmail","args":["c","1"]}"#,
+            r#"{"method":"GetEmail","args":["s2~c","1"]}"#,
             r#"{"method":"ListMailboxes","args":["c"]}"#,
             r#"{"method":"ListUnified","args":["inbox",50,0]}"#,
             r#"{"method":"ListUnified","args":["unread",50,0]}"#,

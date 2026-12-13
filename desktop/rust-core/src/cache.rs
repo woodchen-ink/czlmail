@@ -10,6 +10,7 @@ pub enum Error {
     Query,
     Decode,
     UnknownView,
+    NotFound,
 }
 
 impl fmt::Display for Error {
@@ -18,6 +19,7 @@ impl fmt::Display for Error {
             Self::IncompatibleSchema => "1002 unsupported cache schema",
             Self::Query => "1003 query failed",
             Self::Decode => "1006 decode mailbox rights",
+            Self::NotFound => "1007 record not found",
             Self::UnknownView => "2250 unknown unified view",
         })
     }

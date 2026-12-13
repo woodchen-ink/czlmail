@@ -454,6 +454,7 @@ name = "czlmail-preview"
 version = "0.1.0"
 dependencies = [
  "czlmail-core",
+ "regex",
  "rusqlite",
  "serde",
  "serde_json",

@@ -23,6 +23,17 @@
       <h1 id="heading">全部账号 · 收件箱</h1>
       <p role="status" id="status">正在加载示例…</p>
       <ol id="messages"></ol>
+      <div id="paging" hidden>
+        <button type="button" id="previous">上一页</button>
+        <button type="button" id="next">下一页</button>
+      </div>
+      <article id="reader" aria-label="示例邮件正文" hidden>
+        <button type="button" id="back">返回列表</button>
+        <h2 id="subject"></h2>
+        <small id="sender"></small>
+        <p id="body"></p>
+        <small id="attachments"></small>
+      </article>
     </main>
   </div>
 </body>
