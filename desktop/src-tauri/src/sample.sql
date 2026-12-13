@@ -1,0 +1,37 @@
+-- Fixed sample only. No schema creation is performed against an existing cache.
+-- This is a reduced in-memory mirror of the columns used by the three queries.
+PRAGMA user_version=15;
+CREATE TABLE accounts (id TEXT PRIMARY KEY, name TEXT NOT NULL, is_personal INT, is_primary INT, updated_at INT NOT NULL);
+CREATE TABLE mailboxes (
+    account_id TEXT, id TEXT, name TEXT, role TEXT, sort_order INT, parent_id TEXT,
+    total_emails INT DEFAULT 0, unread_emails INT DEFAULT 0, total_threads INT DEFAULT 0,
+    unread_threads INT DEFAULT 0, my_rights TEXT DEFAULT '{}', is_subscribed INT DEFAULT 1,
+    PRIMARY KEY (account_id, id)
+);
+CREATE TABLE emails (
+    account_id TEXT, id TEXT, thread_id TEXT, subject TEXT, preview TEXT,
+    received_at INT, size INT DEFAULT 0, from_json TEXT DEFAULT '[]', to_json TEXT DEFAULT '[]',
+    has_attachment INT DEFAULT 0, signed INT DEFAULT 0, attachment_names TEXT,
+    PRIMARY KEY (account_id,id)
+);
+CREATE TABLE email_mailboxes (account_id TEXT, email_id TEXT, mailbox_id TEXT,
+    PRIMARY KEY(account_id, email_id, mailbox_id));
+CREATE TABLE email_keywords (account_id TEXT, email_id TEXT, keyword TEXT,
+    PRIMARY KEY(account_id, email_id, keyword));
+CREATE TABLE app_settings (key TEXT PRIMARY KEY,value TEXT);
+-- Synthetic rows begin here; tests replay them against the full Go schema.
+INSERT INTO accounts (id,name,is_personal,is_primary,updated_at) VALUES ('c','个人',1,1,0),('s2~c','共享',0,0,0);
+INSERT INTO mailboxes (account_id,id,name,role,sort_order,total_emails,unread_emails) VALUES
+    ('c','in','收件箱','inbox',0,2,1), ('c','a','归档',NULL,1,1,1),
+    ('c','dr','草稿','drafts',2,1,1), ('c','tr','回收站','trash',3,1,1),
+    ('s2~c','in','Inbox',NULL,0,1,1);
+INSERT INTO emails (account_id,id,thread_id,subject,preview,received_at,size,from_json) VALUES
+    ('c','1','thread','样例 · 项目计划','周四确认交付清单。',1700000300,7168,'[{"name":"示例团队","email":"team@example.invalid"}]'),
+    ('c','2','old','样例 · 置顶参考','仅在单文件夹列表优先排列。',1700000100,300,'[]'),
+    ('c','3','thread','样例 · 回复草稿','尚未发送',1700000400,200,'[]'),
+    ('c','4','thread','样例 · 已删除的回复','不计入收件箱会话数。',1700000500,120,'[]'),
+    ('s2~c','1','thread','样例 · 共享日程','同名账号和邮件 ID 独立。',1700000200,430,'[]');
+UPDATE emails SET has_attachment=1, attachment_names='["计划.pdf"]',signed=1 WHERE account_id='c' AND id='1';
+INSERT INTO email_mailboxes VALUES ('c','1','in'),('c','1','a'),('c','2','in'),('c','3','dr'),('c','4','tr'),('s2~c','1','in');
+INSERT INTO email_keywords VALUES ('c','1','work'),('c','1','blue'),('c','1','Junk'),('c','1','$flagged'),
+    ('c','2','$seen'),('c','2','$pinned'),('c','3','$draft'),('c','4','$draft'),('s2~c','1','$completed');

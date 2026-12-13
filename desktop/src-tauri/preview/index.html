@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CZL Mail · 离线示例</title>
+  <link rel="stylesheet" href="mail.css">
+  <script src="mail.js" defer></script>
+</head>
+<body>
+  <header><strong>CZL Mail</strong><span>离线示例 · 仅显示虚构邮件</span></header>
+  <div class="layout">
+    <nav aria-label="邮件文件夹">
+      <h2>全部账号</h2>
+      <button id="all" type="button">收件箱</button>
+      <button id="unread" type="button">未读</button>
+      <h2>个人</h2>
+      <div id="personal"></div>
+      <h2>共享</h2>
+      <div id="shared"></div>
+    </nav>
+    <main>
+      <h1 id="heading">全部账号 · 收件箱</h1>
+      <p role="status" id="status">正在加载示例…</p>
+      <ol id="messages"></ol>
+    </main>
+  </div>
+</body>
+</html>
