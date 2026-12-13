@@ -1,0 +1,36 @@
+//! Shared cache queries. This crate never discovers or opens a profile by path.
+mod cache;
+mod folders;
+
+pub use cache::{Cache, Error, MessageKey};
+pub use folders::{Mailbox, UnreadFolders, assign_kinds, infer_kind};
+
+/// Primary sign-ins keep the original unprefixed JMAP account IDs.
+pub fn local_id(prefix: &str, server_id: &str) -> String {
+    if prefix.is_empty() {
+        return server_id.to_owned();
+    }
+    format!("{prefix}~{server_id}")
+}
+
+pub fn split_id(local_id: &str) -> (&str, &str) {
+    local_id.split_once('~').unwrap_or(("", local_id))
+}
+
+/// Parse the same action ID used by desktop notifications and mobile push.
+pub fn mail_action_target(action: &str) -> Option<(&str, &str)> {
+    action
+        .split_once('/')
+        .filter(|(account, id)| !account.is_empty() && !id.is_empty())
+}
+
+pub fn notification_body(subject: &str, preview: &str, fallback: &str) -> String {
+    let title = match subject.trim() {
+        "" => fallback,
+        value => value,
+    };
+    match preview.trim() {
+        "" => title.to_owned(),
+        text => format!("{title}\n{text}"),
+    }
+}
