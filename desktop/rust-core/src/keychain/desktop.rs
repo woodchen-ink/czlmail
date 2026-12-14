@@ -25,6 +25,20 @@ pub(super) fn get(service: &str, user: &str) -> Result<String, KeychainError> {
 }
 
 pub(super) fn set(service: &str, user: &str, secret: &str) -> Result<(), KeychainError> {
+    write_once(service, user, secret)?;
+    // 读回核对, 见 [`SETTLE_DELAYS`]。
+    #[cfg(windows)]
+    for delay in SETTLE_DELAYS {
+        std::thread::sleep(delay);
+        if get(service, user).is_ok_and(|v| v == secret) {
+            return Ok(());
+        }
+        write_once(service, user, secret)?;
+    }
+    Ok(())
+}
+
+fn write_once(service: &str, user: &str, secret: &str) -> Result<(), KeychainError> {
     let entry = entry(service, user).map_err(|err| KeychainError::Write(Box::new(err)))?;
     entry
         .set_secret(&encode(secret))
@@ -40,10 +54,40 @@ pub(super) fn set(service: &str, user: &str, secret: &str) -> Result<(), Keychai
 }
 
 pub(super) fn delete(service: &str, user: &str) -> Result<(), KeychainError> {
+    let res = delete_once(service, user);
+    // 删掉之后过一会儿还在 (见 [`SETTLE_DELAYS`]) 就再删一次: 退出登录、移除登录后密码不能「复活」。
+    #[cfg(windows)]
+    if matches!(res, Ok(()) | Err(KeychainError::NotFound)) {
+        for delay in SETTLE_DELAYS {
+            std::thread::sleep(delay);
+            if matches!(get(service, user), Err(KeychainError::NotFound)) {
+                continue;
+            }
+            match delete_once(service, user) {
+                Ok(()) | Err(KeychainError::NotFound) => {}
+                Err(err) => return Err(err),
+            }
+        }
+    }
+    res
+}
+
+fn delete_once(service: &str, user: &str) -> Result<(), KeychainError> {
     entry(service, user)
         .and_then(|e| e.delete_credential())
         .map_err(|err| not_found_or(err, KeychainError::Delete))
 }
+
+/// Windows 凭据管理器在多线程下不是严格按调用顺序生效的: 实测一条线程写入、另一条线程随后删除 (返回成功),
+/// 第三条线程再读, 每几十次就有一次还读得到, 或者先读不到、过一百毫秒又读到了 —— 删除前的那次写入晚到了。
+/// 本程序的读写都在阻塞线程池上, 正好是这种用法: 退出登录后密码又出现、刚存的同步密钥读不到。
+/// 写入与删除后按这些间隔读回核对, 不对就再做一次。只在写入、删除时多花几百毫秒, 读不受影响。
+#[cfg(windows)]
+const SETTLE_DELAYS: [std::time::Duration; 3] = [
+    std::time::Duration::from_millis(20),
+    std::time::Duration::from_millis(80),
+    std::time::Duration::from_millis(200),
+];
 
 fn not_found_or(err: Error, wrap: fn(Cause) -> KeychainError) -> KeychainError {
     match err {

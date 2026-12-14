@@ -17,8 +17,19 @@ use crate::{
     store::{AccountRow, Email, Mailbox, Store, upsert_accounts, upsert_emails, upsert_mailboxes},
 };
 
-/// 测试专用的密钥库服务名。
+/// 测试专用的密钥库服务名 (前缀)。
 pub(crate) const TEST_KEYCHAIN_SERVICE: &str = "czlmail-rust-test";
+
+/// 每个测试 App 自己的服务名 (`czlmail-rust-test-<进程号>-<序号>`)。系统密钥库是全机共享的:
+/// 共用一个服务名时, 一个测试的假服务器端口被释放后另一个测试 (本进程或别的测试进程) 拿到同一个端口,
+/// 同一个用户名的密码条目就是同一条, 前一个测试收尾时会删掉后一个刚存的密码; 同步口令密钥、AI 密钥
+/// 这类固定条目名更是直接互相覆盖。
+fn unique_service() -> String {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static N: AtomicUsize = AtomicUsize::new(0);
+    let n = N.fetch_add(1, Ordering::Relaxed);
+    format!("{TEST_KEYCHAIN_SERVICE}-{}-{n}", std::process::id())
+}
 
 /// 记下发出的事件名与参数。
 #[derive(Default)]
@@ -75,7 +86,7 @@ impl TestApp {
     pub(crate) fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
         let events = Arc::new(Recorder::default());
-        let keychain = Keychain::new(TEST_KEYCHAIN_SERVICE);
+        let keychain = Keychain::new(unique_service());
         assert_ne!(keychain.service(), "czlmail");
         let app = App::new(AppOptions {
             data_dir: dir.path().to_path_buf(),
