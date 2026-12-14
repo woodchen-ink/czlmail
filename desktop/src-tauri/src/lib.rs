@@ -16,14 +16,15 @@ mod instance;
 mod logging;
 mod scheme;
 mod tray;
-mod unwired;
 mod watchdog;
 mod window;
 mod window_state;
 
 use std::sync::Arc;
 
-use czlmail_core::{App, AppOptions, local_http::LocalHttp, shell::ShellHooks};
+use czlmail_core::{
+    App, AppError, AppOptions, local_http::LocalHttp, notify, purge, shell::ShellHooks,
+};
 use tauri::{AppHandle, Manager, RunEvent, WindowEvent, Wry};
 
 use crate::{
@@ -38,12 +39,53 @@ const VERSION: &str = match option_env!("CZLMAIL_VERSION") {
     None => "dev",
 };
 
+/// Windows 通知上显示的应用图标 (同 Go 版 `notifyIcon`)。
+const NOTIFY_ICON: &[u8] = include_bytes!("../../build/appicon.png");
+
 pub fn run() {
+    // `czlmail purge` 删除本机全部数据 (「删除所有数据」与卸载程序调用), `czlmail mcp` 作为 MCP stdio 桥运行:
+    // 都不建窗口、不占单实例锁。
+    let mut argv = std::env::args().skip(1);
+    match argv.next().as_deref() {
+        Some(purge::PURGE_ARG) => {
+            let rest: Vec<String> = argv.collect();
+            std::process::exit(purge::run_purge(&rest, &NotifyRegistration));
+        }
+        Some("mcp") => {
+            std::process::exit(tauri::async_runtime::block_on(
+                czlmail_core::mcpbridge::run(VERSION),
+            ));
+        }
+        _ => {}
+    }
     logging::mark_process_start();
     logging::init();
     if let Err(err) = run_app() {
         tracing::error!(%err, "tauri runtime exited with an error");
         std::process::exit(1);
+    }
+}
+
+/// 删除数据时一并删掉系统通知的登记。
+struct NotifyRegistration;
+
+impl purge::NotificationRegistration for NotifyRegistration {
+    fn unregister(&self, instance_id: &str) -> Result<(), AppError> {
+        Ok(notify::unregister(instance_id)?)
+    }
+}
+
+/// 通知归属的应用。测试实例在名字后标出实例名, 与正式版的通知一眼可分。
+fn notify_app() -> notify::App {
+    let id = czlmail_core::paths::instance_id();
+    let name = match czlmail_core::paths::instance_name() {
+        Some(instance) => format!("CZL Mail ({instance})"),
+        None => "CZL Mail".to_owned(),
+    };
+    notify::App {
+        id,
+        name,
+        icon: NOTIFY_ICON.to_vec(),
     }
 }
 
@@ -88,17 +130,9 @@ fn setup(
         VERSION.to_owned(),
         Arc::new(bridge::WebviewEvents::new(handle.clone())),
     ));
-    // 读配置、开缓存库放在窗口之外; 界面查会话状态时会等它就绪。
-    let starting = Arc::clone(&core);
-    tauri::async_runtime::spawn_blocking(move || {
-        starting.startup();
-    });
-    handle.manage(core);
-
-    // 待接线: 内核实现 LocalHttp / ShellHooks 之后换成它 (见 unwired.rs)。
-    let unwired = Arc::new(unwired::Unwired);
-    let hooks: Arc<dyn ShellHooks> = unwired.clone();
-    let local: Arc<dyn LocalHttp> = unwired;
+    handle.manage(Arc::clone(&core));
+    let hooks: Arc<dyn ShellHooks> = core.clone();
+    let local: Arc<dyn LocalHttp> = core.clone();
 
     let memory = Arc::new(WindowMemory::load(Some(&data_dir)));
     let reload_handle = handle.clone();
@@ -122,6 +156,7 @@ fn setup(
     }
     window::build(handle, &memory)?;
     memory.track(handle.clone());
+    start_core(&core, &shell);
 
     // 从 mailto 链接、.eml / .ics 文件启动: 交给内核排进打开请求队列 (界面加载后取走)。
     let launch: Vec<String> = args
@@ -135,6 +170,28 @@ fn setup(
     Ok(())
 }
 
+/// 内核的启动顺序 (Go `startup`): 读配置、开缓存库 → 在后台恢复各登录的会话 → 系统通知 →
+/// 交出宿主能力 (托盘文字、协议登记、MCP、更新检查) → 日程提醒。读配置与开库放在窗口之外,
+/// 界面查会话状态时会等它就绪。
+fn start_core(core: &Arc<App>, shell: &Shell) {
+    let core = Arc::clone(core);
+    let host: Arc<dyn czlmail_core::shell::DesktopHost> = Arc::new(shell.clone());
+    tauri::async_runtime::spawn(async move {
+        let starting = Arc::clone(&core);
+        let restore = match tauri::async_runtime::spawn_blocking(move || starting.startup()).await {
+            Ok(restore) => restore,
+            Err(err) => {
+                tracing::error!(%err, "startup task failed");
+                Vec::new()
+            }
+        };
+        core.restore_sign_ins(restore);
+        core.init_notifier(&notify_app());
+        core.attach_desktop(host).await;
+        core.start_reminder_loop();
+    });
+}
+
 fn on_window_event(window: &tauri::Window<Wry>, event: &WindowEvent) {
     if window.label() != window::LABEL {
         return;
@@ -142,7 +199,7 @@ fn on_window_event(window: &tauri::Window<Wry>, event: &WindowEvent) {
     if let WindowEvent::CloseRequested { api, .. } = event {
         let shell = window.state::<Shell>();
         if let Some(main) = window.get_webview_window(window::LABEL) {
-            shell.window_memory().save(&main);
+            shell.window_memory().save(&main, false);
         }
         // 关闭窗口时缩到托盘 (macOS 为菜单栏) 继续收信; 真正退出走托盘菜单 (macOS 另有 ⌘Q)。
         if window::HIDE_ON_CLOSE {
@@ -155,10 +212,15 @@ fn on_window_event(window: &tauri::Window<Wry>, event: &WindowEvent) {
 fn on_run_event(app: &AppHandle<Wry>, event: RunEvent) {
     match event {
         RunEvent::ExitRequested { .. } => {
-            // 退出前最后保存一次窗口状态。
+            // 退出前最后保存一次窗口状态 (只用系统接口读到的状态)。
             if let Some(window) = app.get_webview_window(window::LABEL) {
-                app.state::<Shell>().window_memory().save(&window);
+                app.state::<Shell>().window_memory().save(&window, true);
             }
+        }
+        RunEvent::Exit => {
+            // 停掉 MCP 端点并删掉 mcp.json, 否则桥接进程会连一个已经不在的端点。
+            let core = Arc::clone(&app.state::<Arc<App>>());
+            tauri::async_runtime::block_on(core.before_exit());
         }
         #[cfg(target_os = "macos")]
         RunEvent::Reopen {

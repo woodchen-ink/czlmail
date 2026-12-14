@@ -15,7 +15,7 @@ use crate::{
     bridge,
     host::Shell,
     logging,
-    window_state::{StartOptions, WindowMemory},
+    window_state::{self, StartOptions, WindowMemory},
 };
 
 pub(crate) const LABEL: &str = "main";
@@ -70,7 +70,7 @@ pub(crate) fn build(
     app: &AppHandle<Wry>,
     memory: &WindowMemory,
 ) -> tauri::Result<WebviewWindow<Wry>> {
-    let start = memory.state().start_options(DEFAULT_SIZE, MIN_SIZE);
+    let start = memory.start_options(DEFAULT_SIZE, MIN_SIZE);
     let mut builder = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::CustomProtocol(home_url()))
         .title("CZL Mail")
         .inner_size(start.width, start.height)
@@ -120,13 +120,15 @@ fn on_page_load(window: WebviewWindow<Wry>, payload: PageLoadPayload<'_>) {
     }
     tracing::info!(url = %payload.url(), since_start = ?logging::since_start(), "dom ready");
     let shell = window.state::<Shell>();
-    if shell.first_page_load() && !shell.start_hidden() {
-        if start_maximized(&shell) {
-            let _ = window.maximize();
+    if shell.first_page_load() {
+        shell.window_memory().dom_ready(shell.start_hidden());
+        if !shell.start_hidden() {
+            if start_maximized(&shell) {
+                let _ = window.maximize();
+            }
+            let _ = window.show();
+            let _ = window.set_focus();
         }
-        let _ = window.show();
-        let _ = window.set_focus();
-        shell.window_memory().mark_seen();
     }
     shell.watchdog().navigated();
 }
@@ -134,7 +136,6 @@ fn on_page_load(window: WebviewWindow<Wry>, payload: PageLoadPayload<'_>) {
 fn start_maximized(shell: &Shell) -> bool {
     shell
         .window_memory()
-        .state()
         .start_options(DEFAULT_SIZE, MIN_SIZE)
         .maximized
 }
@@ -150,9 +151,9 @@ pub(crate) fn show(app: &AppHandle<Wry>) {
         let _ = window.unminimize();
     }
     let _ = window.show();
-    // 抢前台: Tauri 先 SetForegroundWindow, 不行再模拟一次 Alt 键换取前台权限。
+    // 抢前台: Windows 上挂到前台线程的输入队列再 SetForegroundWindow (见 window_state::raise)。
     // 不用「置顶再取消」那一套: 取消没落地时窗口会一直压在别的程序上面。
-    let _ = window.set_focus();
+    window_state::raise(&window);
 }
 
 /// 主页面导航回应用首页 (看门狗与宿主的 reload)。

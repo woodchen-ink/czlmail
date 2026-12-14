@@ -1,7 +1,7 @@
 [package]
 name = "czlmail-platform-ffi"
 version = "0.0.0"
-description = "CZL Mail 只能经 FFI 调用的系统接口 (Windows 拼写检查 COM、进程等待, macOS LaunchServices), 对外只给安全接口"
+description = "CZL Mail 只能经 FFI 调用的系统接口 (Windows 拼写检查 COM、进程等待、窗口位置与前台, macOS LaunchServices), 对外只给安全接口"
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
@@ -20,7 +20,7 @@ undocumented_unsafe_blocks = "warn"
 [dependencies]
 
 [target."cfg(windows)".dependencies]
-windows = { version = "0.101.0", default-features = false, features = ["std", "Win32_Globalization", "Win32_System_Com", "Win32_System_Threading", "Win32_Foundation"] }
+windows = { version = "0.101.0", default-features = false, features = ["std", "Win32_Globalization", "Win32_System_Com", "Win32_System_Threading", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 core-foundation = { version = "0.10.1", default-features = false }
