@@ -4,12 +4,17 @@ use crate::native_profile::CachePolicy;
 use czlmail_core::profile_session::ProfileNamespace;
 use std::{path::{Path,PathBuf},sync::{Arc,atomic::{AtomicBool,Ordering}}};
 
-pub enum ProfileUse { MigratedPrivateCopy(CachePolicy), InstalledProfile(CachePolicy) }
+pub enum ProfileUse {
+    MigratedPrivateCopy(CachePolicy), InstalledProfile(CachePolicy),
+    #[cfg(target_os="android")]
+    InstalledAndroid(super::mobile_host::AndroidProfile),
+}
 #[derive(Clone,Copy,Debug)]
 pub enum LockFailure { ProfilePath, AlreadyRunning, Unavailable, HandoffMissing }
 pub struct LegacyOwner { _guard:Guard,active:Arc<AtomicBool> }
 enum Guard {
     PrivateCopy,
+    #[cfg(target_os="android")] Android,
     #[cfg(target_os="linux")] Linux(linux::LinuxOwner),
     #[cfg(target_os="macos")] Mac(std::fs::File),
 }
@@ -29,6 +34,14 @@ impl LegacyOwner {
                     return Err(LockFailure::ProfilePath);
                 }
                 Ok((Self{_guard:Guard::PrivateCopy,active:Arc::new(AtomicBool::new(true))},policy))
+            }
+            #[cfg(target_os="android")]
+            ProfileUse::InstalledAndroid(profile)=>{
+                if profile.root.as_path()!=root||std::fs::canonicalize(root).ok().as_deref()!=Some(root)||
+                    root.file_name().and_then(|s|s.to_str())!=Some(namespace.directory_name()) {
+                    return Err(LockFailure::ProfilePath);
+                }
+                Ok((Self{_guard:Guard::Android,active:profile.lease},CachePolicy::ExistingV15))
             }
             ProfileUse::InstalledProfile(policy)=>{
                 // Installed data is never created/migrated by this candidate.

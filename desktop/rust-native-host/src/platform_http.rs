@@ -1,7 +1,7 @@
 //! Concrete desktop HTTPS client for the Rust migration candidate.
 //! Only an independently approved, DNS-pinned origin can receive credentials.
 //! Worker-owned blocking I/O stays off Tauri's renderer/runtime thread.
-use crate::platform_keyring::DesktopKeyring;
+use crate::platform_keyring::SessionVault;
 use czlmail_core::{
     legacy_config::{ConnectionConfig,CredentialKey},mail_sync::WireError,
     native_auth_client::{Method,NativeAuth,NativeBlobPort,NativeBody,NativeDownload,NativeReply,NativeRequest,
@@ -82,10 +82,13 @@ fn allowed_ip(ip:IpAddr)->bool {
 
 type Epochs=Arc<Mutex<HashMap<(String,u64),Arc<AtomicBool>>>>;
 #[derive(Clone)]
-pub struct DesktopHttpFactory { pins:Arc<PinnedHosts>,epochs:Epochs }
+pub struct DesktopHttpFactory { pins:Arc<PinnedHosts>,epochs:Epochs,vault:SessionVault }
 impl DesktopHttpFactory {
     pub fn new(pins:PinnedHosts)->Self {
-        Self{pins:Arc::new(pins),epochs:Arc::new(Mutex::new(HashMap::new()))}
+        Self::with_vault(pins,SessionVault::Desktop)
+    }
+    pub(crate) fn with_vault(pins:PinnedHosts,vault:SessionVault)->Self {
+        Self{pins:Arc::new(pins),epochs:Arc::new(Mutex::new(HashMap::new())),vault}
     }
     pub fn revoke(&mut self,prefix:&str,generation:u64) {
         if let Ok(mut slots)=self.epochs.lock() {
@@ -97,7 +100,7 @@ impl DesktopHttpFactory {
 }
 pub struct DesktopHttp {
     client:Client,pins:Arc<PinnedHosts>,allowed:ApprovedOrigins,prefix:String,generation:u64,
-    active:Arc<AtomicBool>,epochs:Epochs,
+    active:Arc<AtomicBool>,epochs:Epochs,vault:SessionVault,
 }
 impl Drop for DesktopHttp {
     fn drop(&mut self) {
@@ -121,7 +124,7 @@ impl SecurePortFactory for DesktopHttpFactory {
         slots.insert(key,Arc::clone(&active));
         drop(slots);
         Ok(DesktopHttp {client,pins:Arc::clone(&self.pins),allowed:allowed.clone(),
-            prefix:sign_in.to_owned(),generation,active,epochs:Arc::clone(&self.epochs)})
+            prefix:sign_in.to_owned(),generation,active,epochs:Arc::clone(&self.epochs),vault:self.vault.clone()})
     }
     fn retire_and_drain(&mut self,sign_in:&str) {
         // The single worker owns synchronous requests, so reaching this
@@ -225,7 +228,7 @@ impl NativeSecurePort for DesktopHttp {
         let epochs=self.epochs.lock().map_err(|_| TokenFailure::WrongOwner)?;
         if !self.active(sign_in,generation) || epochs.keys().any(|(prefix,number)|
             prefix==sign_in && *number>generation) { return Err(TokenFailure::WrongOwner); }
-        DesktopKeyring.write_password(service,key,password).map_err(|_| TokenFailure::Unavailable)
+        self.vault.write_password(service,key,password).map_err(|_| TokenFailure::Unavailable)
     }
     fn save_rotation(
         &mut self,sign_in:&str,generation:u64,service:&str,key:&CredentialKey,token:&OAuthToken,
@@ -235,7 +238,7 @@ impl NativeSecurePort for DesktopHttp {
         let epochs=self.epochs.lock().map_err(|_| TokenFailure::WrongOwner)?;
         if !self.active(sign_in,generation) || epochs.keys().any(|(prefix,number)|
             prefix==sign_in && *number>generation) { return Err(TokenFailure::WrongOwner); }
-        DesktopKeyring.write_rotation(service,key,token).map_err(|_| TokenFailure::Unavailable)
+        self.vault.write_rotation(service,key,token).map_err(|_| TokenFailure::Unavailable)
     }
 }
 #[derive(Deserialize)]

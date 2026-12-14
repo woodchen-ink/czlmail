@@ -13,12 +13,28 @@ const MAX_STEPS:usize=100_000;
 const MAX_RULES:usize=16;
 const DAY:i64=86_400;
 pub struct CalendarClock;
+#[cfg(any(target_os="android",target_os="ios"))]
+static MOBILE_ZONE:OnceLock<Tz>=OnceLock::new();
+#[cfg(any(target_os="android",target_os="ios"))]
+pub(crate) fn set_mobile_zone(zone:Tz)->Result<(),()>{
+    match MOBILE_ZONE.set(zone){
+        Ok(())=>Ok(()),
+        Err(requested) if MOBILE_ZONE.get()==Some(&requested)=>Ok(()),
+        Err(_)=>Err(()),
+    }
+}
+pub(crate) fn local_zone()->Tz{
+    #[cfg(any(target_os="android",target_os="ios"))]
+    if let Some(zone)=MOBILE_ZONE.get(){return *zone;}
+    iana_time_zone::get_timezone().ok().and_then(|name|name.parse().ok()).unwrap_or(chrono_tz::UTC)
+}
+
 
 fn s<'a>(row:&'a Value,key:&str)->&'a str {row[key].as_str().unwrap_or("")}
 fn tz(row:&Value)->Tz {
     if row["showWithoutTime"].as_bool()!=Some(true) &&
         let Ok(z)=s(row,"timeZone").parse::<Tz>() {return z;}
-    iana_time_zone::get_timezone().ok().and_then(|name|name.parse().ok()).unwrap_or(chrono_tz::UTC)
+    local_zone()
 }
 fn local(date:&str,zone:Tz)->Option<DateTime<Tz>> {
     let d=date.trim();
@@ -190,7 +206,7 @@ pub fn alert_minutes(row:&Value)->Option<Vec<i64>> {
 }
 
 pub fn task_item(account:&str,task:&Value,now:DateTime<Utc>)->Value {
-    let mine=iana_time_zone::get_timezone().ok().and_then(|name|name.parse::<Tz>().ok()).unwrap_or(chrono_tz::UTC);
+    let mine=local_zone();
     let zone=tz(task);
     let due=s(task,"due");
     let recurring=!rules(task).is_empty()||task["recurrenceOverrides"].as_object().is_some_and(|v|!v.is_empty());

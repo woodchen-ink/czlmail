@@ -5,7 +5,7 @@ use crate::{
     legacy_owner::{LegacyOwner,ProfileUse},
     legacy_client::{LegacyClient,LegacyRead,MutationRun,MutationRunError,NativeActiveSession,NativeReadFill,NativeRestoreState},
     native_html_text::LegacyHtmlText,native_profile::DesktopProfile,
-    platform_http::{DesktopHttp,DesktopHttpFactory,PinnedHosts},platform_keyring::DesktopKeyring,
+    platform_http::{DesktopHttp,DesktopHttpFactory,PinnedHosts},platform_keyring::SessionVault,
 };
 use czlmail_core::{
     compose_flow::{self,ComposeIo,ComposeIoError,Saved,SendResult},
@@ -106,8 +106,8 @@ pub enum Task {
     OriginalPimEdit {account:String,action:crate::original_pim_edits::Action},
     FavoriteFile {account:String,id:String,flag:bool},
     PimEdit {account:String,kind:czlmail_core::pim_store::Kind,edit:czlmail_core::pim_write::Edit},
-    Notes(crate::native_notes::Action), ResolveNote(crate::native_notes::Resolve),
-    SyncOneNoteText{vault:String,id:String}, PullNotesVault(String), BindNotesVault{account:String,root:String}, Events, Stop,
+    Notes(crate::native_notes::Action), ResolveNote(crate::native_notes::Resolve), NoteAttachment(crate::native_notes::AttachmentInput),
+    SyncOneNote{vault:String,id:String}, PullNotesVault(String), BindNotesVault{account:String,root:String}, SyncNotes, MobileResume, Events, Stop,
 }
 pub enum TaskOutput {
     Json(Value), RestorePending, Ready, Done, Mutation(MutationRun),
@@ -130,10 +130,16 @@ impl NativeMailWorker {
         namespace:ProfileNamespace,verified_root:std::path::PathBuf,
         allowed:ApprovedOrigins,pins:PinnedHosts,profile_use:ProfileUse,
     )->Result<Self,NativeClientError> {
+        Self::start_owned(namespace,verified_root,allowed,pins,profile_use,SessionVault::Desktop)
+    }
+    pub(crate) fn start_owned(
+        namespace:ProfileNamespace,verified_root:std::path::PathBuf,
+        allowed:ApprovedOrigins,pins:PinnedHosts,profile_use:ProfileUse,keyring:SessionVault,
+    )->Result<Self,NativeClientError>{
         let (sender,receiver)=mpsc::sync_channel::<Envelope>(32);
         let (ready_out,ready_in)=mpsc::sync_channel(1);
         let worker=thread::Builder::new().name("czlmail-native-owner".to_owned()).spawn(move || {
-            let owner=DesktopOwner::open(namespace,&verified_root,allowed,pins,profile_use);
+            let owner=DesktopOwner::open(namespace,&verified_root,allowed,pins,profile_use,keyring);
             let mut owner=match owner {
                 Ok(owner)=>{let _=ready_out.send(Ok(()));owner},
                 Err(error)=>{let _=ready_out.send(Err(error));return;}
@@ -175,15 +181,16 @@ impl NativeMailWorker {
     /// Call from a blocking native owner, not the foreground GUI thread.
     pub fn stop(mut self)->Result<(),NativeClientError> {
         let (output,response)=mpsc::sync_channel(1);
-        self.sender.send(Envelope {task:Task::Stop,result:output,document:None}).map_err(|_| NativeClientError::Unavailable)?;
-        let _=response.recv();
+        if self.sender.send(Envelope {task:Task::Stop,result:output,document:None}).is_ok(){
+            let _=response.recv();
+        }
         self.thread.take().map_or(Ok(()),|worker| worker.join().map_err(|_| NativeClientError::Unavailable))
     }
 }
 
 struct DesktopOwner {
     namespace:ProfileNamespace,
-    keyring:DesktopKeyring,allowed:ApprovedOrigins,login:NativeLogin<DesktopHttpFactory>,
+    keyring:SessionVault,allowed:ApprovedOrigins,login:NativeLogin<DesktopHttpFactory>,
     legacy:LegacyClient,db:Connection,fill_db:Connection,reconcile_db:Connection,
     sessions:BTreeMap<String,NativeActiveSession<DesktopHttp>>,events:Events,clock:Instant,
     pending_login:Option<PendingLogin>,
@@ -195,7 +202,7 @@ struct DesktopOwner {
 }
 impl DesktopOwner {
     fn open(
-        namespace:ProfileNamespace,root:&Path,allowed:ApprovedOrigins,pins:PinnedHosts,profile_use:ProfileUse,
+        namespace:ProfileNamespace,root:&Path,allowed:ApprovedOrigins,pins:PinnedHosts,profile_use:ProfileUse,keyring:SessionVault,
     )->Result<Self,NativeClientError> {
         let (_legacy,cache_policy)=LegacyOwner::acquire(&namespace,root,profile_use).map_err(|_|NativeClientError::Unavailable)?;
         let mut profile=DesktopProfile::open_prepared(&namespace,root).map_err(NativeClientError::Profile)?;
@@ -204,9 +211,9 @@ impl DesktopOwner {
         let legacy=LegacyClient::recover_config(config.as_deref()).map_err(|_| NativeClientError::Rejected)?;
         let open=|| profile.connect_existing_cache().map_err(NativeClientError::Profile);
         let (db,fill_db,reconcile_db)=(open()?,open()?,open()?);
-        let login=NativeLogin {factory:DesktopHttpFactory::new(pins),
+        let login=NativeLogin {factory:DesktopHttpFactory::with_vault(pins,keyring.clone()),
             keyring_service:namespace.keyring_service().to_owned()};
-        Ok(Self {namespace,profile,_legacy,keyring:DesktopKeyring,allowed,login,legacy,db,fill_db,reconcile_db,
+        Ok(Self {namespace,profile,_legacy,keyring,allowed,login,legacy,db,fill_db,reconcile_db,
             sessions:BTreeMap::new(),events:Events::default(),clock:Instant::now(),pending_login:None,streams:BTreeMap::new(),eml:Default::default(),notes:None})
     }
     fn restore(&mut self,sign_in:String)->Result<TaskOutput,NativeClientError> {
@@ -307,9 +314,19 @@ impl DesktopOwner {
 
             Task::Notes(action)=>self.notes(action),
             Task::ResolveNote(request)=>self.resolve_note(request),
-            Task::SyncOneNoteText{vault,id}=>self.sync_one_note_text(&vault,&id),
+            Task::NoteAttachment(input)=>self.note_attachment(input),
+            Task::SyncOneNote{vault,id}=>self.sync_one_note(&vault,&id),
             Task::PullNotesVault(vault)=>self.pull_notes_vault(&vault),
             Task::BindNotesVault{account,root}=>self.bind_notes_vault(&account,&root),
+            Task::SyncNotes=>self.sync_notes_now(),
+            Task::MobileResume=>{
+                self.streams.clear();
+                for active in self.sessions.values_mut(){
+                    let _=active.push.wake(active.catalog.generation());
+                }
+                Ok(TaskOutput::Done)
+            }
+
             Task::Events=>Ok(TaskOutput::Events(self.events.0.drain(..).collect())),
             Task::Stop=>Ok(TaskOutput::Done),
         }
@@ -345,6 +362,16 @@ impl DesktopOwner {
         }
         Ok(TaskOutput::Json(result.data))
     }
+    fn note_attachment(&mut self,input:crate::native_notes::AttachmentInput)->Result<TaskOutput,NativeClientError>{
+        use crate::native_notes::{self,Error};
+        self.notes(native_notes::Action::Config)?;
+        let (partition,db)=self.notes.as_mut().ok_or(NativeClientError::Note(Error::Unavailable))?;
+        let directory=self.profile.notes_blob_dir(partition).map_err(|_|NativeClientError::Note(Error::Storage))?;
+        let now=i64::try_from(jiff::Timestamp::now().as_millisecond()).map_err(|_|NativeClientError::Note(Error::Storage))?;
+        let written=native_notes::add_attachment(db,&directory,input,now,&self._legacy.lease()).map_err(NativeClientError::Note)?;
+        if written.changed{self.events.push(MailEvent::NotesChanged);}
+        Ok(TaskOutput::Json(written.data))
+    }
     fn resolve_note(&mut self,request:crate::native_notes::Resolve)->Result<TaskOutput,NativeClientError>{
         use crate::native_notes::{self,Error};
         if !self._legacy.permits_provider(){return Err(NativeClientError::Note(Error::Unavailable));}
@@ -359,6 +386,40 @@ impl DesktopOwner {
         let written=native_notes::resolve(db,request,node,body,time,&self._legacy.lease()).map_err(NativeClientError::Note)?;
         if written.changed{self.events.push(MailEvent::NotesChanged);}
         Ok(TaskOutput::Json(written.data))
+    }
+    fn sync_notes_now(&mut self)->Result<TaskOutput,NativeClientError>{
+        use crate::native_notes::{self,Error};
+        if !self._legacy.permits_provider(){return Err(NativeClientError::Note(Error::Unavailable));}
+        self.notes(native_notes::Action::Config)?;
+        let load_vaults=|notes:&Option<(String,Connection)>|->Result<Vec<native_notes::PendingVault>,NativeClientError>{
+            let (_,db)=notes.as_ref().ok_or(NativeClientError::Note(Error::Unavailable))?;
+            native_notes::pending_vaults(db).map_err(NativeClientError::Note)
+        };
+        let roots=load_vaults(&self.notes)?;
+        if roots.len()>16{return Err(NativeClientError::Note(Error::Invalid));}
+        for root in roots {self.pull_notes_vault(&root.id)?;}
+        // As in the original, pull first so a server-accepted prior update
+        // does not become a new request. Parent folders are sorted ahead of
+        // children. Large or unsupported pending rounds stay visible.
+        let planned=load_vaults(&self.notes)?;
+        if planned.iter().any(|v|v.unsupported>0)||planned.iter().map(|v|v.candidates.len()).sum::<usize>()>64 {
+            return Err(NativeClientError::Note(Error::Unavailable));
+        }
+        let start=Instant::now();
+        for vault in planned{
+            for id in vault.candidates {
+                if start.elapsed()>std::time::Duration::from_secs(480){return Err(NativeClientError::Note(Error::Unavailable));}
+                self.sync_one_note(&vault.id,&id)?;
+            }
+        }
+        if load_vaults(&self.notes)?.iter().any(|v|v.unsupported>0||!v.candidates.is_empty()){
+            return Err(NativeClientError::Note(Error::Unavailable));
+        }
+        let TaskOutput::Json(vaults)=self.notes(native_notes::Action::Vaults)? else{
+            return Err(NativeClientError::Note(Error::Unavailable));
+        };
+        let problems=vaults.as_array().into_iter().flatten().map(|v|v["problems"].as_u64().unwrap_or(0)).sum::<u64>();
+        Ok(TaskOutput::Json(serde_json::json!(problems)))
     }
     fn bind_notes_vault(&mut self,account:&str,root:&str)->Result<TaskOutput,NativeClientError>{
         use crate::native_notes::{self,Error};
@@ -443,17 +504,17 @@ impl DesktopOwner {
     }
     /// Native-round-only port. The original UI SyncNotes command is not
     /// routed here until the full pull/conflict/tree/trash pass is complete.
-    fn sync_one_note_text(&mut self,vault:&str,id:&str)->Result<TaskOutput,NativeClientError>{
+    fn sync_one_note(&mut self,vault:&str,id:&str)->Result<TaskOutput,NativeClientError>{
         use crate::native_notes::{self,Error};
         use czlmail_core::{notes_wire, pim_store::Kind};
         if !self._legacy.permits_provider(){return Err(NativeClientError::Note(Error::Unavailable));}
         self.notes(native_notes::Action::Config)?;
         let (_,db)=self.notes.as_ref().ok_or(NativeClientError::Note(Error::Unavailable))?;
-        let Some(note)=native_notes::pending_text(db,vault,id).map_err(NativeClientError::Note)? else{return Ok(TaskOutput::Done);};
+        let Some(mut note)=native_notes::pending_note(db,vault,id).map_err(NativeClientError::Note)? else{return Ok(TaskOutput::Done);};
         let (prefix,generation)=self.route(&note.account)?;
         if !prefix.is_empty(){return Err(NativeClientError::Scope);}
         let active=self.sessions.get_mut("").ok_or(NativeClientError::NotSignedIn)?;
-        let (view,proof,typed)={
+        let (mut view,proof,typed)={
             let mut against=SqliteReconcile::new(&mut self.reconcile_db,&active.write_gate);
             let mut adapter=NativeMailAdapter::new(&mut active.catalog,&mut active.transport,&mut against,decode_clock);
             let view=notes_wire::snapshot(&active.write_gate,&mut adapter,&crate::native_calendar_clock::CalendarClock,
@@ -475,17 +536,52 @@ impl DesktopOwner {
                 .is_some_and(|v|v.get("supportedNodeTypes").is_some());
             (view,proof,typed)
         };
-        let upload=UploadPlan::new_drive(&note.account,"text/markdown",note.content.len() as u64,&active.write_gate,&active.catalog,
-            active.transport.approved_origins()).map_err(blob_error)?;
-        // Upload returns an unbound temporary blob. Only the next conditional
-        // metadata mutation changes a note; its intent is always persisted first.
-        let mut source=Cursor::new(note.content.as_bytes());
-        let uploaded=active.transport.send_blob_upload(&upload,&mut source).map_err(blob_error)?;
+        if note.trashed {
+            if !view.nodes().any(|n|n.parent_id==note.root&&n.name==".czl-trash"){
+                let plan=notes_wire::EditPlan::prepare(&view,&proof,&active.write_gate,notes_wire::Draft{
+                    root:&note.root,id:None,parent:&note.root,name:".czl-trash",directory:true,upload:None
+                },typed).map_err(|_|NativeClientError::Scope)?;
+                let mut against=SqliteReconcile::new(&mut self.reconcile_db,&active.write_gate);
+                let mut adapter=NativeMailAdapter::new(&mut active.catalog,&mut active.transport,&mut against,decode_clock);
+                adapter.commit_note_edit(&active.write_gate,&note.account,generation,&plan)
+                    .map_err(|_|NativeClientError::WriteUnconfirmed)?;
+                // Acknowledged trash-directory creation moved the state; an
+                // actual subsequent move needs a newly complete view.
+                view=notes_wire::snapshot(&active.write_gate,&mut adapter,&crate::native_calendar_clock::CalendarClock,
+                    &note.account,generation).map_err(|_|NativeClientError::WriteUnconfirmed)?;
+            }
+            let mut matches=view.nodes().filter(|n|n.parent_id==note.root&&n.name==".czl-trash");
+            let trash=matches.next().filter(|n|n.directory).ok_or(NativeClientError::Scope)?;
+            if matches.next().is_some(){return Err(NativeClientError::Scope);}
+            let current=note.target.as_deref().and_then(|id|view.node(id)).ok_or(NativeClientError::Scope)?;
+            let base:notes_wire::Node=serde_json::from_value(note.base.clone())
+                .map_err(|_|NativeClientError::Note(Error::Conflict))?;
+            if current.id!=base.id||current.parent_id!=base.parent_id||current.name!=base.name||current.blob_id!=base.blob_id {
+                return Err(NativeClientError::Note(Error::Conflict));
+            }
+            note.parent=trash.id.clone();
+            note.name=format!("{}--{}",note.local_id,note.name);
+        }
+        let uploaded=if note.needs_upload{
+            let payload=if note.attachment{
+                let (partition,_)=self.notes.as_ref().ok_or(NativeClientError::Note(Error::Unavailable))?;
+                let paths=self.profile.notes_blob_dir(partition).map_err(|_|NativeClientError::Note(Error::Storage))?;
+                native_notes::read_blob(&paths,&note.blob_key).map_err(NativeClientError::Note)?
+            } else {note.content.as_bytes().to_vec()};
+            let mime=if note.attachment {note.media_type.split(';').next().unwrap_or("").trim()}else{"text/markdown"};
+            let mime=if mime.is_empty(){"application/octet-stream"}else{mime};
+            let upload=UploadPlan::new_drive(&note.account,mime,payload.len() as u64,&active.write_gate,&active.catalog,
+                active.transport.approved_origins()).map_err(blob_error)?;
+            let mut source=Cursor::new(payload);
+            Some(active.transport.send_blob_upload(&upload,&mut source).map_err(blob_error)?)
+        }else{None};
         let plan=notes_wire::EditPlan::prepare(&view,&proof,&active.write_gate,notes_wire::Draft{
-            root:&note.root,id:note.target.as_deref(),parent:&note.parent,name:&note.name,directory:false,upload:Some(&uploaded),
+            root:&note.root,id:note.target.as_deref(),parent:&note.parent,name:&note.name,
+            directory:note.directory,upload:uploaded.as_ref(),
         },typed).map_err(|_|NativeClientError::Scope)?;
         let (_,db)=self.notes.as_mut().ok_or(NativeClientError::Note(Error::Unavailable))?;
-        native_notes::mark_inflight(db,&note,uploaded.blob_id(),&self._legacy.lease()).map_err(NativeClientError::Note)?;
+        native_notes::mark_inflight(db,&note,uploaded.as_ref().map(|b|b.blob_id()),&self._legacy.lease())
+            .map_err(NativeClientError::Note)?;
         let mut against=SqliteReconcile::new(&mut self.reconcile_db,&active.write_gate);
         let mut adapter=NativeMailAdapter::new(&mut active.catalog,&mut active.transport,&mut against,decode_clock);
         let result=adapter.commit_note_edit(&active.write_gate,&note.account,generation,&plan);

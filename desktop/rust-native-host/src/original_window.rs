@@ -11,7 +11,6 @@ use subtle::ConstantTimeEq;
 
 const BOOT:&str=include_str!("original_wails_init.js");
 const WINDOW:&str="czlmail-original";
-const MAX_WIRE:usize=5<<20;
 
 /// Produced by the native WebView owner, never deserialized from JSON.
 /// Platform-specific callers must independently identify the script message
@@ -79,7 +78,7 @@ impl OriginalWindow {
     pub fn receive(
         &self,frame:NativeFrame<'_>,token:&str,method:&str,arguments:&[u8],
     )->Result<Value,BridgeError> {
-        if token.len()!=43 || arguments.len()>MAX_WIRE {return Err(BridgeError::Oversize);}
+        if token.len()!=43 || arguments.len()>crate::original_abi::request_limit(method) {return Err(BridgeError::Oversize);}
         self.assets.main_document(frame.url).map_err(|_|BridgeError::Frame)?;
         let grant={
             let current=self.active.lock().map_err(|_|BridgeError::Unavailable)?;

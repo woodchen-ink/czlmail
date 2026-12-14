@@ -6,10 +6,15 @@ use crate::{legacy_client::{LegacyRead,MutationRun},
     native_pim_read::Read as PimRead,original_pim_edits::Action as PimEdit,native_notes::Action as Notes};
 use czlmail_core::mail_mutation::Placement;
 use serde::de::DeserializeOwned;
+use base64::{Engine,engine::general_purpose::STANDARD};
 use std::{collections::BTreeMap,sync::{Arc,atomic::AtomicBool}};
 use serde_json::{Value,json};
 
 const MAX_REQUEST:usize=4<<20;
+pub(crate) const MAX_NOTE_ATTACH_WIRE:usize=36<<20;
+pub(crate) fn request_limit(method:&str)->usize{
+    if method=="AddNoteAttachment"{MAX_NOTE_ATTACH_WIRE}else{MAX_REQUEST}
+}
 const MAX_ARGUMENTS:usize=12;
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub enum BridgeError { Frame, Lease, Method, Args, Oversize, Owner, Unavailable, NoTrashMailbox, Note(crate::native_notes::Error), WriteUnconfirmed }
@@ -48,7 +53,7 @@ fn timed(args:&[Value],at:usize)->Result<i64,BridgeError> {
 }
 impl OriginalCommand {
     pub fn parse(method:&str,arguments:&[u8])->Result<Self,BridgeError> {
-        if arguments.len()>MAX_REQUEST||method.len()>80{return Err(BridgeError::Oversize);}
+        if arguments.len()>request_limit(method)||method.len()>80{return Err(BridgeError::Oversize);}
         let a:Vec<Value>=serde_json::from_slice(arguments).map_err(|_|BridgeError::Args)?;
         if a.len()>MAX_ARGUMENTS{return Err(BridgeError::Args);}
         let read=|task| Ok(Self{task,kind:ResultKind::Json,class:CallClass::Read});
@@ -172,6 +177,10 @@ impl OriginalCommand {
             "SearchFiles"=>{count(&a,2)?;read(Task::PimRead(PimRead::FindFiles{account:account(&a,0)?,query:string(&a,1,4096)?}))}
             "FilePath"=>{count(&a,2)?;read(Task::PimRead(PimRead::Path{account:account(&a,0)?,node:id(&a,1)?}))}
             "GetNoteConfig"=>{count(&a,0)?;notes(Notes::Config)}
+            "SyncNotes"=>{
+                count(&a,0)?;
+                Ok(Self{task:Task::SyncNotes,kind:ResultKind::Json,class:CallClass::Notes})
+            }
             "BindNoteVault"=>{
                 count(&a,2)?;
                 Ok(Self{task:Task::BindNotesVault{account:account(&a,0)?,root:id(&a,1)?},
@@ -180,8 +189,21 @@ impl OriginalCommand {
             "ListNoteVaults"=>{count(&a,0)?;notes(Notes::Vaults)}
             "ListNotes"=>{count(&a,4)?;notes(Notes::List{vault:id(&a,0)?,parent:id(&a,1)?,
                 query:string(&a,2,4096)?,trash:argument(&a,3)?})}
+            "OpenNoteLink"=>{count(&a,3)?;notes(Notes::OpenLink{vault:id(&a,0)?,id:id(&a,1)?,relative:string(&a,2,4096)?})}
             "ListNoteProblems"=>{count(&a,1)?;notes(Notes::Problems(id(&a,0)?))}
             "CompareNote"=>{count(&a,2)?;notes(Notes::Compare{vault:id(&a,0)?,id:id(&a,1)?})}
+            "AddNoteAttachment"=>{
+                count(&a,5)?;
+                let encoded=a[4].as_str().ok_or(BridgeError::Args)?;
+                if encoded.len()>(25usize<<20).div_ceil(3)*4{return Err(BridgeError::Oversize);}
+                let bytes=if encoded.contains(['\r','\n']){
+                    STANDARD.decode(encoded.replace(['\r','\n'],""))
+                }else{STANDARD.decode(encoded)};
+                let bytes=bytes.map_err(|_|BridgeError::Args)?;
+                if bytes.len()>25<<20{return Err(BridgeError::Oversize);}
+                Ok(Self{task:Task::NoteAttachment(crate::native_notes::AttachmentInput{vault:id(&a,0)?,id:id(&a,1)?,
+                    revision:argument(&a,2)?,name:string(&a,3,240)?,bytes}),kind:ResultKind::Json,class:CallClass::Notes})
+            }
             "ResolveNote"=>{
                 count(&a,6)?;
                 Ok(Self{task:Task::ResolveNote(crate::native_notes::Resolve{vault:id(&a,0)?,id:id(&a,1)?,
@@ -221,7 +243,7 @@ impl OriginalCommand {
         }
     }
 }
-fn event(event:MailEvent)->Option<Value> {
+pub(crate) fn event(event:MailEvent)->Option<Value> {
     match event {
         MailEvent::Changed{account}=>Some(json!({"name":"mail:changed","args":[account]})),
         MailEvent::PimChanged{account,kind}=>Some(json!({"name":"pim:changed","args":[{"accountId":account,"type":kind}]})),

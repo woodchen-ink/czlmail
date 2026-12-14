@@ -84,7 +84,7 @@ impl DesktopProfile {
         Cache::new(&db).map_err(|_| ProfileError::Decode)?;
         Ok(())
     }
-    pub(crate) fn notes_db(&self,partition:&str)->Result<Connection,ProfileError> {
+    fn notes_partition(&self,partition:&str)->Result<PathBuf,ProfileError> {
         if partition.len()!=64||!partition.bytes().all(|b|b.is_ascii_hexdigit()){
             return Err(ProfileError::Ownership);
         }
@@ -111,6 +111,33 @@ impl DesktopProfile {
                 if info.mode()&0o077!=0{return Err(ProfileError::Ownership);}
             }
         }
+        Ok(profile)
+    }
+    pub(crate) fn notes_blob_dir(&self,partition:&str)->Result<PathBuf,ProfileError> {
+        let root=self.notes_partition(partition)?.join("blobs");
+        if !root.exists(){
+            let mut dir=fs::DirBuilder::new();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::DirBuilderExt;
+                dir.mode(0o700);
+            }
+            dir.create(&root).map_err(|_|ProfileError::Ownership)?;
+        }
+        let info=fs::symlink_metadata(&root).map_err(|_|ProfileError::Ownership)?;
+        if !info.is_dir()||!safe_metadata(&info)||
+            fs::canonicalize(&root).map_err(|_|ProfileError::Ownership)?!=root{
+            return Err(ProfileError::Ownership);
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            if info.mode()&0o077!=0{return Err(ProfileError::Ownership);}
+        }
+        Ok(root)
+    }
+    pub(crate) fn notes_db(&self,partition:&str)->Result<Connection,ProfileError> {
+        let profile=self.notes_partition(partition)?;
         for suffix in ["-wal","-shm","-journal"] {
             match fs::symlink_metadata(profile.join(format!("notes.db{suffix}"))) {
                 Ok(info) if info.is_file()&&safe_metadata(&info)=>{},

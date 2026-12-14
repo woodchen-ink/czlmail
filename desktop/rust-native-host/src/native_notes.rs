@@ -35,7 +35,7 @@ pub struct Edit {
 }
 fn not(b:&bool)->bool{!*b}
 pub enum Action {
-    Config,Vaults,Problems(String),Compare{vault:String,id:String},List{vault:String,parent:String,query:String,trash:bool},Read{vault:String,id:String},
+    Config,Vaults,Problems(String),Compare{vault:String,id:String},OpenLink{vault:String,id:String,relative:String},List{vault:String,parent:String,query:String,trash:bool},Read{vault:String,id:String},
     Create{input:Edit,directory:bool},Update(Edit),Stash(Edit),Move(Edit),
     Trash{vault:String,id:String,revision:i64,restore:bool},
 }
@@ -123,6 +123,48 @@ impl Snapshot {
         !self.entries.values().any(|e|text(e,"vaultId")==vault&&(yes(e,"uncertain")||text(e,"status")=="conflict")&&
             self.ancestry(vault,text(e,"parentId")).is_ok_and(|chain|chain.into_iter().any(|p|text(p,"id")==id)))
     }
+    fn resolve_link(&self,vault:&str,id:&str,relative:&str)->Result<&Value,Error>{
+        let note=self.entry(vault,id)?;
+        if self.removed(note){return Err(Error::NotFound);}
+        let encoded=relative.split('#').next().unwrap_or("");
+        let decoded=unescape_path(encoded)?;
+        if decoded.is_empty()||decoded.starts_with('/')||decoded.contains(['\\','\0',':']){
+            return Err(Error::Invalid);
+        }
+        let descend=|root:&str,under:&[&str],wiki:bool|->Result<Option<&Value>,Error>{
+            let mut parent=root.to_owned();
+            let mut found=None;
+            for part in under {
+                if part.is_empty()||*part=="."{continue;}
+                if *part==".."{
+                    if parent.is_empty(){return Err(Error::Invalid);}
+                    parent=text(self.entry(vault,&parent)?,"parentId").to_owned();
+                    found=None;continue;
+                }
+                let hint=wiki.then(||format!("{part}.md"));
+                let mut matches=self.entries.values().filter(|v|text(v,"vaultId")==vault&&
+                    text(v,"parentId")==parent&&(text(v,"name")==*part||hint.as_deref()==Some(text(v,"name")))&&!self.removed(v));
+                let item=matches.next();
+                if matches.next().is_some(){return Err(Error::Conflict);}
+                let Some(item)=item else{return Ok(None);};
+                parent=text(item,"id").to_owned();found=Some(item);
+            }
+            Ok(found)
+        };
+        let parts=decoded.split('/').collect::<Vec<_>>();
+        if parts.len()>128{return Err(Error::Invalid);}
+        if let Some(entry)=descend(text(note,"parentId"),&parts,false)?{return Ok(entry);}
+        if parts.len()==1{
+            let hint=format!("{decoded}.md");
+            let mut same=self.entries.values().filter(|e|text(e,"vaultId")==vault&&!self.removed(e)&&
+                (text(e,"name")==decoded||!yes(e,"attachment")&&text(e,"name")==hint));
+            let first=same.next();
+            if same.next().is_some(){return Err(Error::Conflict);}
+            if let Some(entry)=first{return Ok(entry);}
+        }
+        // Wiki-root fallback cannot traverse above the bound vault.
+        descend("",&parts,true)?.ok_or(Error::NotFound)
+    }
     fn problem<'a>(&self,e:&'a Value)->&'a str {
         if text(e,"remoteId").is_empty()&&!yes(e,"uncertain")&&self.removed(e){return "";}
         if text(e,"status")=="conflict"&&!self.removed(e){return "conflict";}
@@ -165,6 +207,21 @@ impl Snapshot {
         });
         Ok(Value::Array(output))
     }
+}
+fn unescape_path(s:&str)->Result<String,Error>{
+    if s.len()>4096{return Err(Error::Invalid);}
+    let hex=|b|match b{b'0'..=b'9'=>Some(b-b'0'),b'a'..=b'f'=>Some(b-b'a'+10),
+        b'A'..=b'F'=>Some(b-b'A'+10),_=>None};
+    let mut inb=s.bytes();
+    let mut out=Vec::with_capacity(s.len());
+    while let Some(b)=inb.next(){
+        if b==b'%'{
+            let a=inb.next().and_then(hex).ok_or(Error::Invalid)?;
+            let c=inb.next().and_then(hex).ok_or(Error::Invalid)?;
+            out.push(a*16+c);
+        }else{out.push(b);}
+    }
+    String::from_utf8(out).map_err(|_|Error::Invalid)
 }
 fn valid_name(name:&str)->bool {
     if name.is_empty()||name.len()>240||name.trim()!=name||matches!(name,"."|"..")||name.ends_with('.')||
@@ -342,6 +399,15 @@ pub fn dispatch(db:&mut Connection,action:Action,now:i64,owner:&AtomicBool)->Res
             }
             vaults.sort_by(|a,b|text(a,"name").cmp(text(b,"name")));unchanged(Value::Array(vaults))
         }
+        Action::OpenLink{vault,id,relative}=>{
+            let target=snap.resolve_link(&vault,&id,&relative)?;
+            if yes(target,"attachment"){
+                // Existing cached blob acts neither as download authority
+                // nor as a path a renderer may hand to the shell.
+                return Err(Error::Unavailable);
+            }
+            unchanged(target.clone())
+        }
         Action::Problems(vault)=>unchanged(snap.problems(&vault)?),
         Action::Compare{vault,id}=>{
             let note=snap.entry(&vault,&id)?;
@@ -389,38 +455,54 @@ pub(crate) fn compare_route(
 
 // Separate durable write ledger, consumed only by the trusted Notes round
 // owner. No renderer can set uncertain, intent, remoteId, or baseHash.
-pub(crate) struct PendingText {
+pub(crate) struct PendingNote {
     pub vault:String,pub local_id:String,pub account:String,pub root:String,pub parent:String,
     pub target:Option<String>,pub name:String,pub revision:i64,pub content:String,pub base:Value,
+    pub directory:bool,pub attachment:bool,pub blob_key:String,pub media_type:String,pub size:i64,
+    pub needs_upload:bool,pub trashed:bool,
 }
-pub(crate) fn pending_text(
+pub(crate) fn pending_note(
     db:&Connection,vault:&str,id:&str,
-)->Result<Option<PendingText>,Error>{
+)->Result<Option<PendingNote>,Error>{
     let snap=Snapshot::read(db)?;
     if !yes(&snap.config,"enabled"){return Err(Error::Disabled);}
     let entry=snap.entry(vault,id)?;
     let library=snap.vaults.get(vault).ok_or(Error::NotFound)?;
+    let trashed=yes(entry,"deleted");
+    let remote=text(entry,"remoteId");
     if text(entry,"status")!="pending"||yes(entry,"uncertain")||entry["intent"].is_object()||
-        yes(entry,"directory")||yes(entry,"attachment")||snap.removed(entry)||
+        snap.removed(entry)&&(!trashed||remote.is_empty())||
         !text(entry,"syncError").is_empty()&&text(entry,"syncError")!="temporary" {
         return Ok(None);
     }
     let root=text(library,"rootId");
     let parent_id=text(entry,"parentId");
-    let parent=if parent_id.is_empty(){root}else{
+    let parent=if parent_id.is_empty()||trashed{root}else{
         let parent=snap.entry(vault,parent_id)?;
         if !yes(parent,"directory")||text(parent,"remoteId").is_empty(){return Ok(None);}
         text(parent,"remoteId")
     };
     let body=text(entry,"content");
     if body.len()>MAX_TEXT{return Err(Error::Invalid);}
-    let remote=text(entry,"remoteId");
-    Ok(Some(PendingText{vault:vault.to_owned(),local_id:id.to_owned(),account:text(library,"accountId").to_owned(),
+    let directory=yes(entry,"directory");
+    let attachment=yes(entry,"attachment");
+    let blob_key=text(entry,"blobKey").to_owned();
+    let needs_upload=!directory&&if attachment{remote.is_empty()}else{
+        remote.is_empty()||text(entry,"baseHash")!=digest(&body)?
+    };
+    if attachment&&needs_upload&&blob_key.is_empty(){return Err(Error::Storage);}
+    Ok(Some(PendingNote{vault:vault.to_owned(),local_id:id.to_owned(),account:text(library,"accountId").to_owned(),
         root:root.to_owned(),parent:parent.to_owned(),target:(!remote.is_empty()).then(||remote.to_owned()),
-        name:text(entry,"name").to_owned(),revision:number(entry,"revision"),content:body.to_owned(),base:entry["base"].clone()}))
+        name:text(entry,"name").to_owned(),revision:number(entry,"revision"),content:body.to_owned(),base:entry["base"].clone(),
+        directory,attachment,blob_key,media_type:text(entry,"type").to_owned(),size:number(entry,"size"),needs_upload,trashed}))
+}
+fn note_digest(note:&PendingNote)->Result<String,Error>{
+    if note.directory||note.attachment {
+        digest(&(&note.parent,&note.name,note.directory,note.attachment,&note.blob_key,note.size))
+    }else{digest(&note.content)}
 }
 pub(crate) fn mark_inflight(
-    db:&mut Connection,note:&PendingText,blob:&str,owner:&AtomicBool,
+    db:&mut Connection,note:&PendingNote,blob:Option<&str>,owner:&AtomicBool,
 )->Result<(),Error>{
     if !owner.load(Ordering::Acquire){return Err(Error::Unavailable);}
     let tx=db.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -430,15 +512,16 @@ pub(crate) fn mark_inflight(
         return Err(Error::Revision);
     }
     e["intent"]=json!({"id":note.target.as_deref().unwrap_or(""),"parentId":note.parent,"name":note.name,
-        "directory":false,"blobId":blob,"type":"text/markdown","size":note.content.len()});
-    e["intentHash"]=json!(digest(&note.content)?);
+        "directory":note.directory,"blobId":blob.unwrap_or(text(&note.base,"blobId")),
+        "type":note.media_type,"size":if note.directory||note.attachment{note.size}else{note.content.len() as i64}});
+    e["intentHash"]=json!(note_digest(note)?);
     e["uncertain"]=json!(true);
     persist(&tx,&e,"","")?;
     if !owner.load(Ordering::Acquire){return Err(Error::Unavailable);}
     tx.commit()?;Ok(())
 }
 pub(crate) fn settle_text(
-    db:&mut Connection,note:&PendingText,result:Option<&czlmail_core::notes_wire::Node>,known_refusal:bool,
+    db:&mut Connection,note:&PendingNote,result:Option<&czlmail_core::notes_wire::Node>,known_refusal:bool,
     owner:&AtomicBool,
 )->Result<(),Error>{
     if !owner.load(Ordering::Acquire){return Err(Error::Unavailable);}
@@ -446,18 +529,19 @@ pub(crate) fn settle_text(
     let tx=db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let snap=Snapshot::read(&tx)?;
     let mut e=snap.entry(&note.vault,&note.local_id)?.clone();
-    let digest=digest(&note.content)?;
+    let digest=note_digest(note)?;
     if number(&e,"revision")!=note.revision||text(&e,"intentHash")!=digest||!yes(&e,"uncertain"){
         return Err(Error::Revision);
     }
     if let Some(node)=result {
-        if node.directory||node.parent_id!=note.parent||node.name!=note.name||
+        if node.directory!=note.directory||node.parent_id!=note.parent||node.name!=note.name||
             note.target.as_deref().is_some_and(|id|id!=node.id) {
             return Err(Error::Conflict);
         }
         e["status"]=json!("synced");e["remoteId"]=json!(node.id);
         e["size"]=json!(node.size);e["base"]=json!(node);e["remote"]=json!(node);
-        e["baseHash"]=json!(digest);clean(&mut e);
+        if !note.directory&&!note.attachment {e["baseHash"]=json!(digest);}
+        clean(&mut e);
     }
     e["uncertain"]=json!(false);
     let map=e.as_object_mut().ok_or(Error::Storage)?;
@@ -754,3 +838,166 @@ pub(crate) fn bind_root(
     if !owner.load(Ordering::Acquire){return Err(Error::Unavailable);}
     tx.commit()?;changed(row)
 }
+
+// Receipt travels only to the original editor as a Markdown fragment, not
+// an arbitrary filesystem path or a renderer-origin resource credential.
+pub(crate) struct AttachmentInput {pub vault:String,pub id:String,pub revision:i64,pub name:String,pub bytes:Vec<u8>}
+fn safe_blob_file(path:&std::path::Path)->Result<std::fs::File,Error>{
+    let mut options=std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.custom_flags(0x00200000);
+    }
+    let handle=options.open(path).map_err(|_|Error::Storage)?;
+    let info=handle.metadata().map_err(|_|Error::Storage)?;
+    if !info.is_file()||info.file_type().is_symlink()||info.len()>25<<20{return Err(Error::Storage);}
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if info.nlink()!=1||info.mode()&0o022!=0{return Err(Error::Storage);}
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if info.file_attributes()&0x400!=0{return Err(Error::Storage);}
+    }
+    Ok(handle)
+}
+pub(crate) fn read_blob(directory:&std::path::Path,key:&str)->Result<Vec<u8>,Error>{
+    use std::io::Read;
+    if key.len()!=64||!key.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'a'..=b'f')){return Err(Error::Storage);}
+    let file=safe_blob_file(&directory.join(key))?;
+    let mut bytes=Vec::new();
+    file.take((25<<20)+1).read_to_end(&mut bytes).map_err(|_|Error::Storage)?;
+    if bytes.len()>25<<20||hex(Sha256::digest(&bytes))!=key{return Err(Error::Storage);}
+    Ok(bytes)
+}
+fn store_blob(directory:&std::path::Path,bytes:&[u8])->Result<String,Error>{
+    use std::io::Write;
+    if bytes.len()>25<<20{return Err(Error::Invalid);}
+    let key=hex(Sha256::digest(bytes));
+    let dest=directory.join(&key);
+    if std::fs::symlink_metadata(&dest).is_ok(){
+        read_blob(directory,&key)?;
+        return Ok(key);
+    }
+    let temporary=directory.join(format!(".blob-{}",make_note_id()?));
+    let operation=(||{
+        let mut options=std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+        }
+        let mut f=options.open(&temporary).map_err(|_|Error::Storage)?;
+        f.write_all(bytes).and_then(|_|f.sync_all()).map_err(|_|Error::Storage)?;
+        drop(f);
+        std::fs::rename(&temporary,&dest).map_err(|_|Error::Storage)?;
+        #[cfg(unix)]
+        std::fs::File::open(directory).and_then(|f|f.sync_all()).map_err(|_|Error::Storage)?;
+        Ok(key)
+    })();
+    if operation.is_err(){let _=std::fs::remove_file(&temporary);}
+    operation
+}
+fn detect_attachment(data:&[u8])->&'static str{
+    if data.starts_with(b"\x89PNG\r\n\x1a\n"){"image/png"}
+    else if data.starts_with(b"\xff\xd8\xff"){"image/jpeg"}
+    else if data.starts_with(b"GIF87a")||data.starts_with(b"GIF89a"){"image/gif"}
+    else if data.starts_with(b"RIFF")&&data.get(8..12)==Some(&b"WEBP"[..]){"image/webp"}
+    else if data.starts_with(b"BM"){"image/bmp"}
+    else if data.starts_with(b"%PDF-"){"application/pdf"}
+    else if data.starts_with(b"PK\x03\x04"){"application/zip"}
+    else if data.starts_with(b"OggS"){"application/ogg"}
+    else if std::str::from_utf8(data).is_ok()&&!data.iter().any(|x|*x<9||matches!(*x,11|14..=31)){
+        "text/plain; charset=utf-8"
+    }else{"application/octet-stream"}
+}
+fn escape_segment(name:&str)->String{
+    let mut result=String::new();
+    for b in name.bytes(){
+        if b.is_ascii_alphanumeric()||b"-_.~$&+:=@".contains(&b){result.push(char::from(b));}
+        else{result.push_str(&format!("%{b:02X}"));}
+    }
+    result
+}
+pub(crate) fn add_attachment(
+    db:&mut Connection,directory:&std::path::Path,input:AttachmentInput,now:i64,owner:&AtomicBool,
+)->Result<ResultValue,Error>{
+    if !owner.load(Ordering::Acquire){return Err(Error::Unavailable);}
+    let tx=db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let snap=Snapshot::read(&tx)?;
+    if !yes(&snap.config,"enabled"){return Err(Error::Disabled);}
+    let note=snap.entry(&input.vault,&input.id)?;
+    if input.revision!=number(note,"revision"){return Err(Error::Revision);}
+    if snap.removed(note)||yes(note,"directory")||yes(note,"attachment")||!valid_name(&input.name){return Err(Error::Invalid);}
+    let parent=text(note,"parentId");
+    let assets=snap.entries.values().find(|e|text(e,"vaultId")==input.vault&&text(e,"parentId")==parent&&
+        text(e,"name")=="assets"&&!yes(e,"deleted"));
+    let assets_id=match assets {
+        Some(e) if yes(e,"directory")=>text(e,"id").to_owned(),
+        Some(_)=>return Err(Error::Invalid),
+        None=>{
+            if !snap.unique(&input.vault,parent,"assets",""){return Err(Error::Invalid);}
+            let id=make_note_id()?;
+            if snap.entries.contains_key(&id){return Err(Error::Storage);}
+            let mut folder=json!({"id":id,"vaultId":input.vault,"parentId":parent,"name":"assets",
+                "directory":true,"attachment":false,"status":"pending","remoteId":"","deleted":false,"uncertain":false,
+                "type":"","size":0,"revision":0});
+            stamp(&mut folder,now)?;persist(&tx,&folder,"","")?;id
+        }
+    };
+    let key=store_blob(directory,&input.bytes)?;
+    let (stem,extension)=input.name.rfind('.').map(|i|(&input.name[..i],&input.name[i..])).unwrap_or((&input.name,""));
+    let id=make_note_id()?;
+    if id==assets_id||snap.entries.contains_key(&id){return Err(Error::Storage);}
+    let name=format!("{stem}-{}{extension}",&id[..8]);
+    if !valid_name(&name)||!snap.unique(&input.vault,&assets_id,&name,""){return Err(Error::Invalid);}
+    let kind=detect_attachment(&input.bytes);
+    let mut item=json!({"id":id,"vaultId":input.vault,"parentId":assets_id,"name":name,"directory":false,
+        "attachment":true,"blobKey":key,"type":kind,"size":input.bytes.len(),"status":"pending","remoteId":"",
+        "deleted":false,"uncertain":false,"revision":0});
+    stamp(&mut item,now)?;persist(&tx,&item,"","")?;
+    if !owner.load(Ordering::Acquire){return Err(Error::Unavailable);}
+    tx.commit()?;
+    let label=name.replace('[',"\\[").replace(']',"\\]");
+    let is_image=matches!(kind,"image/jpeg"|"image/png"|"image/gif"|"image/webp"|"image/bmp");
+    let markdown=format!("{}[{label}](assets/{})",if is_image{"!"}else{""},escape_segment(&name));
+    changed(json!({"entry":item,"relativePath":format!("assets/{name}"),"markdown":markdown}))
+}
+
+
+pub(crate) struct PendingVault {pub id:String,pub candidates:Vec<String>,pub unsupported:usize}
+pub(crate) fn pending_vaults(db:&Connection)->Result<Vec<PendingVault>,Error>{
+    let snap=Snapshot::read(db)?;
+    if !yes(&snap.config,"enabled"){return Err(Error::Disabled);}
+    let mut vaults=Vec::new();
+    for vault in snap.vaults.keys(){
+        let mut items=Vec::new();
+        let mut unsupported=0usize;
+        for e in snap.entries.values().filter(|e|text(e,"vaultId")==vault&&text(e,"status")=="pending"){
+            if snap.removed(e)&&(!yes(e,"deleted")||text(e,"remoteId").is_empty()){
+                // Preserve local-only trash and descendants whose
+                // parent's remote move already carries the subtree.
+                continue;
+            }
+            if yes(e,"uncertain")||e["intent"].is_object()||!text(e,"syncError").is_empty()&&text(e,"syncError")!="temporary"{
+                unsupported+=1;continue;
+            }
+            let depth=snap.ancestry(vault,text(e,"parentId")).map_or(128,|items|items.len());
+            items.push((depth,!yes(e,"directory"),text(e,"id").to_owned()));
+        }
+        items.sort();
+        vaults.push(PendingVault{id:vault.clone(),candidates:items.into_iter().map(|(_,_,id)|id).collect(),unsupported});
+    }
+    Ok(vaults)
+}
+

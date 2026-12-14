@@ -156,7 +156,7 @@ pub fn project(db:&Connection,account:&str,action:Action)->Result<Planned,Error>
     })
 }
 const LOCAL:&str="%Y-%m-%dT%H:%M:%S";
-fn local_zone()->Tz { iana_time_zone::get_timezone().ok().and_then(|z|z.parse().ok()).unwrap_or(chrono_tz::UTC) }
+fn local_zone()->Tz { super::native_calendar_clock::local_zone() }
 fn event_zone(raw:&Value)->Tz {
     if raw["showWithoutTime"].as_bool()!=Some(true){
         if let Some(z)=raw["timeZone"].as_str().and_then(|s|s.parse().ok()){return z;}

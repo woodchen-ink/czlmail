@@ -28,7 +28,7 @@ struct TokenToStore<'a> {
     refresh_token:&'a str,
     expiry:String,
 }
-fn stored_oauth(bytes:&[u8])->Result<OAuthToken,ProfileError> {
+pub(crate) fn stored_oauth(bytes:&[u8])->Result<OAuthToken,ProfileError> {
     let token:StoredToken=serde_json::from_slice(bytes).map_err(|_| ProfileError::Decode)?;
     if !token.token_type.is_empty() && !token.token_type.eq_ignore_ascii_case("Bearer") {
         return Err(ProfileError::Decode);
@@ -46,7 +46,7 @@ fn stored_oauth(bytes:&[u8])->Result<OAuthToken,ProfileError> {
 fn as_text(secret:&Secret)->Result<&str,ProfileError> {
     std::str::from_utf8(secret.bytes_for_platform()).map_err(|_| ProfileError::Decode)
 }
-fn encode_token(token:&OAuthToken)->Result<Vec<u8>,ProfileError> {
+pub(crate) fn encode_token(token:&OAuthToken)->Result<Vec<u8>,ProfileError> {
     let expiry=match token.expires_at {
         None=>"0001-01-01T00:00:00Z".to_owned(),
         Some(n)=>jiff::Timestamp::from_second(n).map_err(|_| ProfileError::Write)?.to_string(),
@@ -219,3 +219,50 @@ fn read_record(_: &str,_:&str)->Result<Option<Vec<u8>>,ProfileError> {Err(Profil
 fn write_record(_: &str,_:&str,_:&[u8])->Result<(),ProfileError> {Err(ProfileError::Credential)}
 #[cfg(not(any(target_os="linux",target_os="windows",target_os="macos")))]
 fn delete_record(_: &str,_:&str)->Result<(),ProfileError> {Err(ProfileError::Credential)}
+
+// Portable credential port installed only by an explicitly owned native
+// host. The default desktop path still uses the original system vault.
+pub(crate) trait MobileVault:Send+Sync {
+    fn get(&self,service:&str,key:&CredentialKey)->Result<Option<SavedCredential>,ProfileError>;
+    fn write_password(&self,service:&str,key:&CredentialKey,secret:&Secret)->Result<(),ProfileError>;
+    fn write_token(&self,service:&str,key:&CredentialKey,token:&OAuthToken)->Result<(),ProfileError>;
+    fn remove(&self,service:&str,key:&CredentialKey)->Result<(),ProfileError>;
+}
+#[derive(Clone,Default)]
+pub(crate) enum SessionVault {
+    #[default]
+    Desktop,
+    Mobile(std::sync::Arc<dyn MobileVault>),
+}
+impl SessionVault {
+    pub(crate) fn write_password(&self,service:&str,key:&CredentialKey,secret:&Secret)->Result<(),ProfileError>{
+        if !matches!(key,CredentialKey::Password(_)){return Err(ProfileError::Credential);}
+        match self {
+            Self::Desktop=>DesktopKeyring.write_password(service,key,secret),
+            Self::Mobile(port)=>port.write_password(service,key,secret),
+        }
+    }
+    pub(crate) fn write_rotation(&self,service:&str,key:&CredentialKey,token:&OAuthToken)->Result<(),ProfileError>{
+        if !matches!(key,CredentialKey::OAuth(_)){return Err(ProfileError::Credential);}
+        match self {
+            Self::Desktop=>DesktopKeyring.write_rotation(service,key,token),
+            Self::Mobile(port)=>port.write_token(service,key,token),
+        }
+    }
+}
+impl SystemKeyring for SessionVault {
+    type Secret=SavedCredential;
+    fn get(&mut self,service:&str,key:&CredentialKey)->Result<Option<SavedCredential>,ProfileError>{
+        match self{Self::Desktop=>DesktopKeyring.get(service,key),Self::Mobile(port)=>port.get(service,key)}
+    }
+    fn put(&mut self,service:&str,key:&CredentialKey,item:&SavedCredential)->Result<(),ProfileError>{
+        match item{
+            SavedCredential::Password(secret)=>self.write_password(service,key,secret),
+            SavedCredential::OAuth(token)=>self.write_rotation(service,key,token),
+        }
+    }
+    fn remove_if_present(&mut self,service:&str,key:&CredentialKey)->Result<(),ProfileError>{
+        match self{Self::Desktop=>DesktopKeyring.remove_if_present(service,key),Self::Mobile(port)=>port.remove(service,key)}
+    }
+}
+

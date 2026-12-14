@@ -106,6 +106,15 @@ impl PushLoop {
         self.delay_ms=self.delay_ms.saturating_mul(2).min(LIMIT_MS);
         Ok(next)
     }
+    pub fn wake(&mut self,generation:u64)->Result<(),PushError>{
+        self.check(generation)?;
+        // Do not recycle serials; late events from the closed stream must
+        // never match the new same-generation subscription.
+        self.phase=Phase::NeedCatchUp;
+        self.first=false;
+        self.delay_ms=INITIAL_MS;
+        Ok(())
+    }
     pub fn retire(&mut self) { self.phase=Phase::Retired; }
 }
 
