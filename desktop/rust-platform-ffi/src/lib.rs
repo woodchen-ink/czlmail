@@ -1,0 +1,20 @@
+//! CZL Mail 只能经 FFI 调用的系统接口。
+//!
+//! 内核 (`czlmail-core`) 禁用 unsafe; 确实没有安全封装可用的系统调用集中在这里,
+//! 对外只暴露安全的函数与类型。每个 unsafe 块都写明它依赖的前提。
+//!
+//! - Windows 拼写检查 API (COM, 固定在一条系统线程上调用): [`spell`]
+//! - Windows 按进程号等待进程退出: [`process`]
+//! - macOS LaunchServices (默认邮件 / 日历应用): [`launch_services`]
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub mod spell;
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub mod process;
+
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+pub mod launch_services;
