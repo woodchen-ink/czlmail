@@ -18,6 +18,7 @@ mod gojson;
 pub mod imgcache;
 pub mod jmap;
 pub mod keychain;
+pub mod notes;
 pub mod paths;
 pub mod safehttp;
 pub mod smime;
