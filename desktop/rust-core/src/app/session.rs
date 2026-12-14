@@ -46,6 +46,11 @@ const STATUS_READY_WAIT: Duration = Duration::from_secs(15);
 
 fn get_session_status(a: &App) -> SessionStatus {
     a.wait_ready(STATUS_READY_WAIT);
+    // 界面第一次问会话状态 = 前端脚本跑起来了; 与 `startup done` / `dom ready` 一起看启动慢在哪一段。
+    static FIRST_STATUS: std::sync::Once = std::sync::Once::new();
+    FIRST_STATUS.call_once(|| {
+        tracing::info!(since_start = ?crate::launch::since_start(), "frontend asked session status");
+    });
     let st = a.read_state();
     let si = &st.primary;
     SessionStatus {
