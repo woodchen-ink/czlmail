@@ -1,0 +1,48 @@
+:root {
+  color-scheme: light dark;
+  --surface: #fff;
+  --panel: #f7f8fa;
+  --ink: #1d2530;
+  --muted: #576476;
+  --rule: #e5e8ed;
+  --accent: #185eb8;
+  --active: #e7f1ff;
+  font: 14px/1.5 system-ui, sans-serif;
+  color: var(--ink);
+  background: var(--surface);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --surface: #16191f;
+    --panel: #1b1f27;
+    --ink: #edf1f7;
+    --muted: #abb6c8;
+    --rule: #313844;
+    --accent: #99c5ff;
+    --active: #213b5d;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; display: grid; grid-template-rows: auto 1fr; height: 100vh; }
+header { display: flex; gap: 20px; padding: 14px 18px; border-bottom: 1px solid var(--rule); }
+span, small, h2, p { color: var(--muted); }
+.layout { display: grid; grid-template-columns: clamp(120px, 23%, 210px) 1fr; min-height: 0; }
+nav, main { overflow: auto; min-width: 0; }
+nav { background: var(--panel); padding: 0 10px; border-right: 1px solid var(--rule); }
+main { padding: 18px 24px; }
+h1 { margin: 0; font-size: 19px; }
+h2 { font-size: 12px; margin: 18px 8px 6px; }
+button { display: block; background: transparent; border: 0; border-radius: 6px; text-align: left; padding: 7px 10px; width: 100%; font: inherit; color: inherit; cursor: pointer; }
+button:hover, button[aria-pressed="true"] { background: var(--active); color: var(--accent); }
+button:focus-visible { outline: 2px solid var(--accent); }
+ol { margin: 0; padding: 0; list-style: none; }
+li { border-top: 1px solid var(--rule); padding: 14px 0; overflow-wrap: anywhere; }
+p { margin: 4px 0 8px; }
+#reader h2 { color: var(--ink); font-size: 18px; margin: 14px 0 4px; overflow-wrap: anywhere; }
+#body { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); padding: 16px 0; }
+#paging:not([hidden]) { display: flex; justify-content: space-between; gap: 10px; }
+#paging button, #back { color: var(--accent); width: auto; border: 1px solid var(--rule); }
+#paging button:disabled { color: var(--muted); cursor: default; opacity: .6; }
+li button { font-weight: 600; margin-left: -8px; overflow-wrap: anywhere; }
+
+#attachments { display: block; white-space: pre-wrap; overflow-wrap: anywhere; }
