@@ -16,6 +16,68 @@ export type Detail = Omit<Header, "receivedAt"> & {
   sender: string; bodyFetched: boolean; bodyText: string; attachments: Attachment[];
 };
 export type Account = { id: string; name: string };
+export type MailboxRow = { id: string; label: string; depth: number; count: number; countKind: "drafts" | "unread" };
+type Mailbox = {
+  id: string; parentId: string; name: string; kind: string; totalEmails: number; unreadEmails: number;
+};
+// Match the legacy role priority and Simplified Chinese names in this
+// isolated Chinese page. Do not import the legacy tree's live actions.
+const ROLES = ["inbox", "drafts", "scheduled", "sent", "archive", "junk", "trash"] as const;
+const LABELS = ["收件箱", "草稿", "已计划", "已发送", "归档", "垃圾邮件", "已删除"] as const;
+const legacyNames = new Intl.Collator("zh-CN");
+
+function mailbox(value: unknown): Mailbox {
+  if (!value || typeof value !== "object") throw new Error("1003 invalid offline folder");
+  const v = value as Partial<Mailbox>;
+  const { id, parentId, name, kind, totalEmails, unreadEmails } = v;
+  if (typeof id !== "string" || !id.trim() || typeof parentId !== "string" ||
+      typeof name !== "string" || typeof kind !== "string" ||
+      typeof totalEmails !== "number" || !Number.isSafeInteger(totalEmails) || totalEmails < 0 ||
+      typeof unreadEmails !== "number" || !Number.isSafeInteger(unreadEmails) || unreadEmails < 0) {
+    throw new Error("1003 invalid offline folder");
+  }
+  return { id, parentId, name, kind, totalEmails, unreadEmails };
+}
+
+export function orderOfflineMailboxes(value: unknown): MailboxRow[] {
+  const nodes = new Map<string, Mailbox>();
+  for (const raw of list<unknown>(value)) {
+    const item = mailbox(raw);
+    if (nodes.has(item.id)) throw new Error("1003 duplicate offline folder");
+    nodes.set(item.id, item);
+  }
+  const byParent = new Map<string, Mailbox[]>();
+  for (const item of nodes.values()) {
+    // As in the legacy tree, a missing/unsubscribed parent promotes the child.
+    const parent = nodes.has(item.parentId) ? item.parentId : "";
+    let siblings = byParent.get(parent);
+    if (!siblings) byParent.set(parent, siblings = []);
+    siblings.push(item);
+  }
+  const order = (kind: string) => {
+    const index = ROLES.findIndex(role => role === kind);
+    return index < 0 ? ROLES.length : index;
+  };
+  for (const siblings of byParent.values()) {
+    siblings.sort((a, b) => order(a.kind) - order(b.kind) || legacyNames.compare(a.name, b.name));
+  }
+  const rows: MailboxRow[] = [];
+  const pending = [...(byParent.get("") ?? [])].reverse().map(item => ({item, depth:0}));
+  // Iterative traversal. Parent cycles have no root and are not rendered,
+  // preventing corrupt snapshots from manufacturing a navigable hierarchy.
+  while (pending.length) {
+    const {item, depth} = pending.pop()!;
+    const drafts = item.kind === "drafts";
+    rows.push({
+      id: item.id, depth, label: LABELS[order(item.kind)] ?? item.name,
+      count: drafts ? item.totalEmails : item.unreadEmails, countKind: drafts ? "drafts" : "unread",
+    });
+    const children = byParent.get(item.id) ?? [];
+    for (let i = children.length - 1; i >= 0; i--) pending.push({item: children[i], depth: depth + 1});
+  }
+  return rows;
+}
+
 export const PAGE = 25;
 const MAX_OFFSET = 10_000;
 
@@ -63,8 +125,8 @@ export function createOfflineReader(invoke: Invoke) {
     async accounts() {
       return list<Account>(await call("ListAccounts"));
     },
-    async mailboxes<T>(account: string) {
-      return list<T>(await call("ListMailboxes", account));
+    async mailboxes(account: string) {
+      return orderOfflineMailboxes(await call("ListMailboxes", account));
     },
     async page(folder: Folder | null, offset: number) {
       if (!Number.isSafeInteger(offset) || offset < 0 || offset > MAX_OFFSET || offset % PAGE !== 0) {

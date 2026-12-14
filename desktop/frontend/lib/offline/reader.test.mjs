@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createOfflineReader } from "./reader.ts";
+import { createOfflineReader, orderOfflineMailboxes } from "./reader.ts";
 
 test("only isolated fixture handshake and account-scoped folder/reader requests", async () => {
   const c = {accountId:"c",id:"1",threadId:"t",subject:"a",preview:"cache",receivedAt:"2026-01-01"};
@@ -8,7 +8,7 @@ test("only isolated fixture handshake and account-scoped folder/reader requests"
   const seen = [];
   const replies = {
     OfflineFixtureStatus:{mode:"synthetic-read-only"}, ListAccounts:[{id:"c",name:"Demo"}],
-    ListMailboxes:[{id:"in"}], ListEmails:[c], ListUnified:[c,s],
+    ListMailboxes:[{id:"in",parentId:"",kind:"inbox",name:"INBOX",totalEmails:3,unreadEmails:2}], ListEmails:[c], ListUnified:[c,s],
     GetOfflineEmail:{...c,sender:"Demo",attachments:[],bodyFetched:false,bodyText:"",bodyHtml:"<img>",attachmentHandle:"ignored"},
     ThreadEmails:[c,s,{...c,id:"2",threadId:"other"}],
   };
@@ -118,4 +118,29 @@ test("search stays in selected folder or unified inbox, never a general request"
   await assert.rejects(reader.search(null,"字".repeat(129)),/1003/);
   reader.close();
   await assert.rejects(reader.search(null,"invoice"),/1001/);
+});
+
+test("offline tree retains legacy role order, hierarchy, labels and badge policy", () => {
+  const node = (id, name, extra = {}) =>
+    ({id, name, parentId:"", kind:"", totalEmails:9, unreadEmails:2, ...extra});
+  const orphan = node("orphan","B", {parentId:"not-subscribed"});
+  assert.deepEqual(orderOfflineMailboxes([
+    orphan,
+    node("draft","Server drafts", {kind:"drafts",totalEmails:7,unreadEmails:0}),
+    node("sent","Sent", {kind:"sent"}),
+    node("root","A"),
+    node("child","Child", {parentId:"root",unreadEmails:0}),
+    node("in","Server Inbox", {kind:"inbox"}),
+    node("cycle","Cycle", {parentId:"cycle"}),
+  ]),[
+    {id:"in",label:"收件箱",depth:0,count:2,countKind:"unread"},
+    {id:"draft",label:"草稿",depth:0,count:7,countKind:"drafts"},
+    {id:"sent",label:"已发送",depth:0,count:2,countKind:"unread"},
+    {id:"root",label:"A",depth:0,count:2,countKind:"unread"},
+    {id:"child",label:"Child",depth:1,count:0,countKind:"unread"},
+    {id:"orphan",label:"B",depth:0,count:2,countKind:"unread"},
+  ]);
+  assert.throws(() => orderOfflineMailboxes([orphan,orphan]),/duplicate/);
+  assert.throws(() => orderOfflineMailboxes([node("a","A",{unreadEmails:-1})]),/invalid/);
+  assert.deepEqual(orderOfflineMailboxes(null),[]);
 });

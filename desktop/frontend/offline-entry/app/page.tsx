@@ -4,12 +4,11 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   createOfflineReader, PAGE,
-  type Account, type Detail, type Folder, type Header, type Invoke,
+  type Account, type Detail, type Folder, type Header, type Invoke, type MailboxRow,
 } from "@/lib/offline/reader";
 
 type Reader = ReturnType<typeof createOfflineReader>;
-type OfflineFolder = { id: string; name: string };
-type Group = { account: Account; folders: OfflineFolder[] };
+type Group = { account: Account; folders: MailboxRow[] };
 
 function injectedTransport() {
   // A dedicated native-host injection only. Do not probe Go, Capacitor,
@@ -48,7 +47,7 @@ export default function OfflinePage() {
       await next.ready();
       const accounts = await next.accounts();
       const result = await Promise.all(accounts.map(async (account) => ({
-        account, folders: await next.mailboxes<OfflineFolder>(account.id),
+        account, folders: await next.mailboxes(account.id),
       })));
       if (stale) return;
       setGroups(result);
@@ -96,10 +95,15 @@ function OfflineMailbox({ reader, groups }: { reader: Reader; groups: Group[] })
         {groups.map(({ account, folders }) => <section key={account.id} className="py-2">
           <h2 className="px-2 text-sm font-medium">{account.name}</h2>
           <ul>{folders.map((item) => <li key={item.id}>
-            <Button variant="ghost"
+            <Button variant="ghost" className="max-w-full"
               aria-pressed={folder?.accountId === account.id && folder.id === item.id}
               onClick={() => navigate({ accountId: account.id, id: item.id }, 0)}>
-              {item.name}
+              <span aria-hidden>{ "　".repeat(Math.min(item.depth, 6)) }</span>
+              <span className="truncate">{item.label}</span>
+              {item.count > 0 && <span className="tabular-nums text-muted-foreground"
+                aria-label={item.countKind === "drafts" ? \`草稿 ${item.count} 封\` : \`未读 ${item.count} 封\`}>
+                {item.count}
+              </span>}
             </Button>
           </li>)}</ul>
         </section>)}
