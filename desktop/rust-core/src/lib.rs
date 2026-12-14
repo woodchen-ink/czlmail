@@ -8,6 +8,7 @@ mod app;
 mod error;
 mod events;
 pub mod paths;
+pub mod store;
 
 pub use app::{App, AppOptions};
 pub use error::{AppError, AppResult};

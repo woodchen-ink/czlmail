@@ -1,0 +1,196 @@
+//! 本地缓存层: 邮件、日历、通讯录、文件的元数据全部落 SQLite, 由同步器按 JMAP 的
+//! state token 增量维护。库文件与 Go 版共用同一份 (`cache.db`, schema 15), 升级后直接沿用。
+//!
+//! 两组连接。SQLite 的写入是全库串行的, 写与事务走唯一的写连接排队, 不让并发写撞上
+//! `SQLITE_BUSY`。事务外的查询走只读连接: WAL 下读不等写, 同步落一大批邮件时列表、
+//! 正文照样立刻查得到。新写的查询照此区分: 事务外用 [`Store::read`], 其余用 [`Store::write`]。
+//!
+//! 接口是同步的 (rusqlite)。异步代码里调用要放进 `tokio::task::spawn_blocking`。
+
+mod error;
+mod migrate;
+
+use std::{
+    path::Path,
+    sync::{
+        Mutex, MutexGuard,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Duration,
+};
+
+use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
+
+pub use error::{StoreError, StoreResult};
+
+/// 只读连接数。界面一次并发的查询不多 (列表、正文、一屏头像), 每条连接各占一份页缓存。
+const READ_CONNECTIONS: usize = 4;
+const BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
+
+pub struct Store {
+    writer: Mutex<Connection>,
+    readers: Vec<Mutex<Connection>>,
+    next_reader: AtomicUsize,
+}
+
+impl Store {
+    /// 打开或创建数据库并把 schema 升到当前版本。
+    pub fn open(path: &Path) -> StoreResult<Self> {
+        let mut writer = Connection::open(path).map_err(StoreError::open)?;
+        // - WAL: 读写不互相阻塞
+        // - synchronous=NORMAL: WAL 下的推荐档位, 崩溃最多丢最后一个事务, 缓存可从服务端重新拉取
+        // - foreign_keys: SQLite 默认关闭外键约束
+        writer
+            .busy_timeout(BUSY_TIMEOUT)
+            .map_err(StoreError::open)?;
+        writer
+            .pragma_update(None, "journal_mode", "WAL")
+            .map_err(StoreError::open)?;
+        writer
+            .pragma_update(None, "synchronous", "NORMAL")
+            .map_err(StoreError::open)?;
+        writer
+            .pragma_update(None, "foreign_keys", true)
+            .map_err(StoreError::open)?;
+        migrate::run(&mut writer)?;
+
+        // 迁移完成后再开读连接, 读连接上看到的总是最新 schema。
+        let mut readers = Vec::with_capacity(READ_CONNECTIONS);
+        for _ in 0..READ_CONNECTIONS {
+            let reader = Connection::open_with_flags(
+                path,
+                OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+            )
+            .map_err(StoreError::open)?;
+            reader
+                .busy_timeout(BUSY_TIMEOUT)
+                .map_err(StoreError::open)?;
+            reader
+                .pragma_update(None, "query_only", true)
+                .map_err(StoreError::open)?;
+            readers.push(Mutex::new(reader));
+        }
+        Ok(Self {
+            writer: Mutex::new(writer),
+            readers,
+            next_reader: AtomicUsize::new(0),
+        })
+    }
+
+    /// 事务外的查询, 走只读连接, 不等正在进行的写事务。
+    pub fn read<T>(&self, query: impl FnOnce(&Connection) -> StoreResult<T>) -> StoreResult<T> {
+        query(&self.reader())
+    }
+
+    /// 在一个写事务里执行, `work` 返回错误时回滚。state token 与数据必须在同一次调用里提交。
+    pub fn write<T>(
+        &self,
+        work: impl FnOnce(&Transaction<'_>) -> StoreResult<T>,
+    ) -> StoreResult<T> {
+        let mut writer = lock(&self.writer);
+        let tx = writer
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(StoreError::transaction)?;
+        let value = work(&tx)?;
+        tx.commit().map_err(StoreError::transaction)?;
+        Ok(value)
+    }
+
+    /// 先找一条空闲的只读连接, 都在忙时轮流排队。
+    fn reader(&self) -> MutexGuard<'_, Connection> {
+        let start = self.next_reader.fetch_add(1, Ordering::Relaxed);
+        let count = self.readers.len();
+        for offset in 0..count {
+            if let Ok(guard) = self.readers[(start + offset) % count].try_lock() {
+                return guard;
+            }
+        }
+        lock(&self.readers[start % count])
+    }
+}
+
+/// 持锁线程 panic 后连接本身仍然可用 (未提交的事务已随 `Transaction` 析构回滚),
+/// 所以中毒的锁照常取用, 不让一次 panic 把整个缓存层变成不可用。
+fn lock(connection: &Mutex<Connection>) -> MutexGuard<'_, Connection> {
+    connection
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+#[cfg(test)]
+pub(crate) mod testing {
+    use super::Store;
+
+    /// 临时目录里的空库; 目录随返回值一起删除。
+    pub(crate) fn open() -> (Store, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("cache.db")).unwrap();
+        (store, dir)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rusqlite::params;
+
+    use super::{StoreError, testing};
+
+    #[test]
+    fn migrates_to_the_current_schema() {
+        let (store, _dir) = testing::open();
+        let version: i64 = store
+            .read(|db| {
+                db.query_row("PRAGMA user_version", [], |r| r.get(0))
+                    .map_err(StoreError::query)
+            })
+            .unwrap();
+        assert_eq!(version, super::migrate::SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn readers_see_committed_writes_and_refuse_to_write() {
+        let (store, _dir) = testing::open();
+        store
+            .write(|tx| {
+                tx.execute(
+                    "INSERT INTO accounts (id, name, updated_at) VALUES (?1, ?2, 0)",
+                    params!["a", "One"],
+                )
+                .map_err(StoreError::query)
+            })
+            .unwrap();
+        let name: String = store
+            .read(|db| {
+                db.query_row("SELECT name FROM accounts WHERE id='a'", [], |r| r.get(0))
+                    .map_err(StoreError::query)
+            })
+            .unwrap();
+        assert_eq!(name, "One");
+        let refused = store.read(|db| {
+            db.execute("DELETE FROM accounts", [])
+                .map_err(StoreError::query)
+        });
+        assert_eq!(refused.unwrap_err().code(), 1003);
+    }
+
+    #[test]
+    fn failed_write_rolls_back() {
+        let (store, _dir) = testing::open();
+        let outcome: Result<(), _> = store.write(|tx| {
+            tx.execute(
+                "INSERT INTO accounts (id, name, updated_at) VALUES ('a', 'One', 0)",
+                [],
+            )
+            .map_err(StoreError::query)?;
+            Err(StoreError::NotFound)
+        });
+        assert!(outcome.is_err());
+        let count: i64 = store
+            .read(|db| {
+                db.query_row("SELECT COUNT(*) FROM accounts", [], |r| r.get(0))
+                    .map_err(StoreError::query)
+            })
+            .unwrap();
+        assert_eq!(count, 0);
+    }
+}
