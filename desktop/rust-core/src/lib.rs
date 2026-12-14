@@ -10,6 +10,7 @@ pub mod avatar;
 mod error;
 mod events;
 pub mod imgcache;
+pub mod jmap;
 pub mod paths;
 pub mod safehttp;
 pub mod store;
