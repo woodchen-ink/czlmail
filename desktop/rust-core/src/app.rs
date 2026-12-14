@@ -34,6 +34,10 @@
 
 mod account_looks;
 mod account_order;
+mod ai;
+mod ai_mcp;
+mod ai_mcp_server;
+mod ai_stream;
 mod args;
 mod attachment;
 mod attachment_local;
@@ -47,6 +51,7 @@ mod filters;
 mod filters_api;
 pub mod hooks;
 mod image_cache;
+mod integration;
 mod local_paths;
 mod mail_actions;
 mod mail_body;
@@ -63,6 +68,8 @@ mod notes_journal;
 mod open_requests;
 mod own_addresses;
 mod pim_local;
+mod purge_api;
+mod push_relay;
 mod reminders;
 mod search_scope;
 mod session;
@@ -76,14 +83,17 @@ mod signin_manage;
 mod signin_runtime;
 mod smart_folders;
 mod smime_api;
+mod spell_api;
 mod state;
 mod sync_events;
 mod system;
 mod templates;
+mod tray;
 mod trust;
 mod unified;
 mod unread;
 mod unread_folders;
+mod update_api;
 
 #[cfg(test)]
 mod coverage;
@@ -109,7 +119,7 @@ use crate::{
 };
 
 pub(crate) use args::Args;
-pub use hooks::{LocaleCatalog, SOURCE_LOCALE, SourceLocale};
+pub use hooks::{LocaleCatalog, SOURCE_LOCALE};
 pub(crate) use state::State;
 
 pub struct AppOptions {
@@ -126,14 +136,14 @@ pub struct AppOptions {
 }
 
 impl AppOptions {
-    /// 正式运行的选项: 本程序的密钥库服务名, 词典先只有源语言 (词典模块接入后换掉)。
+    /// 正式运行的选项: 本程序的密钥库服务名, 随程序编进来的词典。
     pub fn new(data_dir: PathBuf, version: String, events: Arc<dyn EventSink>) -> Self {
         Self {
             data_dir,
             version,
             events,
             keychain: Keychain::app(),
-            locales: Arc::new(SourceLocale),
+            locales: Arc::new(tray::EmbeddedLocales),
         }
     }
 }
@@ -163,6 +173,12 @@ pub struct App {
     pub(crate) mail: mail_server::MailState,
     /// 会话侧的进程内状态 (通知、打开请求、自己的地址、授权流程), 见 `signin_runtime`。
     pub(crate) sessions: signin_runtime::Runtime,
+    pub(crate) ai: ai::AiState,
+    pub(crate) mcp: ai_mcp::McpState,
+    pub(crate) update: update_api::UpdateState,
+    pub(crate) desktop: tray::Desktop,
+    pub(crate) integration_state: integration::IntegrationState,
+    pub(crate) push: push_relay::PushState,
 }
 
 impl App {
@@ -185,6 +201,12 @@ impl App {
             compose: compose::ComposeState::default(),
             mail: mail_server::MailState::default(),
             sessions: signin_runtime::Runtime::default(),
+            ai: ai::AiState::default(),
+            mcp: ai_mcp::McpState::default(),
+            update: update_api::UpdateState::default(),
+            desktop: tray::Desktop::default(),
+            integration_state: integration::IntegrationState::default(),
+            push: push_relay::PushState::default(),
         })
     }
 
@@ -250,6 +272,15 @@ impl App {
             return Some(result);
         }
         if let Some(result) = signin::dispatch(self, method, args).await {
+            return Some(result);
+        }
+        if let Some(result) = ai::dispatch(self, method, args).await {
+            return Some(result);
+        }
+        if let Some(result) = ai_mcp::dispatch(self, method, args).await {
+            return Some(result);
+        }
+        if let Some(result) = update_api::dispatch(self, method, args).await {
             return Some(result);
         }
         None
@@ -327,6 +358,11 @@ fn local_method(name: &str) -> Option<LocalMethod> {
         .or_else(|| notes_journal::method(name))
         .or_else(|| notes_files::method(name))
         .or_else(|| compose::method(name))
+        .or_else(|| ai::method(name))
+        .or_else(|| update_api::method(name))
+        .or_else(|| integration::method(name))
+        .or_else(|| spell_api::method(name))
+        .or_else(|| purge_api::method(name))
 }
 
 /// 已经接入的全部方法名 (测试列出 Go 方法的覆盖情况用)。
@@ -348,4 +384,7 @@ pub(crate) fn implemented(name: &str) -> bool {
         || mail_directory::ASYNC_METHODS.contains(&name)
         || filters_api::ASYNC_METHODS.contains(&name)
         || signin::ASYNC_METHODS.contains(&name)
+        || ai::ASYNC_METHODS.contains(&name)
+        || ai_mcp::ASYNC_METHODS.contains(&name)
+        || update_api::ASYNC_METHODS.contains(&name)
 }

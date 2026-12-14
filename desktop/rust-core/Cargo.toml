@@ -10,6 +10,8 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+axum = { version = "0.8.9", default-features = false, features = ["tokio", "http1"] }
+rmcp = { version = "3.14.0", default-features = false, features = ["client", "server", "transport-io", "transport-streamable-http-client-reqwest", "transport-streamable-http-server"] }
 percent-encoding = "2.3.2"
 zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 unicode-normalization = "0.1.26"
@@ -54,7 +56,6 @@ tokio = { version = "1.54.2", features = ["rt-multi-thread", "sync", "time", "ma
 tracing = "0.1.44"
 url = "2.5.9"
 png = { version = "0.18.1", default-features = false }
-rmcp = { version = "3.14.0", default-features = false, features = ["client", "server", "transport-io", "transport-streamable-http-client-reqwest"] }
 czlmail-platform-ffi = { version = "0.0.0", path = "../rust-platform-ffi" }
 mime_guess = { version = "2.0.5", default-features = false }
 

@@ -9,7 +9,7 @@ use std::{
 
 use serde_json::Value;
 
-use super::{App, AppOptions, SourceLocale, state::SignIn};
+use super::{App, AppOptions, hooks::SourceLocale, state::SignIn};
 use crate::{
     EventSink,
     config::Config,
@@ -42,6 +42,17 @@ impl Recorder {
             .unwrap_or_else(PoisonError::into_inner)
             .iter()
             .map(|(n, _)| n.clone())
+            .collect()
+    }
+
+    /// 某个事件每次发出时的参数, 按发出顺序。
+    pub(crate) fn payloads(&self, name: &str) -> Vec<Vec<Value>> {
+        self.events
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .filter(|(n, _)| n == name)
+            .map(|(_, args)| args.clone())
             .collect()
     }
 
