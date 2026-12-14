@@ -202,8 +202,9 @@ impl Client {
             &HashMap::from([("accountId", account_id)]),
         );
         let http = self.http();
+        // 不用带读超时的客户端: 请求体发完之前收不到响应头, 读超时会把慢网上的大附件掐断。
         let builder = http
-            .client
+            .stream
             .post(target)
             .header(CONTENT_TYPE, content_type)
             .body(body.into());
@@ -289,6 +290,40 @@ mod tests {
             assert_eq!(up.blob_id, "B1");
             assert_eq!(s.path, "/upload/a%201/");
         }
+    }
+
+    // 上传不受 API 的读超时限制: 发请求体加服务器处理比读超时久也照样成功 (慢网上传大附件);
+    // 对照: 同样慢的下载响应头仍按读超时报错。
+    #[tokio::test]
+    async fn test_upload_not_cut_by_read_timeout() {
+        let slow = || async {
+            tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+            (
+                [("content-type", "application/json")],
+                r#"{"accountId":"a","blobId":"B1","type":"application/octet-stream","size":1}"#,
+            )
+        };
+        let app = Router::new()
+            .route("/up/{account}", axum::routing::post(slow))
+            .route("/d/{blob}", get(slow));
+        let base = serve(app).await;
+        let mut session = test_session(
+            "",
+            &format!("{base}/up/{{accountId}}"),
+            &format!("{base}/d/{{blobId}}"),
+            "",
+            4,
+        );
+        session.set_max_size_upload_for_test(100);
+        let c = Client::with_session_for_test_timeout(
+            Arc::new(TestAuth::default()),
+            session,
+            Limiter::new(),
+            std::time::Duration::from_millis(150),
+        );
+        let up = c.upload("a", "", vec![0u8; 1], Some(1)).await.unwrap();
+        assert_eq!(up.blob_id, "B1");
+        assert!(c.download_bytes("a", "B1", 1024).await.is_err());
     }
 
     // 已知大小超过会话的 maxSizeUpload 时不发请求。
