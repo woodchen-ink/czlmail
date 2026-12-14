@@ -5,9 +5,12 @@
 //! 桌面端由 `src-tauri` 装进 Tauri, 移动端由各自的原生壳装载。
 
 mod app;
+pub mod avatar;
 mod error;
 mod events;
+pub mod imgcache;
 pub mod paths;
+pub mod safehttp;
 pub mod store;
 
 pub use app::{App, AppOptions};
