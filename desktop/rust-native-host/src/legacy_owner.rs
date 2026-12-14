@@ -8,6 +8,8 @@ pub enum ProfileUse {
     MigratedPrivateCopy(CachePolicy), InstalledProfile(CachePolicy),
     #[cfg(target_os="android")]
     InstalledAndroid(super::mobile_host::AndroidProfile),
+    #[cfg(target_os="ios")]
+    InstalledIos(super::mobile_host::IosProfile),
 }
 #[derive(Clone,Copy,Debug)]
 pub enum LockFailure { ProfilePath, AlreadyRunning, Unavailable, HandoffMissing }
@@ -15,6 +17,7 @@ pub struct LegacyOwner { _guard:Guard,active:Arc<AtomicBool> }
 enum Guard {
     PrivateCopy,
     #[cfg(target_os="android")] Android,
+    #[cfg(target_os="ios")] Ios,
     #[cfg(target_os="linux")] Linux(linux::LinuxOwner),
     #[cfg(target_os="macos")] Mac(std::fs::File),
 }
@@ -42,6 +45,14 @@ impl LegacyOwner {
                     return Err(LockFailure::ProfilePath);
                 }
                 Ok((Self{_guard:Guard::Android,active:profile.lease},CachePolicy::ExistingV15))
+            }
+            #[cfg(target_os="ios")]
+            ProfileUse::InstalledIos(profile)=>{
+                if profile.root.as_path()!=root||std::fs::canonicalize(root).ok().as_deref()!=Some(root)||
+                    root.file_name().and_then(|s|s.to_str())!=Some(namespace.directory_name()) {
+                    return Err(LockFailure::ProfilePath);
+                }
+                Ok((Self{_guard:Guard::Ios,active:profile.lease},CachePolicy::ExistingV15))
             }
             ProfileUse::InstalledProfile(policy)=>{
                 // Installed data is never created/migrated by this candidate.

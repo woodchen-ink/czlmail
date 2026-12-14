@@ -496,3 +496,27 @@ impl AndroidDocuments {
         Some(AndroidDocument{epoch,digest,lease:doc.lease.clone()})
     }
 }
+
+#[cfg(target_os="ios")]
+pub(crate) struct IosProfile {
+    pub(super) root:PathBuf,
+    pub(super) lease:std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+#[cfg(target_os="ios")]
+impl IosProfile {
+    /// Must only come from the signed native candidate shell (same app UID
+    /// and a confirmed Rust-only process). There is no renderer constructor.
+    pub(crate) fn original_candidate(
+        namespace:&czlmail_core::profile_session::ProfileNamespace,
+        lease:std::sync::Arc<std::sync::atomic::AtomicBool>,
+    )->Result<Self,MobileError>{
+        if !lease.load(Ordering::Acquire){return Err(MobileError::Setup);}
+        let home=std::env::var_os("HOME").map(PathBuf::from).ok_or(MobileError::Setup)?;
+        let home=std::fs::canonicalize(home).map_err(|_|MobileError::Setup)?;
+        if !home.is_absolute(){return Err(MobileError::Setup);}
+        let expected=home.join("Library").join("Application Support").join(namespace.directory_name());
+        let root=std::fs::canonicalize(&expected).map_err(|_|MobileError::Setup)?;
+        if root!=expected||!root.starts_with(home)||!root.is_dir(){return Err(MobileError::Setup);}
+        Ok(Self{root,lease})
+    }
+}

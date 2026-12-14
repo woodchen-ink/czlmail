@@ -50,3 +50,14 @@ mod mobile_host;
 #[cfg(all(target_os = "android", feature = "android-candidate-ffi"))]
 #[allow(unsafe_code)]
 mod mobile_android_ffi;
+
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+mod original_apple;
+
+#[cfg(all(any(target_os = "macos", target_os = "ios"), feature = "apple-candidate-ffi"))]
+#[allow(unsafe_code)]
+mod original_apple_ffi;
+
+#[cfg(all(target_os="macos",feature="original-tauri",feature="apple-candidate-ffi"))]
+#[allow(unsafe_code)]
+mod original_apple_tauri;

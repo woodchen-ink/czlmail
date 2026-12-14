@@ -8,6 +8,7 @@ description = "Owned native mail service for the CZLMail Rust migration"
 
 [features]
 android-candidate-ffi = []
+apple-candidate-ffi = []
 original-tauri = ["dep:tauri"]
 
 [dependencies]

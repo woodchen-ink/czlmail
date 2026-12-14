@@ -10,6 +10,8 @@ use std::sync::{Arc,Mutex,atomic::{AtomicBool,Ordering}};
 use subtle::ConstantTimeEq;
 
 const BOOT:&str=include_str!("original_wails_init.js");
+#[cfg(any(target_os="macos",target_os="ios"))]
+const APPLE_BOOT:&str=include_str!("original_apple_init.js");
 const WINDOW:&str="czlmail-original";
 
 /// Produced by the native WebView owner, never deserialized from JSON.
@@ -56,6 +58,13 @@ impl OriginalWindow {
     /// the audited original artifact. It contains a short-lived bridge
     /// grant, never login credentials or user data.
     pub fn document_ready(&self,frame:NativeFrame<'_>)->Result<String,BridgeError> {
+        self.prepare_script(frame,BOOT)
+    }
+    #[cfg(any(target_os="macos",target_os="ios"))]
+    pub(crate) fn apple_document_ready(&self,frame:NativeFrame<'_>)->Result<String,BridgeError> {
+        self.prepare_script(frame,APPLE_BOOT)
+    }
+    fn prepare_script(&self,frame:NativeFrame<'_>,script:&str)->Result<String,BridgeError> {
         if !frame.is_main_frame||frame.window!=WINDOW||frame.native_window==0||frame.document==0||
             self.assets.digest()!=&frame.export {return Err(BridgeError::Frame);}
         self.assets.main_document(frame.url).map_err(|_|BridgeError::Frame)?;
@@ -73,7 +82,7 @@ impl OriginalWindow {
             asset_hash:frame.export,online:Arc::new(AtomicBool::new(true))});
         // The URL-safe generated nonce contains only the base64url alphabet
         // and cannot open a second JavaScript literal or DOM sink.
-        Ok(BOOT.replace("__CZL_ORIGINAL_LEASE__", &token))
+        Ok(script.replace("__CZL_ORIGINAL_LEASE__", &token))
     }
     pub fn receive(
         &self,frame:NativeFrame<'_>,token:&str,method:&str,arguments:&[u8],
