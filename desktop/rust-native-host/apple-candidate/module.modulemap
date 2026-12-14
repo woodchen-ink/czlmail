@@ -1,5 +1,0 @@
-module CZLRustAppleBridge {
-  header "CZLRustApple.h"
-  export *
-}
-

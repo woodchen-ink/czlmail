@@ -35,7 +35,15 @@ fn legacy_configuration_and_restore_keep_same_server_ids_separate() {
 #[test]
 fn detached_v15_sync_commit_preserves_body_and_refuses_stale_scope() {
     let mut db = Connection::open_in_memory().unwrap();
-    db.execute_batch(include_str!("../../src-tauri/src/sample.sql")).unwrap();
+    // The real v15 schema: the preview's trimmed sample has no sync_state.
+    crate::legacy_migration::migrate_owned(&mut db).unwrap();
+    db.execute_batch(
+        "INSERT INTO accounts (id,name,is_personal,is_primary,updated_at) VALUES ('c','One',1,1,0),('s2~c','Two',0,0,0);
+         INSERT INTO mailboxes (account_id,id,name,role,sort_order) VALUES ('c','in','Inbox','inbox',0);
+         INSERT INTO emails (account_id,id,thread_id,subject,received_at,body_text,body_fetched_at)
+            VALUES ('c','1','t','Before',1700000300,'cached body',1700000420);
+         INSERT INTO email_mailboxes VALUES ('c','1','in');",
+    ).unwrap();
     let writer = SessionWriteGate::new(String::new(),1);
     let before: String = db.query_row(
         "SELECT coalesce(body_text,'') FROM emails WHERE account_id='c' AND id='1'",[],|r| r.get(0),
