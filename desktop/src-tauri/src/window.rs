@@ -110,7 +110,28 @@ pub(crate) fn build(
     let window = builder.build()?;
     // 先把窗口挪回上次的位置: 这时窗口已创建, 还没显示。
     memory.restore(&window);
+    #[cfg(windows)]
+    watch_process_failed(&window);
     Ok(window)
+}
+
+/// 渲染进程退出时主页面变成 WebView2 的错误页, 没有导航完成事件, 看门狗发现不了: 接 WebView2 的
+/// `ProcessFailed`, 交给看门狗按种类决定是否导航回首页 (Go 版由 Wails 记日志、`wails_log.go` 补重载)。
+#[cfg(windows)]
+fn watch_process_failed(window: &WebviewWindow<Wry>) {
+    let dog = std::sync::Arc::clone(window.state::<Shell>().watchdog());
+    let res = window.with_webview(move |webview| {
+        let registered =
+            czlmail_platform_ffi::webview::on_process_failed(&webview.controller(), move |kind| {
+                dog.process_failed(kind);
+            });
+        if let Err(err) = registered {
+            tracing::warn!(%err, "watch webview process failures");
+        }
+    });
+    if let Err(err) = res {
+        tracing::warn!(%err, "watch webview process failures");
+    }
 }
 
 /// 主页面每次导航完成时: 记日志、第一次时显示窗口、交给看门狗。

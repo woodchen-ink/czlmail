@@ -3,6 +3,9 @@
 //! 主页面被导航到别处 (WebView2 自带的 failed + Reload 错误页等) 时不会有进程崩溃事件,
 //! 只有一次「导航完成」。每次导航完成后等前端报到 (`ReportPageLoad`), 等不到就说明窗口里
 //! 不是应用, 导航回首页。
+//!
+//! 主页面的渲染进程退出 (WebView2 `ProcessFailed`, kind 1) 时也没有导航完成事件, WebView2 显示错误页;
+//! 由 [`Watchdog::render_process_exited`] 等错误页出来后导航回首页 (Go 版 `wails_log.go`)。两条共用冷却。
 
 use std::{
     sync::{Arc, Mutex},
@@ -15,6 +18,12 @@ const PAGE_LOAD_TIMEOUT: Duration = Duration::from_secs(15);
 /// 这段时间内只自动重载一次: 一加载就出问题时留在原处, 不来回重载。
 const RELOAD_COOLDOWN: Duration = Duration::from_secs(60);
 
+/// 渲染进程退出后等多久再导航回首页 (等错误页出来, 同 Go)。
+const RENDER_EXIT_DELAY: Duration = Duration::from_secs(1);
+
+/// `COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED`。
+const RENDER_PROCESS_EXITED: i32 = 1;
+
 #[derive(Default)]
 struct Frame {
     /// 主页面导航完成的次数。
@@ -26,6 +35,8 @@ struct Frame {
 
 pub(crate) struct Watchdog {
     timeout: Duration,
+    /// 渲染进程退出后等多久再重载。
+    exit_delay: Duration,
     frame: Mutex<Frame>,
     /// 把主页面导航回应用首页。
     reload: Box<dyn Fn() + Send + Sync>,
@@ -33,12 +44,17 @@ pub(crate) struct Watchdog {
 
 impl Watchdog {
     pub(crate) fn new(reload: impl Fn() + Send + Sync + 'static) -> Arc<Self> {
-        Self::with_timeout(PAGE_LOAD_TIMEOUT, reload)
+        Self::with_timeout(PAGE_LOAD_TIMEOUT, RENDER_EXIT_DELAY, reload)
     }
 
-    fn with_timeout(timeout: Duration, reload: impl Fn() + Send + Sync + 'static) -> Arc<Self> {
+    fn with_timeout(
+        timeout: Duration,
+        exit_delay: Duration,
+        reload: impl Fn() + Send + Sync + 'static,
+    ) -> Arc<Self> {
         Arc::new(Self {
             timeout,
+            exit_delay,
             frame: Mutex::new(Frame::default()),
             reload: Box::new(reload),
         })
@@ -78,6 +94,22 @@ impl Watchdog {
         });
     }
 
+    /// WebView2 报告进程失败 (`kind` 即 `COREWEBVIEW2_PROCESS_FAILED_KIND`)。只有主页面的渲染进程退出 (1)
+    /// 才重载: 浏览器进程退出 (0, 系统关机时也会出现) 时 WebView 已不能用; 子框架 (邮件正文 iframe)
+    /// 崩溃不影响整页; 渲染进程卡死时页面里的脚本跑不了, 重载也发不出去 (同 Go `wails_log.go`)。
+    /// 在 WebView 的线程上被调用, 不能阻塞: 等待放到别的线程上。
+    pub(crate) fn process_failed(self: &Arc<Self>, kind: i32) {
+        tracing::error!(kind, "webview process failed");
+        if kind != RENDER_PROCESS_EXITED {
+            return;
+        }
+        let this = Arc::clone(self);
+        std::thread::spawn(move || {
+            std::thread::sleep(this.exit_delay);
+            this.reload_main_frame("render process exited");
+        });
+    }
+
     /// 把主页面导航回应用首页, 冷却期内只做一次。
     fn reload_main_frame(&self, reason: &str) {
         let Ok(mut frame) = self.frame.lock() else {
@@ -110,7 +142,7 @@ mod tests {
     fn watchdog() -> (Arc<Watchdog>, Arc<AtomicU32>) {
         let reloads = Arc::new(AtomicU32::new(0));
         let counter = Arc::clone(&reloads);
-        let dog = Watchdog::with_timeout(Duration::from_millis(50), move || {
+        let dog = Watchdog::with_timeout(Duration::from_millis(50), Duration::ZERO, move || {
             counter.fetch_add(1, Ordering::SeqCst);
         });
         (dog, reloads)
@@ -163,6 +195,32 @@ mod tests {
         wait_reloads(&reloads, 1);
         assert_eq!(reloads.load(Ordering::SeqCst), 1);
         // 一分钟内再跳走不再重载。
+        dog.navigated();
+        wait();
+        assert_eq!(
+            reloads.load(Ordering::SeqCst),
+            1,
+            "reloaded again within the cooldown"
+        );
+    }
+
+    /// 渲染进程退出 (kind 1) 时导航回首页, 与看门狗共用一分钟冷却; 其它种类 (含 kind 0 浏览器进程退出) 不重载。
+    #[test]
+    fn render_process_exit_reloads_once_per_cooldown() {
+        let (dog, reloads) = watchdog();
+        for kind in [0, 2, 3, 6, -1] {
+            dog.process_failed(kind);
+        }
+        wait();
+        assert_eq!(
+            reloads.load(Ordering::SeqCst),
+            0,
+            "reloaded for another kind"
+        );
+
+        dog.process_failed(RENDER_PROCESS_EXITED);
+        wait_reloads(&reloads, 1);
+        dog.process_failed(RENDER_PROCESS_EXITED);
         dog.navigated();
         wait();
         assert_eq!(
