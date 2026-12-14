@@ -416,3 +416,19 @@ pub(super) fn must_update(s: &Service, vault: &str, id: &str, content: &str) -> 
     })
     .unwrap()
 }
+
+/// childNames: parent 下活着的条目按名字, 每条读完整内容。
+pub(super) fn child_names(s: &Service, vault: &str, parent: &str) -> HashMap<String, Entry> {
+    s.list(vault, parent, "", false)
+        .unwrap()
+        .into_iter()
+        .map(|e| (e.name.clone(), must_read(s, vault, &e.id)))
+        .collect()
+}
+
+/// 排好序的名字。
+pub(super) fn keys(m: &HashMap<String, Entry>) -> Vec<String> {
+    let mut out: Vec<String> = m.keys().cloned().collect();
+    out.sort();
+    out
+}

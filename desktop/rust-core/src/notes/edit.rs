@@ -388,3 +388,94 @@ impl Inner {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::notes::{
+        Edit, ImportedFile, NoteError,
+        testing::{Device, FakeRemote, must_sync, vault_id},
+    };
+
+    /// TestListIncludesAttachments: 目录树与 MCP 列表不能藏起已同步的二进制文件。
+    #[tokio::test]
+    async fn list_includes_attachments() {
+        let r = FakeRemote::new();
+        let s = Device::bound(r.clone()).await;
+        let vault = vault_id(&s);
+        let file = |path: &str, data: &[u8]| ImportedFile {
+            path: path.into(),
+            data: data.to_vec(),
+        };
+        s.import(
+            &vault,
+            &[
+                file("attachments/image.png", b"image bytes"),
+                file("attachments/file.pdf", b"%PDF-1.7\n"),
+                file("attachments/video.mp4", b"video bytes"),
+                file("note.md", b"# Note"),
+            ],
+        )
+        .unwrap();
+        must_sync(&s).await;
+        let second = Device::bound(r.clone()).await;
+        second.sync().await.unwrap();
+        let v = vault_id(&second);
+        let roots = second.list(&v, "", "", false).unwrap();
+        let parent = roots
+            .iter()
+            .find(|e| e.name == "attachments")
+            .map(|e| e.id.clone())
+            .expect("attachment directory missing");
+        let files = second.list(&v, &parent, "", false).unwrap();
+        assert_eq!(files.len(), 3, "want 3 attachments");
+        for e in &files {
+            assert!(e.attachment, "file misclassified: {}", e.name);
+        }
+        let matches = second.list(&v, "", "file.pdf", false).unwrap();
+        assert_eq!(matches.len(), 1, "attachment search");
+    }
+
+    /// TestSearchSnippetAndUniqueName: 搜索上下文、目录路径与自动命名。
+    #[tokio::test]
+    async fn search_snippet_and_unique_name() {
+        let s = Device::bound(FakeRemote::new()).await;
+        let vault = vault_id(&s);
+        let edit = |parent: &str, name: &str, unique: bool, content: &str| Edit {
+            vault_id: vault.clone(),
+            parent_id: parent.into(),
+            name: name.into(),
+            unique,
+            content: content.into(),
+            ..Edit::default()
+        };
+        let folder = s.create(edit("", "工作", false, ""), true).unwrap();
+        let first = s
+            .create(
+                edit(
+                    &folder.id,
+                    "未命名",
+                    true,
+                    "开头\n\n这里记录 HMRC 参考税号 1234",
+                ),
+                false,
+            )
+            .unwrap();
+        let second = s
+            .create(edit(&folder.id, "未命名", true, ""), false)
+            .unwrap();
+        assert_eq!(
+            (first.name.as_str(), second.name.as_str()),
+            ("未命名.md", "未命名 2.md")
+        );
+        assert_eq!(
+            s.create(edit(&folder.id, "未命名", false, ""), false),
+            Err(NoteError::Invalid),
+            "non-unique create must still reject a taken name"
+        );
+        let matches = s.list(&vault, "", "hmrc", false).unwrap();
+        assert_eq!(matches.len(), 1, "search");
+        assert_eq!(matches[0].path, "工作");
+        assert_eq!(matches[0].snippet, "开头 这里记录 HMRC 参考税号 1234");
+        assert_eq!(s.read(&vault, &first.id).unwrap().path, "工作", "read path");
+    }
+}

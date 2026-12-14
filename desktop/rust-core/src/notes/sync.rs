@@ -991,3 +991,134 @@ impl super::Inner {
             .map(|e| e.id.clone())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::notes::{
+        Edit, ImportedFile,
+        testing::{Device, FakeRemote, child_names, keys, must_sync, vault_id},
+    };
+
+    /// TestBothCreatedSamePath: 新设备在第一次同步前建了远端已有的路径 (今天的日记与目录、
+    /// 一篇笔记、一个附件)。同步不能卡住, 用户写的东西一样都不能丢。
+    #[tokio::test]
+    async fn both_created_same_path() {
+        let r = FakeRemote::new();
+        let a = Device::bound(r.clone()).await;
+        let av = vault_id(&a);
+        let folders = vec!["journal".to_string(), "11".to_string()];
+        let (diary, _) = a.ensure_note(&av, &folders, "today", "# template").unwrap();
+        a.update(Edit {
+            vault_id: av.clone(),
+            id: diary.id.clone(),
+            expected_revision: diary.revision,
+            content: "A diary".into(),
+            ..Edit::default()
+        })
+        .unwrap();
+        a.create(
+            Edit {
+                vault_id: av.clone(),
+                name: "same".into(),
+                content: "A text".into(),
+                ..Edit::default()
+            },
+            false,
+        )
+        .unwrap();
+        a.import(
+            &av,
+            &[ImportedFile {
+                path: "pic.png".into(),
+                data: b"A image".to_vec(),
+            }],
+        )
+        .unwrap();
+        must_sync(&a).await;
+
+        let b = Device::bound(r.clone()).await;
+        let bv = vault_id(&b);
+        b.ensure_note(&bv, &folders, "today", "# template").unwrap();
+        b.create(
+            Edit {
+                vault_id: bv.clone(),
+                name: "same".into(),
+                content: "B text".into(),
+                ..Edit::default()
+            },
+            false,
+        )
+        .unwrap();
+        b.import(
+            &bv,
+            &[ImportedFile {
+                path: "pic.png".into(),
+                data: b"B image".to_vec(),
+            }],
+        )
+        .unwrap();
+        must_sync(&b).await; // 撞名卡住同步时这里报 Uncertain
+
+        let root = child_names(&b, &bv, "");
+        assert_eq!(
+            keys(&root),
+            ["journal", "pic 2.png", "pic.png", "same.md"],
+            "root after merge"
+        );
+        // 目录合并; 没动过的模板让位给远端的日记。
+        let months = child_names(&b, &bv, &root["journal"].id);
+        let days = child_names(&b, &bv, &months["11"].id);
+        assert!(
+            months.len() == 1 && days.len() == 1,
+            "journal tree: {:?} {:?}",
+            keys(&months),
+            keys(&days)
+        );
+        let d = &days["today.md"];
+        assert!(
+            d.status == "synced" && d.content == "A diary",
+            "diary: {d:?}"
+        );
+        // 两边不同的文字是冲突, 两个版本都能读到。
+        let n = &root["same.md"];
+        assert!(
+            n.status == "conflict" && n.content == "B text" && n.remote_content == "A text",
+            "same.md: {n:?}"
+        );
+
+        // 改名后的本机附件到了另一台设备。
+        must_sync(&a).await;
+        let got = keys(&child_names(&a, &av, ""));
+        assert!(got.len() == 4 && got[1] == "pic 2.png", "A root: {got:?}");
+    }
+
+    /// TestEditedJournalCollision: 用户在新设备上已经写过的日记从不被替换。
+    #[tokio::test]
+    async fn edited_journal_collision() {
+        let r = FakeRemote::new();
+        let a = Device::bound(r.clone()).await;
+        let av = vault_id(&a);
+        a.ensure_note(&av, &[], "today", "# template").unwrap();
+        must_sync(&a).await;
+
+        let b = Device::bound(r.clone()).await;
+        let bv = vault_id(&b);
+        let (local, _) = b.ensure_note(&bv, &[], "today", "# template").unwrap();
+        b.update(Edit {
+            vault_id: bv.clone(),
+            id: local.id.clone(),
+            expected_revision: local.revision,
+            content: "# template\nB wrote this".into(),
+            ..Edit::default()
+        })
+        .unwrap();
+        must_sync(&b).await;
+        let n = &child_names(&b, &bv, "")["today.md"];
+        assert!(
+            n.status == "conflict"
+                && n.content == "# template\nB wrote this"
+                && n.remote_content == "# template",
+            "edited journal: {n:?}"
+        );
+    }
+}
