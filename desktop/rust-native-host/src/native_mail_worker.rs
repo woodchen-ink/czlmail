@@ -3,7 +3,7 @@
 //! and profile handoff may start the future native launcher.
 use crate::{
     legacy_client::{LegacyClient,LegacyRead,MutationRun,NativeActiveSession,NativeReadFill,NativeRestoreState},
-    native_html_text::LegacyHtmlText,native_profile::DesktopProfile,
+    native_html_text::LegacyHtmlText,native_profile::{CachePolicy,DesktopProfile},
     platform_http::{DesktopHttp,DesktopHttpFactory,PinnedHosts},platform_keyring::DesktopKeyring,
 };
 use czlmail_core::{
@@ -19,7 +19,7 @@ use czlmail_core::{
 };
 use rusqlite::{Connection,OptionalExtension,params};
 use serde_json::Value;
-use std::{collections::{BTreeMap,VecDeque},io::Cursor,path::Path,
+use std::{collections::{BTreeMap,VecDeque},io::{Cursor,Read},path::Path,
     sync::mpsc,thread,time::Instant};
 
 const SUBMISSION:&str="urn:ietf:params:jmap:submission";
@@ -87,6 +87,12 @@ pub enum Task {
     Change {account:String,change:MessageChange},
     SaveDraft(ComposeRequest), Send(ComposeRequest), Sync(String),
     RawSource {account:String,email:String},
+    VerifySignature {account:String,email:String},
+    OpenEml {account:String,source:crate::native_attachment_files::PickerAttachment},
+    OpenEmlAttachment {account:String,email:String,blob:String},
+    EmlPart {account:String,id:String},
+    Attachment {account:String,email:String,blob:Option<String>},
+    UploadAttachment {account:String,source:crate::native_attachment_files::PickerAttachment},
     ImportRaw {account:String,mailbox:String,bytes:Vec<u8>},
     Events, Stop,
 }
@@ -94,6 +100,8 @@ pub enum TaskOutput {
     Json(Value), RestorePending, Ready, Done, Mutation(MutationRun),
     Draft(Saved), Sent(SendResult), Raw(Vec<u8>), Imported(String),
     Events(Vec<MailEvent>),
+    Attachments(Vec<crate::native_attachment_files::SavedAttachment>),
+    UploadedAttachment(crate::native_attachment_files::UploadedAttachment),
 }
 struct Envelope {task:Task,result:mpsc::SyncSender<Result<TaskOutput,NativeClientError>>}
 
@@ -104,12 +112,12 @@ impl NativeMailWorker {
     /// Skips old UI files; it is not called by the current Tauri binary.
     pub(crate) fn start(
         namespace:ProfileNamespace,verified_root:std::path::PathBuf,
-        allowed:ApprovedOrigins,pins:PinnedHosts,
+        allowed:ApprovedOrigins,pins:PinnedHosts,cache_policy:CachePolicy,
     )->Result<Self,NativeClientError> {
         let (sender,receiver)=mpsc::sync_channel::<Envelope>(32);
         let (ready_out,ready_in)=mpsc::sync_channel(1);
         let worker=thread::Builder::new().name("czlmail-native-owner".to_owned()).spawn(move || {
-            let owner=DesktopOwner::open(namespace,&verified_root,allowed,pins);
+            let owner=DesktopOwner::open(namespace,&verified_root,allowed,pins,cache_policy);
             let mut owner=match owner {
                 Ok(owner)=>{let _=ready_out.send(Ok(()));owner},
                 Err(error)=>{let _=ready_out.send(Err(error));return;}
@@ -153,12 +161,14 @@ struct DesktopOwner {
     sessions:BTreeMap<String,NativeActiveSession<DesktopHttp>>,events:Events,clock:Instant,
     pending_login:Option<PendingLogin>,
     streams:BTreeMap<String,crate::native_sse::MailEventStream>,
+    eml:crate::native_eml::EmlRegistry,
 }
 impl DesktopOwner {
     fn open(
-        namespace:ProfileNamespace,root:&Path,allowed:ApprovedOrigins,pins:PinnedHosts,
+        namespace:ProfileNamespace,root:&Path,allowed:ApprovedOrigins,pins:PinnedHosts,cache_policy:CachePolicy,cache_policy:CachePolicy,
     )->Result<Self,NativeClientError> {
         let mut profile=DesktopProfile::open_prepared(&namespace,root).map_err(NativeClientError::Profile)?;
+        profile.prepare_cache(cache_policy).map_err(NativeClientError::Profile)?;
         let config=profile.read_owned_config(&namespace).map_err(NativeClientError::Profile)?;
         let legacy=LegacyClient::recover_config(config.as_deref()).map_err(|_| NativeClientError::Rejected)?;
         let open=|| profile.connect_existing_cache().map_err(NativeClientError::Profile);
@@ -166,7 +176,7 @@ impl DesktopOwner {
         let login=NativeLogin {factory:DesktopHttpFactory::new(pins),
             keyring_service:namespace.keyring_service().to_owned()};
         Ok(Self {namespace,profile,keyring:DesktopKeyring,allowed,login,legacy,db,fill_db,reconcile_db,
-            sessions:BTreeMap::new(),events:Events::default(),clock:Instant::now(),pending_login:None,streams:BTreeMap::new()})
+            sessions:BTreeMap::new(),events:Events::default(),clock:Instant::now(),pending_login:None,streams:BTreeMap::new(),eml:Default::default()})
     }
     fn restore(&mut self,sign_in:String)->Result<TaskOutput,NativeClientError> {
         if self.sessions.contains_key(&sign_in) { return Ok(TaskOutput::Ready); }
@@ -223,6 +233,13 @@ impl DesktopOwner {
             Task::Send(request)=>self.compose(request,true),
             Task::Sync(prefix)=>{self.sync_prefix(&prefix)?;Ok(TaskOutput::Done)}
             Task::RawSource{account,email}=>self.raw(&account,&email),
+            Task::VerifySignature{account,email}=>self.verify_signature(&account,&email),
+            Task::OpenEml{account,source}=>self.read_picked_eml(account,source),
+            Task::OpenEmlAttachment{account,email,blob}=>self.open_eml_attachment(&account,&email,&blob),
+            Task::EmlPart{account,id}=>self.eml.blob(&account,&id).map(|bytes| TaskOutput::Raw(bytes.to_owned()))
+                .map_err(|_| NativeClientError::Rejected),
+            Task::Attachment{account,email,blob}=>self.get_attachments(&account,&email,blob.as_deref()),
+            Task::UploadAttachment{account,source}=>self.upload_attachment(&account,source),
             Task::ImportRaw{account,mailbox,bytes}=>self.import(&account,&mailbox,bytes),
             Task::Events=>Ok(TaskOutput::Events(self.events.0.drain(..).collect())),
             Task::Stop=>Ok(TaskOutput::Done),
@@ -243,6 +260,7 @@ impl DesktopOwner {
             .map(TaskOutput::Json).map_err(|_| NativeClientError::Rejected)
     }
     fn read_message(&mut self,account:&str,id:&str,load_body:bool)->Result<TaskOutput,NativeClientError> {
+        if id.starts_with("eml:") {return self.eml.detail(account,id).map(TaskOutput::Json).map_err(|_| NativeClientError::Rejected);}
         let route=self.route(account).map(|(prefix,_)| prefix.to_owned());
         let prefix=match route {
             Ok(prefix)=>prefix,
@@ -272,6 +290,10 @@ impl DesktopOwner {
             &mut adapter,&mut self.events,maximum).map(TaskOutput::Mutation).map_err(|_| NativeClientError::Provider)
     }
     fn raw(&mut self,account:&str,email:&str)->Result<TaskOutput,NativeClientError> {
+        if email.starts_with("eml:") {
+            return self.eml.blob(account,email).map(|bytes| TaskOutput::Raw(bytes.to_owned()))
+                .map_err(|_| NativeClientError::Rejected);
+        }
         let prefix=self.route(account)?.0.to_owned();
         let blob:String=self.db.query_row("SELECT blob_id FROM emails WHERE account_id=?1 AND id=?2",
             params![account,email],|row| row.get(0)).map_err(|_| NativeClientError::Rejected)?;
@@ -326,6 +348,7 @@ struct ComposeLane<'a,'n,H,R,F> {
     gate:&'a SessionWriteGate,
     events:&'a mut Events,
     max:Option<usize>,
+    signer:Option<crate::native_smime_cms::SelectedSigner>,
 }
 fn compose_failure(wire:WireError)->ComposeIoError {
     match wire {
@@ -334,8 +357,8 @@ fn compose_failure(wire:WireError)->ComposeIoError {
         _=>ComposeIoError::Ambiguous,
     }
 }
-impl<H:czlmail_core::native_jmap::BoundHttp,R:ReconcileStore,F:Fn(&str)->Option<i64>> ComposeIo
-    for ComposeLane<'_,'_,H,R,F>
+impl<R:ReconcileStore,F:Fn(&str)->Option<i64>> ComposeIo
+    for ComposeLane<'_,'_,czlmail_core::native_auth_client::AuthenticatedNative<DesktopHttp>,R,F>
 {
     fn invoke(&mut self,prefix:&str,generation:u64,account:&str,request:Value)->Result<Value,ComposeIoError> {
         if split_id(account).0!=prefix || !self.gate.matches_route(account,generation) {
@@ -352,11 +375,58 @@ impl<H:czlmail_core::native_jmap::BoundHttp,R:ReconcileStore,F:Fn(&str)->Option<
         self.adapter.compose_draft_attachments(account,generation,id).map_err(compose_failure)
     }
     fn submit_signed(
-        &mut self,_:&str,_:u64,_:&str,_:SigningPlan,
+        &mut self,prefix:&str,generation:u64,account:&str,plan:SigningPlan,
     )->Result<(),ComposeIoError> {
-        // No unsigned send and no temporary draft created without the
-        // original vetted certificate, CMS writer and import route.
-        Err(ComposeIoError::SigningUnavailable)
+        use czlmail_core::native_jmap::SignedSubmission;
+        if split_id(account).0!=prefix||!self.gate.matches_route(account,generation) {
+            return Err(ComposeIoError::Retired);
+        }
+        let signer=self.signer.as_mut().ok_or(ComposeIoError::SigningUnavailable)?;
+        // Fail before creating anything for a missing/unsupported signer.
+        if signer.identity().is_empty() {return Err(ComposeIoError::SigningUnavailable);}
+        let temporary=self.adapter.temporary_signing_draft(account,generation,&plan.create_temporary_draft)
+            .map_err(compose_failure)?;
+        let signed=(|| {
+            let blob=temporary.blob().ok_or(ComposeIoError::Unavailable)?;
+            let fetch=DownloadPlan::new(account,blob,ReadUse::RawMessage,self.gate,self.adapter.catalog(),
+                self.adapter.authenticated().approved_origins()).map_err(|_| ComposeIoError::Unavailable)?;
+            let mut stream=self.adapter.authenticated_mut().start_blob_download(&fetch)
+                .map_err(|_| ComposeIoError::Unavailable)?;
+            let mut raw=vec![];
+            fetch.write_to(self.gate,&mut stream.stream,stream.content_length,&mut raw)
+                .map_err(|_| ComposeIoError::Unavailable)?;
+            let mut random=[0u8;12];
+            getrandom::fill(&mut random).map_err(|_| ComposeIoError::SigningUnavailable)?;
+            let signature=crate::native_smime_mime::sign_message(&raw,signer,random)
+                .map_err(|_| ComposeIoError::SigningUnavailable)?;
+            let upload=UploadPlan::new(account,"message/rfc822",signature.len() as u64,self.gate,
+                self.adapter.catalog(),self.adapter.authenticated().approved_origins())
+                .map_err(|_| ComposeIoError::Unavailable)?;
+            let uploaded=self.adapter.authenticated_mut().send_blob_upload(&upload,Box::new(Cursor::new(signature)))
+                .map_err(|_| ComposeIoError::Unavailable)?;
+            self.adapter.import_signed_draft(account,generation,&plan.drafts,&temporary,uploaded)
+                .map_err(compose_failure)
+        })();
+        let result=match signed {
+            Err(problem)=>Err(problem),
+            Ok(imported)=>match self.adapter.submit_signed_draft(account,generation,&imported,&plan.drafts,
+                plan.sent.as_deref(),&plan.identity_id,plan.envelope) {
+                SignedSubmission::Accepted=>Ok(()),
+                SignedSubmission::Rejected=>{
+                    if self.adapter.clean_signing_draft(account,generation,&imported).is_err() {
+                        self.events.push(MailEvent::ReconcilePending{account:account.to_owned()});
+                    }
+                    Err(ComposeIoError::Refused)
+                }
+                // Provider accepted maybe: never delete or repeat the signed
+                // candidate until the owner has explicitly reconciled it.
+                SignedSubmission::Uncertain=>Err(ComposeIoError::Ambiguous),
+            }
+        };
+        if self.adapter.clean_signing_draft(account,generation,&temporary).is_err() {
+            self.events.push(MailEvent::ReconcilePending{account:account.to_owned()});
+        }
+        result
     }
     fn destroy_replaced_draft(
         &mut self,prefix:&str,generation:u64,account:&str,id:&str,
@@ -400,12 +470,17 @@ impl DesktopOwner {
         let identity=if request.identity_id.is_empty() {None} else {
             adapter.compose_identity(&account,generation,&request.identity_id).map_err(|_| NativeClientError::Provider)?
         };
+        let signer=if submit&&request.sign {
+            let address=identity.as_ref().map(|person|person.email.as_str()).ok_or(NativeClientError::Rejected)?;
+            Some(crate::native_smime_cms::from_saved_choice(&self.db,self.namespace.keyring_service(),address)
+                .map_err(|_| NativeClientError::Rejected)?)
+        } else {None};
         let now=jiff::Timestamp::now();
         let date=now.to_string();
         let context=DraftContext {drafts:&draft,sent:sent.as_deref(),identity:identity.as_ref(),
             submission:can_submit,max_delayed_seconds:limit,now_epoch_nanos:now.as_nanosecond(),now_rfc3339:&date};
         let mut lane=ComposeLane {adapter:&mut adapter,db:&mut self.db,gate:&active.write_gate,
-            events:&mut self.events,max};
+            events:&mut self.events,max,signer};
         if submit {
             let plan=compose_plan::plan_send(self.legacy.sessions(),request,&context,decode_nanos)
                 .map_err(|_| NativeClientError::Rejected)?;
@@ -663,5 +738,118 @@ impl DesktopOwner {
         let mut random=[0u8;2];
         let jitter=if getrandom::fill(&mut random).is_ok() {750+u16::from_be_bytes(random)%501} else {1000};
         let _=active.push.stream_ended(active.catalog.generation(),serial,now,jitter);
+    }
+}
+
+
+impl DesktopOwner {
+    fn get_attachments(
+        &mut self,account:&str,email:&str,single:Option<&str>,
+    )->Result<TaskOutput,NativeClientError> {
+        use czlmail_core::mail_attachment::AttachmentCatalog;
+        let (prefix,generation)=self.route(account)?;
+        let prefix=prefix.to_owned();
+        let active=self.sessions.get_mut(&prefix).ok_or(NativeClientError::NotSignedIn)?;
+        let catalog=AttachmentCatalog::from_cache(&self.db,&active.write_gate,account,generation,email)
+            .map_err(|_| NativeClientError::Rejected)?;
+        let selected=if let Some(id)=single {
+            vec![catalog.select(id).map_err(|_| NativeClientError::Scope)?]
+        } else {
+            catalog.visible().collect::<Vec<_>>()
+        };
+        if selected.is_empty() { return Err(NativeClientError::Rejected); }
+        let dir=self.profile.attachment_directory().map_err(NativeClientError::Profile)?;
+        let mut saved=vec![];
+        let mut planned=0u64;
+        for part in selected {
+            if let Some(old)=dir.existing(&catalog,part).map_err(|_| NativeClientError::Rejected)? {
+                saved.push(old);continue;
+            }
+            let hard_limit=part.expected_bytes().unwrap_or(256<<20).min(256<<20);
+            planned=planned.saturating_add(hard_limit);
+            if planned>512<<20 { return Err(NativeClientError::Rejected); }
+            let plan=DownloadPlan::new(account,part.blob(),ReadUse::Attachment(hard_limit),
+                &active.write_gate,&active.catalog,active.transport.approved_origins()).map_err(blob_error)?;
+            let mut stream=active.transport.start_blob_download(&plan).map_err(blob_error)?;
+            let item=dir.save(&catalog,part,&plan,&active.write_gate,&mut stream.stream,stream.content_length)
+                .map_err(|_| NativeClientError::Provider)?;
+            saved.push(item);
+        }
+        Ok(TaskOutput::Attachments(saved))
+    }
+    fn upload_attachment(
+        &mut self,account:&str,source:crate::native_attachment_files::PickerAttachment,
+    )->Result<TaskOutput,NativeClientError> {
+        let prefix=self.route(account)?.0.to_owned();
+        let active=self.sessions.get_mut(&prefix).ok_or(NativeClientError::NotSignedIn)?;
+        let filename=source.filename().to_owned();
+        let plan=UploadPlan::new(account,source.content_type(),source.size(),&active.write_gate,&active.catalog,
+            active.transport.approved_origins()).map_err(blob_error)?;
+        let uploaded=active.transport.send_blob_upload(&plan,source.reader()).map_err(blob_error)?;
+        Ok(TaskOutput::UploadedAttachment(crate::native_attachment_files::UploadedAttachment {
+            blob_id:uploaded.blob_id().to_owned(),content_type:uploaded.mime().to_owned(),
+            filename,size:uploaded.size(),
+        }))
+    }
+}
+
+
+impl DesktopOwner {
+    fn read_picked_eml(
+        &mut self,account:String,source:crate::native_attachment_files::PickerAttachment,
+    )->Result<TaskOutput,NativeClientError> {
+        if !account.is_empty() {
+            // A local file may be opened offline, but only in an existing
+            // native-account context, not an arbitrary attacker-selected id.
+            let present:bool=self.db.query_row("SELECT EXISTS(SELECT 1 FROM accounts WHERE id=?1)",
+                [&account],|row| row.get(0)).map_err(|_| NativeClientError::Rejected)?;
+            if !present { return Err(NativeClientError::Scope); }
+        }
+        if source.size()>native_blob::MAX_RAW_BYTES {return Err(NativeClientError::Rejected);}
+        let mut bytes=vec![];
+        std::io::Read::take(source.reader(),native_blob::MAX_RAW_BYTES+1).read_to_end(&mut bytes)
+            .map_err(|_| NativeClientError::Unavailable)?;
+        self.eml.insert(&account,bytes).map(TaskOutput::Json).map_err(|_| NativeClientError::Rejected)
+    }
+    fn open_eml_attachment(&mut self,account:&str,email:&str,blob:&str)->Result<TaskOutput,NativeClientError> {
+        if email.starts_with("eml:") {
+            if !blob.strip_prefix(email).is_some_and(|tail| tail.starts_with(':')) {
+                return Err(NativeClientError::Scope);
+            }
+            let bytes=self.eml.blob(account,blob).map_err(|_| NativeClientError::Rejected)?.to_vec();
+            return self.eml.insert(account,bytes).map(TaskOutput::Json).map_err(|_| NativeClientError::Rejected);
+        }
+        let (prefix,generation)=self.route(account)?;
+        let prefix=prefix.to_owned();
+        let active=self.sessions.get_mut(&prefix).ok_or(NativeClientError::NotSignedIn)?;
+        let index=czlmail_core::mail_attachment::AttachmentCatalog::from_cache(&self.db,&active.write_gate,
+            account,generation,email).map_err(|_| NativeClientError::Rejected)?;
+        let part=index.select(blob).map_err(|_| NativeClientError::Scope)?;
+        let mime=part.mime().split(';').next().unwrap_or("").trim();
+        if !mime.eq_ignore_ascii_case("message/rfc822") && !part.filename().to_ascii_lowercase().ends_with(".eml") {
+            return Err(NativeClientError::Rejected);
+        }
+        let plan=DownloadPlan::new(account,part.blob(),ReadUse::RawMessage,&active.write_gate,
+            &active.catalog,active.transport.approved_origins()).map_err(blob_error)?;
+        let mut stream=active.transport.start_blob_download(&plan).map_err(blob_error)?;
+        let mut raw=vec![];
+        plan.write_to(&active.write_gate,&mut stream.stream,stream.content_length,&mut raw).map_err(blob_error)?;
+        self.eml.insert(account,raw).map(TaskOutput::Json).map_err(|_| NativeClientError::Rejected)
+    }
+}
+
+impl DesktopOwner {
+    fn verify_signature(&mut self,account:&str,email:&str)->Result<TaskOutput,NativeClientError> {
+        let detail=if email.starts_with("eml:") {
+            self.eml.detail(account,email).map_err(|_| NativeClientError::Rejected)?
+        } else {
+            self.legacy.dispatch_cached(&self.db,LegacyRead::GetEmail(account.to_owned(),email.to_owned()))
+                .map_err(|_| NativeClientError::Rejected)?
+        };
+        let from=detail["from"].as_array().and_then(|list| if let [person]=list.as_slice() {
+            person["email"].as_str()
+        } else { None });
+        let TaskOutput::Raw(raw)=self.raw(account,email)? else { return Err(NativeClientError::Rejected); };
+        Ok(TaskOutput::Json(crate::native_smime_verify::verify(&raw,from)))
     }
 }

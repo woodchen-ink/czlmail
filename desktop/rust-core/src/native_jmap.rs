@@ -368,3 +368,103 @@ fn one_result(bytes:&[u8],method:&str,tag:&str,account:&str)->Result<Value,WireE
     }
     Ok(body.clone())
 }
+
+
+pub struct SigningDraft {
+    local:String,generation:u64,id:String,blob:Option<String>,is_signed:bool,
+}
+impl SigningDraft {
+    pub fn blob(&self)->Option<&str> {self.blob.as_deref()}
+    fn matches(&self,local:&str,generation:u64)->bool {self.local==local && self.generation==generation}
+}
+pub enum SignedSubmission { Accepted, Rejected, Uncertain }
+
+impl<H:BoundHttp,R:ReconcileStore,F:Fn(&str)->Option<i64>> NativeMailAdapter<'_,H,R,F> {
+    pub fn catalog(&self)->&SessionCatalog { &self.catalog }
+    pub fn authenticated(&self)->&H { &*self.http }
+    pub fn authenticated_mut(&mut self)->&mut H { &mut *self.http }
+
+    pub fn temporary_signing_draft(
+        &mut self,local:&str,generation:u64,wire:&Value,
+    )->Result<SigningDraft,WireError> {
+        let account=self.writable(local,generation)?.to_owned();
+        if wire["methodCalls"].as_array().is_none_or(|calls| calls.len()!=1) {
+            return Err(WireError::Unexpected);
+        }
+        let reply=self.send_compose_wire(local,generation,wire)?;
+        let entry=response_body(&reply,"Email/set","create",&account)?;
+        let row=&entry["created"]["draft"];
+        let id=row["id"].as_str().filter(|id| jmap_id(id)).ok_or(WireError::Unexpected)?.to_owned();
+        let blob=row["blobId"].as_str().filter(|id| jmap_id(id)).map(str::to_owned).or_else(|| {
+            let request=json!({"using":[CORE,MAIL],"methodCalls":[
+                ["Email/get",{"accountId":account,"ids":[id],"properties":["id","blobId"]},"temporary"]
+            ]});
+            let raw=self.post(&request).ok()?;
+            let got=one_result(&raw,"Email/get","temporary",&account).ok()?;
+            let [part]=got["list"].as_array()?.as_slice() else { return None; };
+            if part["id"].as_str()!=Some(&id) { return None; }
+            part["blobId"].as_str().filter(|id| jmap_id(id)).map(str::to_owned)
+        });
+        Ok(SigningDraft {local:local.to_owned(),generation,id,blob,is_signed:false})
+    }
+
+    pub fn import_signed_draft(
+        &mut self,local:&str,generation:u64,draft_mailbox:&str,
+        temporary:&SigningDraft,signed:crate::native_blob::UploadedBlob,
+    )->Result<SigningDraft,WireError> {
+        let account=self.writable(local,generation)?.to_owned();
+        if temporary.is_signed||!temporary.matches(local,generation)||!signed.matches(local,generation)||
+            !signed.mime().eq_ignore_ascii_case("message/rfc822")||!jmap_id(draft_mailbox) {
+            return Err(WireError::Stopped);
+        }
+        let wire=json!({"using":[CORE,MAIL],"methodCalls":[
+            ["Email/import",{"accountId":account,"emails":{"signed":{
+                "blobId":signed.blob_id(),"mailboxIds":{(draft_mailbox):true},"keywords":{"$draft":true,"$seen":true}
+            }}},"signed-import"]
+        ]});
+        let reply=one_result(&self.post(&wire)?,"Email/import","signed-import",&account)?;
+        let id=reply["created"]["signed"]["id"].as_str().filter(|id| jmap_id(id)).ok_or(WireError::Unexpected)?;
+        Ok(SigningDraft{local:local.to_owned(),generation,id:id.to_owned(),blob:None,is_signed:true})
+    }
+    pub fn submit_signed_draft(
+        &mut self,local:&str,generation:u64,signed:&SigningDraft,draft_mailbox:&str,sent_mailbox:Option<&str>,
+        identity:&str,envelope:Option<Value>,
+    )->SignedSubmission {
+        let Ok(account)=self.writable(local,generation).map(str::to_owned) else { return SignedSubmission::Rejected; };
+        if !signed.is_signed||!signed.matches(local,generation)||!jmap_id(identity)||!jmap_id(draft_mailbox)||
+            sent_mailbox.is_some_and(|m| !jmap_id(m)) { return SignedSubmission::Rejected; }
+        let submission="urn:ietf:params:jmap:submission";
+        let mut add=json!({"identityId":identity,"emailId":signed.id});
+        if let Some(envelope)=envelope {add["envelope"]=envelope;}
+        let mut patch=json!({"keywords/$draft":null,(format!("mailboxIds/{draft_mailbox}")):null});
+        if let Some(sent)=sent_mailbox {patch[format!("mailboxIds/{sent}")]=json!(true);}
+        let req=json!({"using":[CORE,MAIL,submission],"methodCalls":[
+            ["EmailSubmission/set",{"accountId":account,"create":{"sub":add},
+                "onSuccessUpdateEmail":{"#sub":patch}},"signed-submit"]
+        ]});
+        let Ok(raw)=self.post(&req) else {return SignedSubmission::Uncertain;};
+        let Ok(reply)=one_result(&raw,"EmailSubmission/set","signed-submit",&account) else {return SignedSubmission::Uncertain;};
+        if reply["notCreated"]["sub"].is_object() {return SignedSubmission::Rejected;}
+        if reply["created"]["sub"]["id"].as_str().is_some_and(jmap_id) {SignedSubmission::Accepted}
+        else {SignedSubmission::Uncertain}
+    }
+
+    pub fn clean_signing_draft(
+        &mut self,local:&str,generation:u64,signed:&SigningDraft,
+    )->Result<(),WireError> {
+        if !signed.matches(local,generation) {return Err(WireError::Stopped);}
+        // Provenance from the typed same-generation create/import responses,
+        // not a renderer ID and not a general delete command.
+        self.remove_replaced_draft(local,generation,&signed.id)
+    }
+}
+fn response_body<'a>(
+    json:&'a Value,method:&str,tag:&str,account:&str,
+)->Result<&'a Value,WireError> {
+    let Some([entry])=json["methodResponses"].as_array().map(Vec::as_slice) else { return Err(WireError::Unexpected); };
+    let Some([name,body,id])=entry.as_array().map(Vec::as_slice) else { return Err(WireError::Unexpected); };
+    if name.as_str()!=Some(method)||id.as_str()!=Some(tag)||body["accountId"].as_str()!=Some(account) {
+        return Err(WireError::Unexpected);
+    }
+    Ok(body)
+}

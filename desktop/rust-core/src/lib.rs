@@ -71,3 +71,7 @@ pub mod native_auth_client;
 pub mod mail_push;
 
 pub mod native_blob;
+
+pub mod mail_attachment;
+
+pub mod legacy_migration;

@@ -10,3 +10,13 @@ mod native_profile;
 mod native_sse;
 mod platform_http;
 mod platform_keyring;
+
+mod native_attachment_files;
+
+mod native_eml;
+
+mod native_smime_mime;
+
+mod native_smime_cms;
+
+mod native_smime_verify;

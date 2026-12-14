@@ -86,6 +86,10 @@ impl SystemKeyring for DesktopKeyring {
     }
 }
 impl DesktopKeyring {
+    pub fn read_imported_signer(&mut self,service:&str,thumb:&str)->Result<Option<Vec<u8>>,ProfileError> {
+        if thumb.len()!=40||!thumb.bytes().all(|b| b.is_ascii_hexdigit()) {return Err(ProfileError::Credential);}
+        read_record(service,&format!("smime-imported:{}",thumb.to_ascii_lowercase()))
+    }
     pub fn write_password(&mut self,service:&str,key:&CredentialKey,password:&Secret)->Result<(),ProfileError> {
         if !matches!(key,CredentialKey::Password(_)) { return Err(ProfileError::Credential); }
         write_record(service,selector(key),password.bytes_for_platform())

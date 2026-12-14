@@ -8,6 +8,9 @@ use std::{fs::{self,File,OpenOptions},io::{Read,Write},path::{Path,PathBuf},time
 
 const MAX_CONFIG:u64=1024*1024;
 const LOCK_NAME:&str=".czlmail-rust-owner.lock";
+/// Every legacy schema transition is an explicit native owner choice.
+/// The ordinary existing-cache path continues to refuse an older/unknown DB.
+pub enum CachePolicy { ExistingV15, UpgradeDetached, CreateFresh }
 pub struct DesktopProfile {
     directory:PathBuf,
     service:String,
@@ -40,6 +43,47 @@ impl DesktopProfile {
         Ok(Self {directory:checked,service:namespace.keyring_service().to_owned(),_guard:guard})
     }
     fn matches(&self,namespace:&ProfileNamespace)->bool { self.service==namespace.keyring_service() }
+    pub fn attachment_directory(&self)->Result<crate::native_attachment_files::AttachmentDirectory,ProfileError> {
+        crate::native_attachment_files::AttachmentDirectory::from_profile_root(&self.directory)
+            .map_err(|_| ProfileError::Ownership)
+    }
+    pub fn prepare_cache(&self,policy:CachePolicy)->Result<(),ProfileError> {
+        if matches!(policy,CachePolicy::ExistingV15) {
+            return self.connect_existing_cache().map(|_| ());
+        }
+        let path=self.directory.join(DATABASE_FILENAME);
+        CachePath::check_sidecar_names(&self.directory)?;
+        if matches!(policy,CachePolicy::CreateFresh) {
+            let mut create=OpenOptions::new();
+            create.read(true).write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                create.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+            }
+            drop(create.open(&path).map_err(|_| ProfileError::Ownership)?);
+        }
+        let info=fs::symlink_metadata(&path).map_err(|_| ProfileError::Ownership)?;
+        if !info.is_file() || !safe_metadata(&info) { return Err(ProfileError::Ownership); }
+        let mut db=Connection::open_with_flags(path,OpenFlags::SQLITE_OPEN_READ_WRITE |
+            OpenFlags::SQLITE_OPEN_FULL_MUTEX | OpenFlags::SQLITE_OPEN_NOFOLLOW)
+            .map_err(|_| ProfileError::Read)?;
+        db.busy_timeout(Duration::from_secs(5)).map_err(|_| ProfileError::Read)?;
+        let before=czlmail_core::legacy_migration::owned_version(&db).map_err(|_| ProfileError::Decode)?;
+        if !(0..=15).contains(&before) {return Err(ProfileError::Decode);}
+        if before==0 {
+            let existing:bool=db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%')",
+                [],|row| row.get(0)).map_err(|_| ProfileError::Decode)?;
+            if existing {return Err(ProfileError::Decode);}
+        }
+        db.pragma_update(None,"journal_mode","WAL").map_err(|_| ProfileError::Read)?;
+        db.pragma_update(None,"synchronous","NORMAL").map_err(|_| ProfileError::Read)?;
+        db.pragma_update(None,"foreign_keys",true).map_err(|_| ProfileError::Read)?;
+        czlmail_core::legacy_migration::migrate_owned(&mut db).map_err(|_| ProfileError::Decode)?;
+        Cache::new(&db).map_err(|_| ProfileError::Decode)?;
+        Ok(())
+    }
     pub fn connect_existing_cache(&self)->Result<Connection,ProfileError> {
         let path=self.directory.join(DATABASE_FILENAME);
         let info=fs::symlink_metadata(&path).map_err(|_| ProfileError::Ownership)?;
