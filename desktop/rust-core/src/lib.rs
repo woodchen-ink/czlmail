@@ -28,6 +28,7 @@ pub mod safehttp;
 pub mod sieve;
 pub mod smime;
 pub mod store;
+pub mod syncer;
 pub mod syncseal;
 pub mod upstream;
 

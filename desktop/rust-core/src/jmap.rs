@@ -25,7 +25,7 @@ mod response;
 mod serde_util;
 mod session;
 #[cfg(test)]
-mod test_support;
+pub(crate) mod test_support;
 
 pub use auth::{AuthError, AuthFuture, Authenticator};
 pub use blob::{Download, UploadResponse};
