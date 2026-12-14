@@ -176,13 +176,21 @@ impl Loopback {
 
 pub struct Client { id:String, redirect:String }
 impl Client {
+    pub fn from_explicit_id(id:&str,bound:&Loopback)->Result<Self,OAuthError> {
+        if id.is_empty() || id.len()>4096 || id.bytes().any(|b| b.is_ascii_control()) {
+            return Err(OAuthError::BadRegistration);
+        }
+        Ok(Self {id:id.to_owned(),redirect:bound.uri()})
+    }
+    pub fn id(&self)->&str { &self.id }
+    pub fn redirect_uri(&self)->&str { &self.redirect }
     pub fn decode_registration(
         bytes: &[u8], status: u16, bound: &Loopback,
     ) -> Result<Self,OAuthError> {
         if !matches!(status,200|201) || bytes.len()>65_536 { return Err(OAuthError::BadRegistration); }
         let value: Value = serde_json::from_slice(bytes).map_err(|_| OAuthError::BadRegistration)?;
         let id = value["client_id"].as_str().filter(|id| !id.is_empty()).ok_or(OAuthError::BadRegistration)?;
-        Ok(Self {id:id.to_owned(),redirect:bound.uri()})
+        Self::from_explicit_id(id,bound)
     }
     pub fn reuse(id: &str, old_redirect: &str, bound: &Loopback) -> Option<Self> {
         (!id.is_empty() && old_redirect == bound.uri()).then(|| Self{id:id.to_owned(),redirect:old_redirect.to_owned()})
@@ -253,12 +261,9 @@ impl PendingOAuth {
     }
     pub fn authorized_browser_url(&self) -> &str { &self.authorization_url }
 
-    /// The owner checks exact bound listener/path/method and rejects repeated
-    /// query keys before producing Callback. Never trust desktop JS or copy
-    /// an authorization code from chat/manual input into this boundary.
-    pub fn finish(
-        self, callback: Callback<'_>, clock_ms:u64, crypto: &impl NativeCrypto,
-    ) -> Result<TokenExchange,OAuthError> {
+    pub fn check_callback(
+        &self,callback:Callback<'_>,clock_ms:u64,crypto:&impl NativeCrypto,
+    )->Result<(),OAuthError> {
         if clock_ms >= self.deadline_ms { return Err(OAuthError::Expired); }
         if callback.path != "/callback" || callback.bound_origin != self.client.redirect.trim_end_matches("/callback") {
             return Err(OAuthError::RedirectNotLoopback);
@@ -267,8 +272,19 @@ impl PendingOAuth {
             return Err(OAuthError::StateMismatch);
         }
         if callback.denied { return Err(OAuthError::Denied); }
-        let code = callback.code.filter(|code| !code.is_empty() && code.len()<=8192)
+        callback.code.filter(|code| !code.is_empty() && code.len()<=8192)
             .ok_or(OAuthError::MissingCode)?;
+        Ok(())
+    }
+
+    /// The owner checks exact bound listener/path/method and rejects repeated
+    /// query keys before producing Callback. Never trust desktop JS or copy
+    /// an authorization code from chat/manual input into this boundary.
+    pub fn finish(
+        self, callback: Callback<'_>, clock_ms:u64, crypto: &impl NativeCrypto,
+    ) -> Result<TokenExchange,OAuthError> {
+        self.check_callback(callback.clone(),clock_ms,crypto)?;
+        let code=callback.code.ok_or(OAuthError::MissingCode)?;
         Ok(TokenExchange {
             endpoint:self.token_endpoint,timeout_ms:EXCHANGE_MS,
             body:form(&[
@@ -279,6 +295,7 @@ impl PendingOAuth {
         })
     }
 }
+#[derive(Clone,Copy)]
 pub struct Callback<'a> {
     pub bound_origin:&'a str, pub path:&'a str, pub state:&'a str, pub code:Option<&'a str>, pub denied:bool,
 }

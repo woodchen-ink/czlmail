@@ -69,3 +69,5 @@ pub mod mail_fill;
 pub mod native_auth_client;
 
 pub mod mail_push;
+
+pub mod native_blob;

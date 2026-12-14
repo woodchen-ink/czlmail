@@ -79,6 +79,7 @@ pub struct ConfigFile {
 pub enum ConfigError { Parse, Encode, InvalidSignInId, DuplicateSignInId, UnknownSignIn, SequenceExhausted }
 
 /// Opaque reservation made by the allocator. Never reissue a failed ID.
+#[derive(Clone)]
 pub struct Reservation(String);
 impl Reservation { pub fn id(&self) -> &str { &self.0 } }
 

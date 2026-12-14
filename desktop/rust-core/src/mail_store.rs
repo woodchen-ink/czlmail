@@ -367,19 +367,7 @@ pub fn persist_session_accounts(
     Cache::new(db).map_err(|_| StoreError::Schema)?;
     let tx=db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     if prefix.is_empty() {
-        if session_endpoint.is_empty() || resource.username.is_empty() { return Err(StoreError::CacheOwner); }
-        let user:String=resource.username.chars().map(|ch| ch.to_lowercase().next().unwrap_or(ch)).collect();
-        let expected=format!("{session_endpoint}\0{user}");
-        let observed:Option<String>=tx.query_row(
-            "SELECT value FROM app_settings WHERE key='cacheOwner'",[],|r| r.get(0),
-        ).optional()?;
-        if observed.as_deref().filter(|owner| !owner.is_empty())!=Some(expected.as_str()) {
-            if observed.as_ref().is_some_and(|owner| !owner.is_empty()) { return Err(StoreError::CacheOwner); }
-            let ids=cached_account_ids(&tx)?;
-            if ids.iter().any(|id| {
-                let (owner,server)=split_id(id);
-                owner.is_empty() && !resource.accounts.contains_key(server)
-            }) { return Err(StoreError::CacheOwner); }
+        if let Some(expected)=check_primary_owner(&tx,session_endpoint,resource)? {
             tx.execute(
                 "INSERT INTO app_settings(key,value,updated_at) VALUES ('cacheOwner',?1,?2)
                   ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at",
@@ -411,4 +399,25 @@ pub fn cached_account_ids(db:&Connection)->Result<Vec<String>,StoreError> {
     let mut stmt=db.prepare("SELECT id FROM accounts ORDER BY id")?;
     let rows=stmt.query_map([],|r| r.get::<_,String>(0))?.collect::<Result<Vec<_>,_>>()?;
     Ok(rows)
+}
+
+/// Preflight account adoption without writing owner/cursor/old cache. The
+/// later write rechecks inside IMMEDIATE transaction.
+pub fn check_primary_owner(
+    db:&Connection,session_endpoint:&str,resource:&crate::session_catalog::SessionResource,
+)->Result<Option<String>,StoreError> {
+    if session_endpoint.is_empty() || resource.username.is_empty() { return Err(StoreError::CacheOwner); }
+    let user:String=resource.username.chars().map(|ch| ch.to_lowercase().next().unwrap_or(ch)).collect();
+    let expected=format!("{session_endpoint}\0{user}");
+    let observed:Option<String>=db.query_row(
+        "SELECT value FROM app_settings WHERE key='cacheOwner'",[],|r| r.get(0),
+    ).optional()?;
+    if observed.as_deref().filter(|owner| !owner.is_empty())==Some(expected.as_str()) { return Ok(None); }
+    if observed.as_ref().is_some_and(|owner| !owner.is_empty()) { return Err(StoreError::CacheOwner); }
+    let ids=cached_account_ids(db)?;
+    if ids.iter().any(|id| {
+        let (owner,server)=split_id(id);
+        owner.is_empty() && !resource.accounts.contains_key(server)
+    }) { return Err(StoreError::CacheOwner); }
+    Ok(Some(expected))
 }

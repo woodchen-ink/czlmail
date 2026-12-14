@@ -73,6 +73,9 @@ pub trait NativeSecurePort {
     )->Result<RefreshReply,WireError>;
     /// Persist the token rollover synchronously only while the same route
     /// owns the keyring record. Backend validates service/key and redact logs.
+    fn save_password(
+        &mut self,sign_in:&str,generation:u64,service:&str,key:&CredentialKey,password:&Secret,
+    )->Result<(),TokenFailure>;
     fn save_rotation(
         &mut self,sign_in:&str,generation:u64,service:&str,key:&CredentialKey,token:&OAuthToken,
     )->Result<(),TokenFailure>;
@@ -96,7 +99,7 @@ pub trait SecurePortFactory {
 
 struct RotatingToken {
     current:OAuthToken, token_endpoint: Option<String>, client_id:String,
-    service:String, key:CredentialKey, stale:bool, persist_pending:bool,
+    service:String, key:CredentialKey, stale:bool, persist_pending:bool,may_persist:bool,
 }
 impl RotatingToken {
     fn mark_stale(&mut self) { self.stale=true; }
@@ -125,7 +128,7 @@ impl RotatingToken {
         // A refresh response can omit its refresh_token; continue using the
         // old one only when this same operation succeeded.
         if rotated.refresh.is_none() { rotated.refresh=self.current.refresh.take(); }
-        self.persist_pending=port.save_rotation(prefix,generation,&self.service,&self.key,&rotated).is_err();
+        self.persist_pending=self.may_persist && port.save_rotation(prefix,generation,&self.service,&self.key,&rotated).is_err();
         self.current=rotated;
         self.stale=false;
         Ok(())
@@ -181,6 +184,24 @@ impl<P:NativeSecurePort> AuthenticatedNative<P> {
         }
         SessionResource::decode(&raw.body,&self.allowed).map_err(|_| LoginFailure::Unavailable)
     }
+    pub fn persist_authenticated(
+        &mut self,service:&str,key:&CredentialKey,
+    )->Result<(),TokenFailure> {
+        if !self.port.active(&self.prefix,self.generation) { return Err(TokenFailure::WrongOwner); }
+        match (&self.credential,key) {
+            (Credential::Password{pass,..},CredentialKey::Password(_))=>
+                self.port.save_password(&self.prefix,self.generation,service,key,pass),
+            (Credential::OAuth(token),CredentialKey::OAuth(_))=>
+                self.port.save_rotation(&self.prefix,self.generation,service,key,&token.current),
+            _=>Err(TokenFailure::WrongOwner),
+        }
+    }
+    pub fn note_auth_rejected(&mut self) {
+        if let Credential::OAuth(token)=&mut self.credential { token.mark_stale(); }
+    }
+    pub fn enable_durable_rotation(&mut self) {
+        if let Credential::OAuth(token)=&mut self.credential { token.may_persist=true; }
+    }
     pub fn session_endpoint(&self)->&str { &self.email_session }
     pub fn persist_pending(&self)->bool {
         matches!(&self.credential,Credential::OAuth(token) if token.persist_pending)
@@ -205,12 +226,11 @@ impl<P:NativeSecurePort> BoundHttp for AuthenticatedNative<P> {
 
 pub struct RestoredNative<P> { pub transport:AuthenticatedNative<P>, pub initial_resource:SessionResource }
 pub struct NativeLogin<F> { pub factory:F,pub keyring_service:String }
-impl<F:SecurePortFactory> LoginPort<SavedCredential> for NativeLogin<F> {
-    type Client=RestoredNative<F::Port>;
-    fn restore(
+impl<F:SecurePortFactory> NativeLogin<F> {
+    pub fn probe_credential(
         &mut self,sign_in:&str,generation:u64, config:&ConnectionConfig,
-        allowed:&ApprovedOrigins,secret:SavedCredential,
-    )->Result<AuthorizedSession<Self::Client>,LoginFailure> {
+        allowed:&ApprovedOrigins,secret:SavedCredential,may_persist:bool,
+    )->Result<AuthorizedSession<RestoredNative<F::Port>>,LoginFailure> {
         allowed.endpoint(&config.session_endpoint).map_err(|_| LoginFailure::Unavailable)?;
         let credential=match (config.auth_method.as_str(),secret) {
             ("password",SavedCredential::Password(pass))=>{
@@ -227,7 +247,7 @@ impl<F:SecurePortFactory> LoginPort<SavedCredential> for NativeLogin<F> {
                 let endpoint=metadata.as_ref().map(|m| m.token_endpoint().to_owned());
                 let key=config.credential_key(sign_in).ok_or(LoginFailure::Unavailable)?;
                 Credential::OAuth(RotatingToken {current:token,token_endpoint:endpoint,client_id:config.client_id.clone(),
-                    service:self.keyring_service.clone(),key,stale:false,persist_pending:false})
+                    service:self.keyring_service.clone(),key,stale:false,persist_pending:false,may_persist})
             }
             _=>return Err(LoginFailure::Unavailable),
         };
@@ -243,5 +263,122 @@ impl<F:SecurePortFactory> LoginPort<SavedCredential> for NativeLogin<F> {
             client:RestoredNative{transport,initial_resource},
         })
     }
+}
+impl<F:SecurePortFactory> LoginPort<SavedCredential> for NativeLogin<F> {
+    type Client=RestoredNative<F::Port>;
+    fn restore(
+        &mut self,sign_in:&str,generation:u64,config:&ConnectionConfig,allowed:&ApprovedOrigins,
+        secret:SavedCredential,
+    )->Result<AuthorizedSession<Self::Client>,LoginFailure> {
+        self.probe_credential(sign_in,generation,config,allowed,secret,true)
+    }
     fn retire(&mut self,sign_in:&str) { self.factory.retire_and_drain(sign_in); }
+}
+
+
+/// The native platform returns a generation-cancellable stream from the same
+/// no-redirect authenticated session as JSON JMAP. Not a renderer server.
+pub trait NativeBlobPort:NativeSecurePort {
+    type Reader:std::io::Read;
+    fn open_blob(
+        &mut self,sign_in:&str,generation:u64,endpoint:&str,auth:NativeAuth<'_>,
+        max_body_bytes:u64,
+    )->Result<NativeDownload<Self::Reader>,WireError>;
+    fn upload_blob(
+        &mut self,sign_in:&str,generation:u64,endpoint:&str,auth:NativeAuth<'_>,mime:&str,
+        content_length:u64,source:Box<dyn std::io::Read+Send>,max_response_bytes:usize,
+    )->Result<NativeReply,WireError>;
+}
+pub struct NativeDownload<R> {pub status:u16,pub content_length:Option<u64>,pub stream:R}
+
+impl<P:NativeBlobPort> AuthenticatedNative<P> {
+    pub fn start_blob_download(
+        &mut self,download:&crate::native_blob::DownloadPlan,
+    )->Result<NativeDownload<P::Reader>,crate::native_blob::BlobError> {
+        use crate::native_blob::{BlobError,map_wire};
+        if download.sign_in()!=self.prefix || download.generation()!=self.generation {
+            return Err(BlobError::WrongRoute);
+        }
+        self.allowed.endpoint(download.url()).map_err(|_| BlobError::WrongOrigin)?;
+        self.credentials().map_err(|_| BlobError::Stopped)?;
+        let auth=match &self.credential {
+            Credential::Password{user,pass}=>NativeAuth::Basic{username:user,password:pass},
+            Credential::OAuth(token)=>NativeAuth::Bearer(&token.current.access),
+        };
+        let response=self.port.open_blob(&self.prefix,self.generation,download.url(),auth,download.max_bytes())
+            .map_err(map_wire)?;
+        if response.status==401 && let Credential::OAuth(token)=&mut self.credential { token.mark_stale(); }
+        if response.status!=200 { return Err(BlobError::Transfer); }
+        if !self.port.active(&self.prefix,self.generation) {
+            return Err(BlobError::Stopped);
+        }
+        if response.content_length.is_some_and(|size| size>download.max_bytes()) { return Err(BlobError::Limit); }
+        Ok(response)
+    }
+
+    /// The owner chooses an immutable picker-held file/synthetic bytes and
+    /// ensures cancellation; it must not pass a live mutable path from IPC.
+    pub fn send_blob_upload(
+        &mut self,plan:&crate::native_blob::UploadPlan,source:Box<dyn std::io::Read+Send>,
+    )->Result<crate::native_blob::UploadedBlob,crate::native_blob::BlobError> {
+        use crate::native_blob::{BlobError,map_wire};
+        if plan.sign_in()!=self.prefix || plan.generation()!=self.generation {
+            return Err(BlobError::WrongRoute);
+        }
+        self.allowed.endpoint(plan.url()).map_err(|_| BlobError::WrongOrigin)?;
+        self.credentials().map_err(|_| BlobError::Stopped)?;
+        let auth=match &self.credential {
+            Credential::Password{user,pass}=>NativeAuth::Basic{username:user,password:pass},
+            Credential::OAuth(token)=>NativeAuth::Bearer(&token.current.access),
+        };
+        let count=std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let bounded=CountedUpload {source:std::io::Read::take(source,plan.content_length()),count:count.clone()};
+        let response=self.port.upload_blob(&self.prefix,self.generation,plan.url(),auth,plan.content_type(),
+            plan.content_length(),Box::new(bounded),64<<10).map_err(map_wire)?;
+        if response.status==401 && let Credential::OAuth(token)=&mut self.credential { token.mark_stale(); }
+        if !self.port.active(&self.prefix,self.generation) { return Err(BlobError::Stopped); }
+        if count.load(std::sync::atomic::Ordering::Acquire)!=plan.content_length() { return Err(BlobError::Transfer); }
+        plan.decode(response.status,&response.body)
+    }
+
+    pub fn approved_origins(&self)->&ApprovedOrigins { &self.allowed }
+}
+
+
+struct CountedUpload {
+    source:std::io::Take<Box<dyn std::io::Read+Send>>,
+    count:std::sync::Arc<std::sync::atomic::AtomicU64>,
+}
+impl std::io::Read for CountedUpload {
+    fn read(&mut self,buffer:&mut [u8])->std::io::Result<usize> {
+        let n=std::io::Read::read(&mut self.source,buffer)?;
+        self.count.fetch_add(n as u64,std::sync::atomic::Ordering::Release);
+        Ok(n)
+    }
+}
+
+
+pub trait NativePushPort:NativeSecurePort {
+    type EventReader:std::io::Read+Send;
+    fn open_event_source(
+        &mut self,sign_in:&str,generation:u64,endpoint:&str,auth:NativeAuth<'_>,
+    )->Result<Self::EventReader,WireError>;
+}
+impl<P:NativePushPort> AuthenticatedNative<P> {
+    pub fn listen_mail_events(
+        &mut self,endpoint:&str,generation:u64,
+    )->Result<P::EventReader,WireError> {
+        if generation!=self.generation { return Err(WireError::Stopped); }
+        self.allowed.endpoint(endpoint).map_err(|_| WireError::Stopped)?;
+        self.credentials().map_err(|_| WireError::Unauthorized)?;
+        let auth=match &self.credential {
+            Credential::Password{user,pass}=>NativeAuth::Basic{username:user,password:pass},
+            Credential::OAuth(token)=>NativeAuth::Bearer(&token.current.access),
+        };
+        let result=self.port.open_event_source(&self.prefix,self.generation,endpoint,auth);
+        if matches!(&result,Err(WireError::Unauthorized)) && let Credential::OAuth(token)=&mut self.credential {
+            token.mark_stale();
+        }
+        result
+    }
 }

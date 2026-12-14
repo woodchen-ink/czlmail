@@ -119,9 +119,9 @@ pub fn restore_one<K: SystemKeyring, P: LoginPort<K::Secret>>(
     match result {
         Ok(session) => {
             if session.approved_session_endpoint != config.session_endpoint ||
-                (!config.username.is_empty() && !simple_fold_equal(&config.username,&session.server_username)) ||
+                (config.auth_method!="password" && !config.username.is_empty() && !simple_fold_equal(&config.username,&session.server_username)) ||
                 sessions.check_identity(sign_in,false,&session.approved_session_endpoint,
-                    &session.server_username,None).is_err() {
+                    &session.server_username,(config.auth_method=="password").then_some(config.username.as_str())).is_err() {
                 let transition = sessions.complete_restore(attempt.ticket,RestoreOutcome::Retryable);
                 return Ok(Restored {transition,generation,client:None});
             }
@@ -133,7 +133,7 @@ pub fn restore_one<K: SystemKeyring, P: LoginPort<K::Secret>>(
         }
         Err(failure) => {
             let outcome = match failure {
-                LoginFailure::Confirmed(evidence) => match classify_probe(&config.auth_method,evidence) {
+                LoginFailure::Confirmed(evidence) => match classify_probe(if config.auth_method=="password" {"password"} else {"oauth"},evidence) {
                     ProbeClass::Reauthentication(reason) => RestoreOutcome::Reauth(reason),
                     _ => RestoreOutcome::Retryable,
                 },

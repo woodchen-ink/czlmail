@@ -174,6 +174,21 @@ impl<'a,H:BoundHttp,R:ReconcileStore,F:Fn(&str)->Option<i64>> NativeMailAdapter<
     }
     pub fn metadata_batch(&self)->usize { self.catalog.current().max_objects_in_get().clamp(1,500) }
 
+    /// Post one typed raw-mail import to its authenticated, writable scope.
+    /// No retry of an uncertain import is allowed here.
+    pub fn import_blob(
+        &mut self,local:&str,generation:u64,plan:&crate::native_blob::ImportPlan,
+    )->Result<String,crate::native_blob::BlobError> {
+        use crate::native_blob::{BlobError,map_wire};
+        let account=self.account_for(local,generation).map_err(map_wire)?;
+        if account!=plan.requires_server_account() || !plan.matches_route(local,generation)
+            || self.catalog.current().accounts.get(account).is_none_or(|acc| acc.is_read_only) {
+            return Err(BlobError::WrongRoute);
+        }
+        let raw=self.post(plan.wire()).map_err(map_wire)?;
+        plan.accept(&raw)
+    }
+
     fn collect_reconcile(&mut self, account:&str, expected:String,existing_ids:BTreeSet<String>) -> Result<ReconcileProof,WireError> {
         if expected.is_empty() || !self.owns_server(account) { return Err(WireError::Unexpected); }
         let mut ids=BTreeSet::new();
@@ -244,4 +259,112 @@ struct QueryInventory {
     position:usize,
     total:usize,
     ids:Vec<String>,
+}
+
+
+impl<H:BoundHttp,R:ReconcileStore,F:Fn(&str)->Option<i64>> NativeMailAdapter<'_,H,R,F> {
+    fn writable(&self,local:&str,generation:u64)->Result<&str,WireError> {
+        self.account_for(local,generation)?;
+        let (_,account)=split_id(local);
+        let (bound,_)=self.catalog.current().accounts.get_key_value(account).ok_or(WireError::Stopped)?;
+        if self.catalog.current().accounts[bound].is_read_only { return Err(WireError::Stopped); }
+        Ok(bound)
+    }
+    pub fn compose_identity(
+        &mut self,local:&str,generation:u64,id:&str,
+    )->Result<Option<crate::compose_plan::AcceptedIdentity>,WireError> {
+        let account=self.writable(local,generation)?.to_owned();
+        if !jmap_id(id) { return Err(WireError::Unexpected); }
+        let submission="urn:ietf:params:jmap:submission";
+        let request=json!({"using":[CORE,MAIL,submission],"methodCalls":[
+            ["Identity/get",{"accountId":account,"ids":[id],"properties":["id","name","email"]},"identity"]
+        ]});
+        let raw=self.post(&request)?;
+        let body=one_result(&raw,"Identity/get","identity",&account)?;
+        let rows=body["list"].as_array().ok_or(WireError::Unexpected)?;
+        match rows.as_slice() {
+            []=>Ok(None),
+            [found] if found["id"].as_str()==Some(id)=>{
+                let email=found["email"].as_str().filter(|s| !s.is_empty()&&s.len()<=320
+                    && !s.bytes().any(|b| b.is_ascii_control())).ok_or(WireError::Unexpected)?;
+                Ok(Some(crate::compose_plan::AcceptedIdentity {id:id.to_owned(),
+                    name:found["name"].as_str().unwrap_or("").to_owned(),email:email.to_owned()}))
+            }
+            _=>Err(WireError::Unexpected),
+        }
+    }
+    pub fn send_compose_wire(
+        &mut self,local:&str,generation:u64,wire:&Value,
+    )->Result<Value,WireError> {
+        let account=self.writable(local,generation)?.to_owned();
+        let calls=wire["methodCalls"].as_array().ok_or(WireError::Unexpected)?;
+        if calls.is_empty() || calls.len()>2 { return Err(WireError::Unexpected); }
+        let [name,body,tag]=calls[0].as_array().map(Vec::as_slice).ok_or(WireError::Unexpected)?
+            else { return Err(WireError::Unexpected); };
+        if name.as_str()!=Some("Email/set") || tag.as_str()!=Some("create") ||
+            body["accountId"].as_str()!=Some(account.as_str()) ||
+            body.as_object().is_none_or(|map| map.len()!=2) ||
+            body["create"].as_object().is_none_or(|m| m.len()!=1 || !m.contains_key("draft")) {
+            return Err(WireError::Unexpected);
+        }
+        if let Some(second)=calls.get(1) {
+            let [name,body,tag]=second.as_array().map(Vec::as_slice).ok_or(WireError::Unexpected)?
+                else { return Err(WireError::Unexpected); };
+            if name.as_str()!=Some("EmailSubmission/set") || tag.as_str()!=Some("submit") ||
+                body["accountId"].as_str()!=Some(account.as_str()) ||
+                body.as_object().is_none_or(|m| m.len()!=3) ||
+                body["create"].as_object().is_none_or(|m| m.len()!=1) ||
+                body["create"]["sub"]["emailId"].as_str()!=Some("#draft") ||
+                body["onSuccessUpdateEmail"].as_object().is_none_or(|m| m.len()!=1 || !m.contains_key("#sub")) {
+                return Err(WireError::Unexpected);
+            }
+        }
+        serde_json::from_slice(&self.post(wire)?).map_err(|_| WireError::Unexpected)
+    }
+    pub fn compose_draft_attachments(
+        &mut self,local:&str,generation:u64,email:&str,
+    )->Result<Vec<crate::compose_plan::AttachmentRef>,WireError> {
+        let account=self.writable(local,generation)?.to_owned();
+        if !jmap_id(email) { return Err(WireError::Unexpected); }
+        let req=json!({"using":[CORE,MAIL],"methodCalls":[
+            ["Email/get",{"accountId":account,"ids":[email],"properties":["id","attachments"]},"draft-parts"]
+        ]});
+        let raw=self.post(&req)?;
+        let result=one_result(&raw,"Email/get","draft-parts",&account)?;
+        let Some([email_row])=result["list"].as_array().map(Vec::as_slice) else { return Err(WireError::Unexpected); };
+        if email_row["id"].as_str()!=Some(email) { return Err(WireError::Unexpected); }
+        let Some(parts)=email_row["attachments"].as_array() else { return Ok(vec![]); };
+        if parts.len()>500 { return Err(WireError::Unexpected); }
+        parts.iter().filter(|part| !part.is_null()).map(|part| {
+            let blob=part["blobId"].as_str().filter(|id| jmap_id(id)).ok_or(WireError::Unexpected)?;
+            Ok(crate::compose_plan::AttachmentRef {blob_id:blob.to_owned(),
+                mime:part["type"].as_str().unwrap_or_default().to_owned(),
+                name:part["name"].as_str().unwrap_or_default().to_owned(),
+                cid:part["cid"].as_str().unwrap_or_default().trim_matches(['<','>']).to_owned()})
+        }).collect()
+    }
+    /// Application checked this ID as a previously retained same-account
+    /// draft before allowing the transport to delete it.
+    pub fn remove_replaced_draft(
+        &mut self,local:&str,generation:u64,email:&str,
+    )->Result<(),WireError> {
+        let account=self.writable(local,generation)?.to_owned();
+        if !jmap_id(email) { return Err(WireError::Unexpected); }
+        let request=json!({"using":[CORE,MAIL],"methodCalls":[
+            ["Email/set",{"accountId":account,"destroy":[email]},"old-draft"]
+        ]});
+        let reply=one_result(&self.post(&request)?,"Email/set","old-draft",&account)?;
+        if reply["destroyed"].as_array().is_some_and(|rows| rows.len()==1 && rows[0].as_str()==Some(email))
+            || reply["notDestroyed"][email]["type"].as_str()==Some("notFound") { return Ok(()); }
+        Err(WireError::Unexpected)
+    }
+}
+fn one_result(bytes:&[u8],method:&str,tag:&str,account:&str)->Result<Value,WireError> {
+    let json:Value=serde_json::from_slice(bytes).map_err(|_| WireError::Unexpected)?;
+    let Some([entry])=json["methodResponses"].as_array().map(Vec::as_slice) else { return Err(WireError::Unexpected); };
+    let Some([name,body,id])=entry.as_array().map(Vec::as_slice) else { return Err(WireError::Unexpected); };
+    if name.as_str()!=Some(method)||id.as_str()!=Some(tag)||body["accountId"].as_str()!=Some(account) {
+        return Err(WireError::Unexpected);
+    }
+    Ok(body.clone())
 }

@@ -108,3 +108,14 @@ impl PushLoop {
     }
     pub fn retire(&mut self) { self.phase=Phase::Retired; }
 }
+
+
+/// Build the original bounded mail EventSource target from the authenticated
+/// session's already approved URL template. Do not insert UI-selected URLs.
+pub fn mail_stream_url(
+    plan:&StreamPlan<'_>,allowed:&crate::native_oauth::ApprovedOrigins,
+)->Result<String,crate::native_blob::BlobError> {
+    let ping=plan.heartbeat_s.to_string();
+    let types=plan.types.join(",");
+    crate::native_blob::expand(plan.template,&[("types",&types),("closeafter","no"),("ping",&ping)],allowed)
+}

@@ -1,0 +1,12 @@
+//! Native service compiler unit for the full client. Separate from the
+//! released Wails application and from the locked Tauri offline preview.
+//! Future original-frame host integration must pass native ownership,
+//! asset provenance and default migration review before using the worker.
+pub(crate) use czlmail_preview::legacy_client;
+mod native_html_text;
+mod native_login_flow;
+mod native_mail_worker;
+mod native_profile;
+mod native_sse;
+mod platform_http;
+mod platform_keyring;

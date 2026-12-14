@@ -92,6 +92,11 @@ pub struct RestoreTicket { id: String, generation: u64 }
 impl RestoreTicket { pub fn generation(&self)->u64 { self.generation } }
 pub struct RestoreRequest { pub ticket: RestoreTicket, pub credential: CredentialKey }
 pub struct InteractiveTicket { id: String, generation: u64 }
+impl InteractiveTicket {
+    pub fn sign_in(&self)->&str { &self.id }
+    pub fn generation(&self)->u64 { self.generation }
+}
+
 impl InteractiveTicket { pub fn id(&self) -> &str { &self.id } }
 pub enum RestoreOutcome {
     Established { server_username: String, sync_ready: bool },
@@ -313,6 +318,27 @@ impl SessionSet {
 
     pub fn cancel_interactive(&mut self, ticket: InteractiveTicket) {
         self.pending.retain(|p| p.id != ticket.id || p.generation != ticket.generation);
+    }
+
+    /// Build the exact old config record without publishing the route;
+    /// the native owner can durably stage it and roll back on a vault error.
+    pub fn plan_interactive_config(
+        &self,ticket:&InteractiveTicket,mut config:ConnectionConfig,server_username:&str,
+        typed_username:Option<&str>,
+    )->Result<ConfigFile,SessionError> {
+        let pending=self.pending.iter().find(|p| p.id==ticket.id && p.generation==ticket.generation)
+            .ok_or(SessionError::Stale)?;
+        if !config.configured() { return Err(SessionError::NotConfigured); }
+        self.check_identity(&ticket.id,pending.reservation.is_some(),&config.session_endpoint,
+            server_username,typed_username)?;
+        config.signed_out=false;
+        let mut planned=self.saved.clone();
+        if let Some(reservation)=&pending.reservation {
+            planned.add_reserved(reservation.clone(),config).map_err(SessionError::InvalidConfig)?;
+        } else {
+            planned.set_existing(&ticket.id,config).map_err(SessionError::InvalidConfig)?;
+        }
+        Ok(planned)
     }
 
     /// Trusted native adapter only; call after successful independent provider
