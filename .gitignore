@@ -46,5 +46,5 @@ AGENTS.md
 /mobile/
 
 # Rust 构建产物
-/desktop/target/
+/desktop/target*/
 /desktop/src-tauri/gen/
