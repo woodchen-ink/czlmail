@@ -31,8 +31,7 @@
 - 仅将 Markdown 内字面量 `<br>` 转成换行，BR 起始块保留后续正文，不开放任意 HTML；先完整转换全局引用和脚注，再按 HAST 源位置筛出实时区块。脚注区只渲染一次，跨视口跳转先挂载源位置，再等异步布局稳定定位。
 - 实时预览不将整段正文设为 atomic range，Backspace/Delete 按字符处理；React widget 更新复用 DOM，不因前面修改导致图片反复挂载。
 - 已通过本机 28 项笔记回归、15 项 i18n 回归、笔记相关 lint、前端类型检查与生产静态构建，以及 Go 笔记/MCP 桥回归。真实隔离 Chromium 已验证表格、180段长文脚注正跳/回跳、源码不变和无浏览器异常；Windows 隔离程序已直接 Go 编译通过。macOS 包由正式发布 CI 验证。
-- 回归入口：前端 `pnpm test:notes` 与 `pnpm test:notes-browser`（使用系统 Chromium，可设 `CHROME_BIN`）；Go 为 `go test ./internal/notes ./internal/mcpbridge`。Wails 绑定不提交，新检出须先 `wails generate module` 再做前端类型检查；CI 平台构建会生成绑定。
-- 本机 Go1.27 与已安装 Wails CLI 的旧资源分析依赖不兼容；本次以前端构建后 `go build -tags desktop,production` 生成隔离 exe 验证，未修改全局 CLI 或项目依赖。
+- 回归入口：前端 `pnpm test:notes` 与 `pnpm test:notes-browser`（使用系统 Chromium，可设 `CHROME_BIN`）；内核为 `cargo test -p czlmail-core notes`（在 `desktop/` 下）。
 
 ## 编辑体验、时间与日记（2026-10-22）
 
@@ -154,7 +153,7 @@ Notes/
 ### 4.2 插入流程
 
 1. 用户粘贴图片、拖入文件或通过文件选择器添加附件。
-2. Go 校验大小、类型和库内路径，复制至受控暂存区；普通 Markdown 粘贴仍按文本处理。
+2. 内核校验大小、类型和库内路径，复制至受控暂存区；普通 Markdown 粘贴仍按文本处理。
 3. 附件在本机完成持久化后，返回 attachmentId 和相对路径。
 4. 在当前光标位置插入链接，并保存正文；多文件保持操作顺序。
 5. 后台先同步附件，再同步首次引用该附件的正文版本。
@@ -353,14 +352,14 @@ revision 覆盖正文、路径、附件与删除状态，目录有自己的版�
 - 现有 `lib/api.ts`、`lib/app-bus.ts`、`components/app-shell.tsx`：模块类型、绑定调用、事件和导航集成。
 - 沿用 Tailwind / Shadcn、LocaleProvider 与 t()，英文词典覆盖全部新文案；文件内容不翻译。
 
-### 8.2 Go 与本地存储
+### 8.2 内核与本地存储
 
-- `desktop/internal/notes/`：领域服务、路径安全、保存日志、队列、引用维护和冲突处理；不依赖 Wails UI。
-- `desktop/internal/store/`：按现有迁移方式加笔记表、设置键与检索接口。
-- `desktop/internal/syncer/` / `jmapx/`：补充 FileNode 条件写、结果核实及所需能力适配。
-- `desktop/api_notes.go`：薄 Wails 桥，不放同步业务；体积增长时按查询、编辑、附件拆文件。
-- `desktop/mcp_tools_notes.go`：复用 notes service 的工具注册；按职责拆分，避免大文件。
-- Wails 绑定通过生成更新，不手改 `wailsjs/`。
+- `desktop/rust-core/src/notes/`：领域服务、路径安全、保存日志、队列、引用维护和冲突处理；不依赖界面。
+- `desktop/rust-core/src/store/`：按现有迁移方式加笔记表、设置键与检索接口。
+- `desktop/rust-core/src/syncer/` / `jmap/`：补充 FileNode 条件写、结果核实及所需能力适配。
+- `desktop/rust-core/src/app/notes_api.rs`、`notes_files.rs`、`notes_journal.rs`：界面方法与同步调度，不放同步业务。
+- `desktop/rust-core/src/app/mcp_tools_notes.rs`：复用 notes service 的工具注册。
+- 界面方法的签名在 `frontend/wailsjs/`（手工维护，见其 README）。
 
 UI、MCP 和后台队列统一经过 notes service。可复用文件下载、上传、权限、危险文件打开策略，但不能依赖会弹原生文件选择框的 UI 方法来实现 MCP。
 
@@ -416,7 +415,7 @@ UI、MCP 和后台队列统一经过 notes service。可复用文件下载、上
 19. 对比页区分远端实时与离线缓存；采用任一版本前保留恢复副本；解决冲突期间第三台设备更新仍触发条件写冲突。
 20. AI 助手始终固定在设置按钮上方，窗口缩放不混入顶部业务区；关闭笔记不改变其他快捷键含义。
 
-验证命令沿用项目：在 `desktop/frontend/` 执行 `pnpm test:i18n`、`pnpm test:notes-sync`、`pnpm lint`、`pnpm build`（预先生成 Wails 绑定）；在 `desktop/` 执行新增 notes / store / syncer 测试及 `go test ./internal/mcpbridge`。完整构建和跨平台交互未做时单独标记，不能用静态检查替代。
+验证命令沿用项目：在 `desktop/frontend/` 执行 `pnpm test:i18n`、`pnpm test:notes-sync`、`pnpm lint`、`pnpm build`；在 `desktop/` 执行 `cargo test -p czlmail-core`（notes / store / syncer / mcpbridge）。完整构建和跨平台交互未做时单独标记，不能用静态检查替代。
 
 笔记工作区的网络同步状态与本地操作锁分开：首次绑定 Notes 后后台同步，不等待整库下载才允许打开已有本地笔记；手动同步先保存当前草稿，再发起网络同步，期间仍可选择及编辑本地笔记。同步按钮单独显示转动状态并合并重复请求，失败后恢复可重试状态并提示错误。`test:notes-sync` 用可控的未完成网络请求覆盖首次进入、手动同步中打开笔记、同步失败及本地保存失败后的恢复，不代替桌面端真实交互验收。
 
@@ -426,12 +425,12 @@ UI、MCP 和后台队列统一经过 notes service。可复用文件下载、上
 
 项目现状按本次工作区读取结果记录，不表示已运行或改造：
 
-- `desktop/api_files.go`：FileNode 文件列表、blob 上传、目录与文件操作、按需下载；当前删除可递归 destroy，不能直接用作笔记回收站。
-- `desktop/internal/store/filenode.go`：账号级 FileNode 元数据缓存和权限字段。
-- `desktop/internal/syncer/pim_write.go`：SetPIM 在线请求后 ResyncPIM，不提供持久化离线笔记写队列。
-- `desktop/internal/store/search.go`：现有 FTS5 trigram 和短查询回退基础。
-- `desktop/mcp_server.go`、`mcp_tools_contacts.go`、`mcp_tools_util.go`：现有 MCP 注册、文件只读工具与权限入口。
-- `desktop/internal/store/settings.go`、`frontend/components/settings/settings-shell.tsx`：本地设置存储与设置 UI。
+- `desktop/rust-core/src/app/files.rs`：FileNode 文件列表、blob 上传、目录与文件操作、按需下载；当前删除可递归 destroy，不能直接用作笔记回收站。
+- `desktop/rust-core/src/store/filenode.rs`：账号级 FileNode 元数据缓存和权限字段。
+- `desktop/rust-core/src/syncer/pim_write.rs`：SetPIM 在线请求后 ResyncPIM，不提供持久化离线笔记写队列。
+- `desktop/rust-core/src/store/search.rs`：现有 FTS5 trigram 和短查询回退基础。
+- `desktop/rust-core/src/app/ai_mcp_server.rs`、`mcp_tools_contacts.rs`、`mcp_tools.rs`：现有 MCP 注册、文件只读工具与权限入口。
+- `desktop/rust-core/src/store/settings.rs`、`frontend/components/settings/settings-shell.tsx`：本地设置存储与设置 UI。
 - `desktop/frontend/components/app-shell.tsx`：按访问挂载，模块切换隐藏保留状态。
 
 官方资料（查阅日期 2026-10-19）：

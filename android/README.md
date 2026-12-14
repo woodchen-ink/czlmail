@@ -49,7 +49,7 @@ native/app/src/main/java/net/czl/mail/
 - **调用链**：界面照常调 `wailsjs/go/main/App`，`native-bridge.ts` 转成插件 `call`，Java 在后台线程调 JNI → 内核 `App::call` 按方法名分发。
   内核的事件经 JNI 回调到插件 `notifyListeners`。字符串一律以 UTF-8 `byte[]` 过 JNI：`NewStringUTF` 的 modified UTF-8 处理不了 emoji
 - **环境变量**：`HOME`（配置、缓存库、日志落在 `files/.config/czlmail`）、`XDG_CACHE_HOME`/`TMPDIR`（缓存目录）、`TZ`（Android 没有 `/etc/localtime`）在 `start` 之前由 `Native.setenv` 设进进程环境
-- **SQLite**：rusqlite 的 bundled（随内核编进来，带 FTS5）。Go 版时 modernc 在 x86_64 上被 seccomp 杀掉、只能换 mattn，Rust 版没有这个区分。包里仍带 x86_64 供模拟器用
+- **SQLite**：rusqlite 的 bundled（随内核编进来，带 FTS5），与桌面端相同。包里带 x86_64 供模拟器用
 - **本地路径**：页面源是 `https://localhost`，`/czl-*` 与页面同源，由 `LocalWebViewClient` 拦截，`localUrl()` 在安卓返回相对路径（iOS 才需要 `czl-local://`）
 - **凭据**：Android Keystore 里生成不可导出的 AES 密钥，密文存私有 SharedPreferences；没有明文回落。程序关闭备份（密钥不随备份迁移，恢复后的密文解不开）
 - **后台收信**：Stalwart 只有 EventSource 推送，没有能直达手机的通道。`SyncService`（`specialUse` 前台服务）让进程与长连接常驻，

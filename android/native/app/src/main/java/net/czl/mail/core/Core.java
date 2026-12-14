@@ -13,7 +13,7 @@ import org.json.JSONObject;
 /**
  * 内核 (Rust, desktop/rust-mobile) 的包装。内核在进程里只启动一次, 由界面 (MainActivity) 或后台同步服务 (SyncService) 先到者启动;
  * 启动 (读配置、开缓存库、恢复会话) 在后台线程进行, 之前到达的调用与本地路径请求等待启动完成,
- * 与桌面端 Wails 先跑 OnStartup 再处理绑定调用的顺序一致。
+ * 与桌面端先启动内核再处理绑定调用的顺序一致。
  */
 public final class Core {
     private static final CountDownLatch started = new CountDownLatch(1);

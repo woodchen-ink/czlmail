@@ -42,7 +42,7 @@ The desktop and phone apps are one code base with the same features; MCP and fol
 many decisions here. But a webmail lives in a browser tab. CZL Mail exists so that **a JMAP server + one native
 app** is the whole setup:
 
-- **Starts instantly.** A native Go binary with the system WebView: no browser, no server-side web app to deploy.
+- **Starts instantly.** A native Rust binary (Tauri) with the system WebView: no browser, no server-side web app to deploy.
 - **Opens mail instantly.** Everything is cached in a local SQLite database and kept current over a single
   JMAP push (EventSource) connection. Reading, searching and switching folders hit the disk, not the network.
 - **System-level notifications.** New mail and calendar reminders arrive through the OS notification center,
@@ -231,16 +231,15 @@ The file is only fetched over HTTPS, so its origin is guaranteed by the domain's
 
 ## Build from source
 
-Requires Go 1.26+, Node 22+, pnpm and the [Wails v2 CLI](https://wails.io/docs/gettingstarted/installation) (v2.17).
+Requires Rust (the toolchain pinned in `desktop/rust-toolchain.toml` is installed by rustup on first use), Node 22+ and pnpm.
 
 ```bash
-cd desktop
-wails dev      # development with hot reload
-wails build    # build/bin/czlmail(.exe)
-go test ./...  # unit tests
+cd desktop/frontend && pnpm install && pnpm build   # static export, embedded into the executable
+cd .. && cargo run -p czlmail                       # run the desktop app
+cargo test --workspace                              # unit tests
 ```
 
-On Windows, `build.bat v0.1.0` builds the executable and the NSIS installer.
+On Windows, `build.bat v2026.12.0` builds the executable and the NSIS installer into `desktop/build/bin`.
 The Android app also needs JDK 21 and the Android SDK + NDK; see [android/README.md](android/README.md).
 
 Integration tests run against a live server and are skipped unless credentials come from the environment
@@ -276,4 +275,4 @@ on the [releases page](https://github.com/woodchen-ink/czlmail/releases).
 
 - [Stalwart](https://stalw.art) — the JMAP mail server this client was first built for
 - [Bulwark](https://github.com/bulwarkmail/webmail) — whose feature set and filter format this client follows
-- [go-jmap](https://git.sr.ht/~rockorager/go-jmap), [Wails](https://wails.io), [TipTap](https://tiptap.dev), [shadcn/ui](https://ui.shadcn.com)
+- [Tauri](https://tauri.app), [TipTap](https://tiptap.dev), [shadcn/ui](https://ui.shadcn.com)

@@ -39,7 +39,7 @@
 [Bulwark](https://github.com/bulwarkmail/webmail) 是 Stalwart 上很好的 JMAP 网页邮箱，本项目的很多设计都参考了它。
 但网页邮箱始终活在浏览器标签页里。CZL Mail 的目标是：**一台 JMAP 服务器加一个原生客户端**就够了，不用再单独部署网页邮箱。
 
-- **原生启动，秒开。** Go 原生程序加系统自带的 WebView，不依赖浏览器，也不用在服务器上部署网页应用。
+- **原生启动，秒开。** Rust 原生程序（Tauri）加系统自带的 WebView，不依赖浏览器，也不用在服务器上部署网页应用。
 - **邮件缓存，打开即看。** 所有邮件缓存在本地 SQLite，通过一条 JMAP 推送（EventSource）连接实时保持同步；
   阅读、搜索、切换文件夹读的是本地磁盘，而不是等网络。
 - **系统级通知。** 新邮件和日程提醒走操作系统通知中心；关掉窗口驻留托盘（macOS 为菜单栏）、开机自启后都能及时收到。
@@ -208,16 +208,15 @@ Stalwart 可以把用户认证交给外部身份提供商（OIDC 目录，例如
 
 ## 从源码构建
 
-需要 Go 1.26+、Node 22+、pnpm 与 [Wails v2 CLI](https://wails.io/docs/gettingstarted/installation)（v2.17）。
+需要 Rust（版本钉在 `desktop/rust-toolchain.toml`，首次使用时由 rustup 自动安装）、Node 22+ 与 pnpm。
 
 ```bash
-cd desktop
-wails dev      # 开发模式，热重载
-wails build    # 产物在 build/bin/
-go test ./...  # 单元测试
+cd desktop/frontend && pnpm install && pnpm build   # 前端静态导出，编译时嵌进程序
+cd .. && cargo run -p czlmail                       # 运行桌面端
+cargo test --workspace                              # 单元测试
 ```
 
-Windows 上可以用 `build.bat v0.1.0` 一次生成程序与 NSIS 安装包。
+Windows 上可以用 `build.bat v2026.12.0` 一次生成程序与 NSIS 安装包，产物在 `desktop/build/bin`。
 Android 版另外需要 JDK 21 与 Android SDK + NDK，见 [android/README.md](android/README.md)。
 
 集成测试连接真实服务器，凭据只从环境变量读取（`CZLMAIL_TEST_SESSION`、`CZLMAIL_TEST_USER`、`CZLMAIL_TEST_PASS`），未提供时自动跳过。
@@ -247,4 +246,4 @@ Android 版另外需要 JDK 21 与 Android SDK + NDK，见 [android/README.md](a
 
 - [Stalwart](https://stalw.art) —— 本客户端最初为它打造的 JMAP 邮件服务器
 - [Bulwark](https://github.com/bulwarkmail/webmail) —— 功能设计与过滤规则格式的参考
-- [go-jmap](https://git.sr.ht/~rockorager/go-jmap)、[Wails](https://wails.io)、[TipTap](https://tiptap.dev)、[shadcn/ui](https://ui.shadcn.com)
+- [Tauri](https://tauri.app)、[TipTap](https://tiptap.dev)、[shadcn/ui](https://ui.shadcn.com)

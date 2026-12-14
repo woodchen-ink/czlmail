@@ -52,12 +52,12 @@ node smoke.mjs
   AI (配置、翻译、总结) → 附加登录 (添加、读信、用它回信) → 返回 JSON 与 models.ts 比对 → 窗口按钮 (最大化 / 还原 /
   最小化、单实例唤出、关闭只隐藏) → 退出登录。
 - **形状比对** (`shapes.mjs`): 调界面读数据用的六十多个方法, 与 `frontend/wailsjs/go/models.ts` 逐字段比对;
-  缺字段、多字段、标量类型不对算失败。数组 / 对象为 null 与 Go 的 nil 切片一致, 只记进 `out/shapes.txt`。
+  缺字段、多字段、标量类型不对算失败。数组 / 对象为 null 不算失败 (旧版对空列表也返回 null), 只记进 `out/shapes.txt`。
 
 ## 注意
 
 - 只结束自己启动的进程 (按 PID)。结束时用 `czlmail purge` 删掉开发实例的数据目录, 另删 WebView 数据目录
-  (`%APPDATA%\czlmail-<实例>.exe`, purge 不删它, Go 版也一样)。purge 对开发实例不碰钥匙串, 由
+  (`%APPDATA%\czlmail-<实例>.exe`, purge 不删它)。purge 对开发实例不碰钥匙串, 由
   `cleanup-keychain.ps1` 删掉 `czlmail-<实例>:` 开头的条目 (AI Key、中途失败没退出登录时的密码), 不碰正式版的 `czlmail:`。
 - 不点「打开」附件 / 网盘文件: 那会用系统程序打开 (记事本等), 下载路径由 `files` 一步的上传与 `attachments` 的预览覆盖。
 - 跑的时候会弹系统通知 (新邮件、日程), 标题是「CZL Mail (uismoke)」。
