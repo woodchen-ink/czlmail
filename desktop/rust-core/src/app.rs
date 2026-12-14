@@ -40,14 +40,23 @@ mod filters;
 pub mod hooks;
 mod mail_local;
 mod message_tags;
+mod open_requests;
+mod own_addresses;
 mod pim_local;
 mod reminders;
 mod search_scope;
 mod session;
+mod session_guard;
 mod settings;
 mod signature_library;
+mod signin;
+mod signin_connect;
+mod signin_hint;
+mod signin_manage;
+mod signin_runtime;
 mod smart_folders;
 mod state;
+mod sync_events;
 mod system;
 mod templates;
 mod trust;
@@ -57,6 +66,8 @@ mod unread_folders;
 
 #[cfg(test)]
 mod coverage;
+#[cfg(test)]
+mod signin_scenarios;
 #[cfg(test)]
 pub(crate) mod testing;
 
@@ -121,6 +132,8 @@ pub struct App {
     pub(crate) emls: eml::Registry,
     pub(crate) unread: unread::Badge,
     pub(crate) hooks: hooks::Hooks,
+    /// 会话侧的进程内状态 (通知、打开请求、自己的地址、授权流程), 见 `signin_runtime`。
+    pub(crate) sessions: signin_runtime::Runtime,
 }
 
 impl App {
@@ -139,6 +152,7 @@ impl App {
             emls: eml::Registry::default(),
             unread: unread::Badge::default(),
             hooks: hooks::Hooks::default(),
+            sessions: signin_runtime::Runtime::default(),
         })
     }
 
@@ -168,6 +182,9 @@ impl App {
             return Some(result);
         }
         if let Some(result) = unified::dispatch(self, method, args).await {
+            return Some(result);
+        }
+        if let Some(result) = signin::dispatch(self, method, args).await {
             return Some(result);
         }
         search_scope::dispatch(self, method, args).await
@@ -251,4 +268,5 @@ pub(crate) fn implemented(name: &str) -> bool {
         || mail_local::ASYNC_METHODS.contains(&name)
         || unified::ASYNC_METHODS.contains(&name)
         || search_scope::ASYNC_METHODS.contains(&name)
+        || signin::ASYNC_METHODS.contains(&name)
 }
