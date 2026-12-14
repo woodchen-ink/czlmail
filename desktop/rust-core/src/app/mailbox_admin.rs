@@ -158,6 +158,9 @@ struct PullStatus {
 
 /// 整夹拉取: 把服务端这个文件夹的全部邮件元数据拉进本地, 之后离线翻阅与本地搜索都能覆盖到历史邮件。
 /// 在后台开始, 立即返回; 同一文件夹正在拉取时报 2080, 避免连点两次跑出两条互相重复下载的任务。
+///
+/// 进度事件 (含完成) 一定在本方法返回之后才发: 界面在调用返回后才显示「开始拉取」的提示,
+/// 空文件夹或很小的文件夹拉得比返回还快时, 完成提示会被它盖掉、再也不消失。
 async fn pull_mailbox(app: &Arc<App>, args: &Args) -> AppResult<()> {
     let (account, mailbox): (String, String) = (args.get(0)?, args.get(1)?);
     let s = app.mail_syncer(&account).await?;
@@ -171,8 +174,10 @@ async fn pull_mailbox(app: &Arc<App>, args: &Args) -> AppResult<()> {
     {
         return Err(AppError::new(2080, "this folder is already being pulled"));
     }
+    let (returned, after_return) = return_gate();
     let app = Arc::clone(app);
     tokio::spawn(async move {
+        after_return.await;
         run_pull(&app, &s, account, mailbox).await;
         app.mail
             .pulls
@@ -180,7 +185,22 @@ async fn pull_mailbox(app: &Arc<App>, args: &Args) -> AppResult<()> {
             .unwrap_or_else(PoisonError::into_inner)
             .remove(&key);
     });
+    // 返回时放开闸门 (见 [`return_gate`])。
+    drop(returned);
     Ok(())
+}
+
+/// 方法返回之后才放行的闸门: 方法持有前者, 返回时丢下; 后台任务先等后者。
+/// 等到之后再让出一次, 让返回路径 (直到交给界面) 先走完。
+fn return_gate() -> (
+    tokio::sync::oneshot::Sender<()>,
+    impl Future<Output = ()> + Send + 'static,
+) {
+    let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+    (tx, async move {
+        let _ = rx.await;
+        tokio::task::yield_now().await;
+    })
 }
 
 async fn run_pull(app: &App, s: &Syncer, account: String, mailbox: String) {
@@ -217,10 +237,11 @@ async fn run_pull(app: &App, s: &Syncer, account: String, mailbox: String) {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
+    use std::sync::Arc;
 
     use serde_json::json;
 
+    use super::return_gate;
     use crate::{app::mail_testing::MailServer, jmaptest};
 
     #[tokio::test]
@@ -299,6 +320,54 @@ mod tests {
         }
     }
 
+    /// 后台任务在方法返回 (丢下闸门) 之前不会开始, 多线程运行时也一样。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn pull_events_wait_for_the_method_to_return() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let (returned, after_return) = return_gate();
+        let started = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&started);
+        tokio::spawn(async move {
+            after_return.await;
+            flag.store(true, Ordering::SeqCst);
+        });
+        for _ in 0..20 {
+            tokio::task::yield_now().await;
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert!(
+            !started.load(Ordering::SeqCst),
+            "ran before the method returned"
+        );
+        drop(returned);
+        crate::wait::until("task to start", || started.load(Ordering::SeqCst)).await;
+    }
+
+    /// 空文件夹拉得最快: 方法返回时还没有任何进度事件, 之后完成事件照样到。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn pull_of_empty_folder_reports_after_returning() {
+        let m = MailServer::start().await;
+        for _ in 0..20 {
+            m.t.events.clear();
+            m.t.app
+                .call("PullMailbox", vec![json!("a"), json!("archive")])
+                .await
+                .unwrap();
+            assert!(
+                m.t.events.payloads("mail:pull-progress").is_empty(),
+                "progress emitted before PullMailbox returned"
+            );
+            crate::wait::until("pull done", || {
+                m.t.events
+                    .payloads("mail:pull-progress")
+                    .iter()
+                    .any(|a| a[0]["done"] == true)
+                    && m.t.app.mail.pulls.lock().unwrap().is_empty()
+            })
+            .await;
+        }
+    }
+
     #[tokio::test]
     async fn pull_mailbox_reports_progress() {
         let m = MailServer::start().await;
@@ -315,13 +384,11 @@ mod tests {
                 .await,
             Ok(json!(null))
         );
-        for _ in 0..100 {
+        crate::wait::until("pull to finish", || {
             let idle = m.t.app.mail.pulls.lock().unwrap().is_empty();
-            if idle && m.t.events.names().iter().any(|n| n == "mail:changed") {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
+            idle && m.t.events.names().iter().any(|n| n == "mail:changed")
+        })
+        .await;
         let names = m.t.events.names();
         assert!(
             names.contains(&"mail:pull-progress".to_owned()),

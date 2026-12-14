@@ -52,6 +52,8 @@ const READY_WAIT: Duration = Duration::from_secs(30);
 pub(super) struct LiveSession {
     syncer: Arc<Syncer>,
     tasks: Mutex<Tasks>,
+    /// 会话用的凭据; 退出、移除登录时经 [`Session::retire_credentials`] 让 OAuth 令牌源停止落盘。
+    credentials: Option<auth::Credentials>,
 }
 
 #[derive(Default)]
@@ -65,7 +67,13 @@ impl LiveSession {
         Self {
             syncer,
             tasks: Mutex::default(),
+            credentials: None,
         }
+    }
+
+    pub(super) fn with_credentials(mut self, credentials: auth::Credentials) -> Self {
+        self.credentials = Some(credentials);
+        self
     }
 
     /// 登记一个跟着会话走的后台任务; 会话已停时立即中止它。
@@ -101,6 +109,12 @@ impl Session for LiveSession {
 
     fn syncer(&self) -> Option<Arc<Syncer>> {
         Some(Arc::clone(&self.syncer))
+    }
+
+    async fn retire_credentials(&self) {
+        if let Some(c) = &self.credentials {
+            c.retire().await;
+        }
     }
 
     async fn fill_mailbox_page(
@@ -253,7 +267,7 @@ impl App {
                 .with_events(Arc::new(SessionEvents::new(self, sign_in))),
         );
         let _ = guard.syncer.set(Arc::downgrade(&syncer));
-        let live = Arc::new(LiveSession::new(Arc::clone(&syncer)));
+        let live = Arc::new(LiveSession::new(Arc::clone(&syncer)).with_credentials(credentials));
         {
             let mut st = self.write_state();
             let Some(si) = st.sign_in_mut(sign_in) else {
@@ -422,10 +436,11 @@ impl App {
         cfg: Config,
     ) -> Result<(), ConnectError> {
         let credentials = if cfg.auth_method == AUTH_PASSWORD {
+            let (endpoint, username) = (cfg.session_endpoint.clone(), cfg.username.clone());
+            // 密钥库调用会阻塞, 放到阻塞线程上做。
             match self
-                .credentials
-                .load_password(&cfg.session_endpoint, &cfg.username)
-                .map_err(AppError::from)?
+                .blocking(move |a| Ok(a.credentials.load_password(&endpoint, &username)?))
+                .await?
             {
                 Some(p) if !p.is_empty() => auth::Credentials::Basic {
                     username: cfg.username.clone(),
@@ -444,11 +459,19 @@ impl App {
         sign_in: &str,
         cfg: &Config,
     ) -> Result<auth::Credentials, ConnectError> {
-        let Some(token) = self
-            .credentials
-            .load_token(sign_in, &cfg.issuer)
-            .map_err(AppError::from)?
-        else {
+        let (credentials, id, issuer) = (
+            self.credentials.clone(),
+            sign_in.to_owned(),
+            cfg.issuer.clone(),
+        );
+        // 密钥库调用会阻塞, 放到阻塞线程上做。
+        let loaded = tokio::task::spawn_blocking(move || credentials.load_token(&id, &issuer))
+            .await
+            .map_err(|err| {
+                tracing::error!(%err, "load token task failed");
+                AppError::new(2996, "internal task failed")
+            })?;
+        let Some(token) = loaded.map_err(AppError::from)? else {
             return Err(no_stored_credential());
         };
         // 重新发现一次端点: 服务器升级后地址可能变化。失败时不中断 —— 用缓存的端点通常仍能刷新成功。

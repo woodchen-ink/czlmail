@@ -151,7 +151,7 @@ mod tests {
             tokio::spawn(async move { s.sync_mail("a").await })
         };
         srv.blocked.notified().await;
-        tokio::time::timeout(Duration::from_secs(5), s.close())
+        tokio::time::timeout(crate::wait::PATIENCE, s.close())
             .await
             .expect("close waited for a request, not just for writes");
         srv.release.notify_one();
@@ -191,13 +191,10 @@ mod tests {
         let wait = |want_open: bool| {
             let streams = streams.clone();
             async move {
-                for _ in 0..500 {
-                    if (streams.load(Ordering::SeqCst) > 0) == want_open {
-                        return;
-                    }
-                    tokio::time::sleep(Duration::from_millis(10)).await;
-                }
-                panic!("push stream open = {} never reached", want_open);
+                crate::wait::until(&format!("push stream open = {want_open}"), || {
+                    (streams.load(Ordering::SeqCst) > 0) == want_open
+                })
+                .await;
             }
         };
         wait(true).await;

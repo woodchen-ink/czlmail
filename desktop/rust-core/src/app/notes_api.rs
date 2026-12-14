@@ -503,15 +503,10 @@ mod tests {
         (srv, acc, Arc::new(Syncer::new(client, t.store())))
     }
 
-    /// 等到条件成立, 最多 10 秒。
-    async fn eventually(mut ok: impl FnMut() -> bool) -> bool {
-        for _ in 0..200 {
-            if ok() {
-                return true;
-            }
-            sleep(Duration::from_millis(50)).await;
-        }
-        false
+    /// 等到条件成立 (上限见 [`crate::wait::PATIENCE`])。
+    async fn eventually(ok: impl FnMut() -> bool) -> bool {
+        crate::wait::until("condition", ok).await;
+        true
     }
 
     /// 会话连上后调度循环给笔记库挂上远端: 绑定、新建、离开笔记时上传, 手动同步没有遗留问题;

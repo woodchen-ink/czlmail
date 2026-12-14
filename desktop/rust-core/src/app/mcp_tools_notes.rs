@@ -1,8 +1,8 @@
 //! 笔记工具 (Go `mcp_tools_notes.go`): 与编辑器用同一个带版本的本地服务, 不另开存储路径。
 //!
-//! 每次调用先经 `acquire_mcp` 取得许可: 模块关着、没开读或写权限时拒绝, 关闭权限要等进行中的调用结束。
-//! Go 版在端点启动时按笔记设置决定登记哪些笔记工具 (改设置会重启端点); 这里的工具表不随设置变,
-//! 全部登记, 是否可用完全由执行时的许可决定 (结果相同: 关着的模块、没开的写权限调用都被拒)。
+//! 同 Go 版, 端点启动时按笔记设置决定列出哪些笔记工具 ([`NoteAccess`]): 模块关着或没开读权限时一个都不列,
+//! 只读时只列读工具; 改笔记设置会重启端点。列出之后每次调用仍先经 `acquire_mcp` 取得许可:
+//! 端点启动后设置变了 (重启之前)、关闭权限要等进行中的调用结束, 都由许可把关。
 
 use std::sync::Arc;
 
@@ -367,8 +367,48 @@ async fn resolve_note_conflict(app: Arc<App>, input: ResolveIn) -> ToolResult<Ca
     .await?)
 }
 
-pub(super) fn add(tools: &mut Vec<McpTool>) {
-    tools.extend([
+/// 按笔记设置列出哪些笔记工具 (Go `addNoteTools` 开头的判断)。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NoteAccess {
+    /// 模块关着、没开读权限, 或读不到设置 (没登录): 不列笔记工具。
+    Hidden,
+    /// 只列读工具。
+    Read,
+    ReadWrite,
+}
+
+impl NoteAccess {
+    pub(crate) fn of(config: Option<crate::notes::Config>) -> Self {
+        match config {
+            Some(c) if c.enabled && c.allow_read && c.allow_write => Self::ReadWrite,
+            Some(c) if c.enabled && c.allow_read => Self::Read,
+            _ => Self::Hidden,
+        }
+    }
+
+    /// 端点启动时的笔记设置。
+    pub(crate) fn current(app: &App) -> Self {
+        Self::of(app.note_service().ok().map(|s| s.config()))
+    }
+
+    fn lists(self, tool: &McpTool) -> bool {
+        let read_only = tool
+            .tool
+            .annotations
+            .as_ref()
+            .and_then(|a| a.read_only_hint)
+            == Some(true);
+        match self {
+            Self::Hidden => false,
+            Self::Read => read_only,
+            Self::ReadWrite => true,
+        }
+    }
+}
+
+pub(super) fn add(tools: &mut Vec<McpTool>, access: NoteAccess) {
+    let mut notes = Vec::new();
+    notes.extend([
         tool(
             "list_note_vaults",
             "列出本机已配置笔记库及同步状态，不自动创建目录。",
@@ -912,4 +952,5 @@ pub(super) fn add(tools: &mut Vec<McpTool>) {
             resolve_note_conflict,
         ),
     ]);
+    tools.extend(notes.into_iter().filter(|t| access.lists(t)));
 }

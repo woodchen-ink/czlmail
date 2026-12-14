@@ -243,10 +243,10 @@ async fn install_update(app: &Arc<App>) -> AppResult<Value> {
     })
     .await?;
     if cfg!(target_os = "android") {
-        // 经宿主请求 installPackage 交给系统安装器; 同 Go 包成 2154 (原生壳的原因只进日志)。
+        // 经宿主请求 installPackage 交给系统安装器。
         if let Err(err) = app.install_package(&path).await {
             tracing::warn!(%err, "start installer");
-            return Err(AppError::new(2154, "start installer"));
+            return Err(installer_error(&err));
         }
         return Ok(Value::Null);
     }
@@ -260,6 +260,13 @@ async fn install_update(app: &Arc<App>) -> AppResult<Value> {
         }
     });
     Ok(Value::Null)
+}
+
+/// 交给系统安装器失败 (Go `api_update.go`: `fmt.Errorf("2154 start installer: %w", err)`):
+/// 码是 2154, 原生壳的原因 (还没允许安装未知应用时的 2272 ...) 跟在后面。界面按第一个登记过的码显示
+/// 「安装更新失败」, 与 Go 版相同; 原因留在报错原文与日志里。
+fn installer_error(err: &AppError) -> AppError {
+    AppError::new(2154, format!("start installer: {err}"))
 }
 
 #[cfg(test)]
@@ -313,5 +320,17 @@ mod tests {
         assert!(!is_release_version(""));
         assert!(is_release_version("v2026.12.0"));
         assert!(is_release_version("v1.0.2"));
+    }
+
+    /// 没允许安装未知应用: 报错与 Go 版逐字相同, 码是 2154, 原生壳的 2272 原因跟在后面。
+    #[test]
+    fn installer_error_keeps_native_reason_like_go() {
+        let native = AppError::new(2272, "请先允许 CZL Mail 安装应用，然后再点一次更新");
+        let err = installer_error(&native);
+        assert_eq!(err.code, 2154);
+        assert_eq!(
+            err.to_string(),
+            "2154 start installer: 2272 请先允许 CZL Mail 安装应用，然后再点一次更新"
+        );
     }
 }

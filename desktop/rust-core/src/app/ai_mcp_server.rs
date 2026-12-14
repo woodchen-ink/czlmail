@@ -32,6 +32,8 @@ pub(super) const MCP_PATH: &str = "/mcp";
 /// 单个请求体的上限 (同 Go 版 48 MiB): 附件以 base64 经工具参数传入。
 const MAX_REQUEST_BODY: usize = 48 << 20;
 
+pub(crate) use super::mcp_tools_notes::NoteAccess;
+
 /// 一个工具调用的结果。
 pub(crate) type ToolFuture = Pin<Box<dyn Future<Output = Result<CallToolResult, McpError>> + Send>>;
 
@@ -43,13 +45,10 @@ pub(crate) struct McpTool {
     pub(crate) call: Arc<dyn Fn(Arc<App>, JsonObject) -> ToolFuture + Send + Sync>,
 }
 
-/// 登记全部工具。
-///
-/// 待接 (下一波): Go 的 `addMailTools` / `addOrganizeTools` / `addSmartFolderTools` / `addComposeTools` /
-/// `addCalendarTools` / `addContactFileTools` / `addNoteTools` (`mcp_tools_*.go`) 移植后在这里逐个调用,
-/// 每个往 `tools` 里加自己的 [`McpTool`]。新增或改名工具后同步更新 AI 助手页的工具清单。
-pub(crate) fn register_tools(tools: &mut Vec<McpTool>) {
-    super::mcp_tools::register(tools);
+/// 登记全部工具 (各领域在 `mcp_tools_*.rs` 里往 `tools` 里加自己的 [`McpTool`]); 笔记工具按 `notes` 列出,
+/// 笔记设置变了由调用方重启端点。新增或改名工具后同步更新 AI 助手页的工具清单。
+pub(crate) fn register_tools(tools: &mut Vec<McpTool>, notes: NoteAccess) {
+    super::mcp_tools::register(tools, notes);
 }
 
 /// 端点背后的 MCP 服务: 每个会话一个, 共享同一份工具表。
@@ -106,9 +105,14 @@ impl ServerHandler for Handler {
 
 /// 端点的路由: `/mcp` 上的 Streamable HTTP, 外面套一层令牌与 Origin 检查。
 /// 返回路由与停掉全部会话的句柄。
-pub(super) fn router(app: Weak<App>, token: String, version: String) -> (Router, StopSessions) {
+pub(super) fn router(
+    app: Weak<App>,
+    token: String,
+    version: String,
+    notes: NoteAccess,
+) -> (Router, StopSessions) {
     let mut tools = Vec::new();
-    register_tools(&mut tools);
+    register_tools(&mut tools, notes);
     let handler = Handler {
         app,
         tools: Arc::new(tools),

@@ -2,7 +2,7 @@
 //!
 //! 桌面端用系统证书存储里带私钥的证书 (Windows: CurrentUser\My + NCrypt; macOS: 钥匙串里的身份 +
 //! SecKeyCreateSignature), 私钥不导出, 签名经 [`super::KeySigner`] 交给系统完成。这部分需要平台 FFI,
-//! 本模块尚未移植, 只留出接口。手机上只用导入的证书 ([`ImportedCertificates`]): iOS 的第三方程序取不到
+//! 实现在 `smime/system.rs` (经 `rust-platform-ffi`), 本模块只定义接口。手机上只用导入的证书 ([`ImportedCertificates`]): iOS 的第三方程序取不到
 //! 描述文件装进系统的身份, Android 的系统证书要经 KeyChain 逐个授权, 都不能像桌面那样直接列出来。
 
 use jiff::Timestamp;

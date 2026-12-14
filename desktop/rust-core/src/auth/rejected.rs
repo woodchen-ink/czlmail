@@ -416,6 +416,73 @@ mod tests {
         assert_eq!(refreshes.load(Ordering::SeqCst), 1);
     }
 
+    /// 落盘要等一会儿的令牌库: 记下开始与完成的次数, 测并发的作废。
+    #[derive(Default)]
+    struct SlowStore {
+        started: AtomicUsize,
+        finished: AtomicUsize,
+    }
+
+    impl TokenStore for SlowStore {
+        fn load(&self) -> AppResult<Option<Token>> {
+            Ok(None)
+        }
+        fn save(&self, _token: &Token) -> AppResult<()> {
+            self.started.fetch_add(1, Ordering::SeqCst);
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            self.finished.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+    }
+
+    // 退出登录与续期并发: 作废等在途的落盘做完才返回 (之后删条目不会被写回), 作废之后续期的令牌不再落盘。
+    #[tokio::test]
+    async fn test_retire_waits_for_inflight_save_and_stops_saving() {
+        let srv = spawn_server(|_| {
+            (
+                200,
+                r#"{"access_token":"a2","token_type":"bearer","refresh_token":"r2","expires_in":3600}"#,
+            )
+        })
+        .await;
+        let store = Arc::new(SlowStore::default());
+        let src = Arc::new(token_config(srv.addr).token_source(
+            Some(Token {
+                access_token: "a1".into(),
+                refresh_token: "r1".into(),
+                expiry: hours_from_now(-1),
+                ..Token::default()
+            }),
+            Some(Arc::clone(&store) as Arc<dyn TokenStore>),
+        ));
+
+        let refreshing = tokio::spawn({
+            let src = Arc::clone(&src);
+            async move { src.token().await.map(|t| t.access_token) }
+        });
+        // 等落盘开始 (不按时间猜): 这时作废必须等它做完。
+        while store.started.load(Ordering::SeqCst) == 0 {
+            assert!(!refreshing.is_finished(), "续期没有落盘");
+            tokio::task::yield_now().await;
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        Credentials::OAuth(Arc::clone(&src)).retire().await;
+        assert_eq!(
+            store.finished.load(Ordering::SeqCst),
+            1,
+            "作废返回时还有落盘在进行"
+        );
+        assert_eq!(
+            refreshing.await.ok().and_then(Result::ok).as_deref(),
+            Some("a2")
+        );
+
+        // 作废之后的续期照常取到令牌, 但不写密钥库。
+        src.mark_stale();
+        assert!(src.token().await.is_ok());
+        assert_eq!(store.started.load(Ordering::SeqCst), 1, "作废之后又落盘了");
+    }
+
     #[tokio::test]
     async fn test_no_refresh_token_is_rejection() {
         let cfg = Config {

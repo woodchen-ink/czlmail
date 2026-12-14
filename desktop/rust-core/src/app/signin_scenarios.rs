@@ -112,15 +112,9 @@ impl Scenario {
     }
 }
 
-/// 等条件成立, 最多 10 秒。
-async fn eventually(what: &str, mut cond: impl FnMut() -> bool) {
-    for _ in 0..200 {
-        if cond() {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    panic!("timed out waiting for {what}");
+/// 等条件成立 (上限见 [`crate::wait::PATIENCE`])。
+async fn eventually(what: &str, cond: impl FnMut() -> bool) {
+    crate::wait::until(what, cond).await;
 }
 
 /// 服务器 + 一个用户 (个人账号 `c`) + 一封收件箱里的信。

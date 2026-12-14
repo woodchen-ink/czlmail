@@ -1,5 +1,6 @@
 //! 对应 Go 版 `server_test.go` 与 `example_test.go`。Go 版的 `TestSyncerAgainstMock` 用真实的同步器跑,
-//! 同步器还没移植, 这里用内核的 JMAP 客户端发同步器会发的请求 (引导、增量、写回、发信、推送)。
+//! 这里不经同步器, 直接用内核的 JMAP 客户端发同步器会发的请求 (引导、增量、写回、发信、推送),
+//! 只测假服务器本身; 同步器对着它跑的测试在 `syncer` 与 `app` 里。
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -152,16 +153,11 @@ async fn syncer_against_mock() {
         .event_source(&EventSourceOptions::default())
         .await
         .unwrap();
-    for _ in 0..100 {
-        if srv.stream_count(Some(&u)) > 0 {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+    crate::wait::until("push stream", || srv.stream_count(Some(&u)) > 0).await;
     assert_eq!(srv.stream_count(Some(&u)), 1);
     let mut initial = Vec::new();
     for _ in 0..2 {
-        match tokio::time::timeout(Duration::from_secs(5), es.next()).await {
+        match tokio::time::timeout(crate::wait::PATIENCE, es.next()).await {
             Ok(Ok(Some(PushEvent::State(c)))) => initial.extend(c.changed.into_keys()),
             other => panic!("initial state: {other:?}"),
         }
@@ -172,7 +168,7 @@ async fn syncer_against_mock() {
         subject: "pushed".into(),
         ..Email::default()
     });
-    match tokio::time::timeout(Duration::from_secs(5), es.next()).await {
+    match tokio::time::timeout(crate::wait::PATIENCE, es.next()).await {
         Ok(Ok(Some(PushEvent::State(c)))) => {
             assert!(
                 c.changed["a"].contains_key("Email"),
@@ -190,7 +186,7 @@ async fn syncer_against_mock() {
         Err(JmapError::Http { status: 401, .. })
     ));
     assert!(matches!(
-        tokio::time::timeout(Duration::from_secs(5), es.next()).await,
+        tokio::time::timeout(crate::wait::PATIENCE, es.next()).await,
         Ok(Ok(None))
     ));
     assert_eq!(srv.stream_count(Some(&u)), 0);

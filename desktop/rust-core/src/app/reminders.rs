@@ -4,8 +4,8 @@
 //! 任务自带提醒 (alerts, 别的客户端设的) 时按它们算, 相对开始与相对结束都按截止时间算 (任务没有时长, 截止即结束);
 //! 没有时在截止时刻提醒, 全天任务在当天 9:00; 重复的任务每次截止各提醒一次。
 //!
-//! 轮询弹通知、移动端整表登记 (宿主请求 scheduleReminders) 与日程的展开 (`expandEvents`, 日历领域) 还没接;
-//! 这里给出它们共用的计算: 任务提醒表、提醒文案、登记用的稳定 id 与条数上限。
+//! 轮询弹通知与移动端整表登记 (宿主请求 scheduleReminders) 在 `reminder_loop`; 这里给出它们共用的计算:
+//! 任务提醒表、提醒文案、登记用的稳定 id 与条数上限。
 
 use jiff::{SignedDuration, Timestamp, ZonedDateTime, civil, tz::TimeZone};
 use serde::Serialize;

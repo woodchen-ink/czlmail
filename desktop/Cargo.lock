@@ -1043,6 +1043,7 @@ dependencies = [
  "core-foundation-sys",
  "security-framework",
  "security-framework-sys",
+ "webview2-com",
  "windows 0.101.0",
 ]
 

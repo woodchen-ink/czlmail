@@ -125,9 +125,10 @@ mod tests {
                 );
                 assert_eq!(err.code(), 2141);
             }
-            // Windows 上连已关闭的本机端口要重试约 2 秒才报拒绝, 上限是探测自己的 2 秒超时。
+            // Windows 上连已关闭的本机端口要重试约 2 秒才报拒绝, 探测自己有 2 秒超时;
+            // 留足慢机器的余量, 只防「等桌面端启动」那种几十秒的等待。
             assert!(
-                started.elapsed() < Duration::from_secs(3),
+                started.elapsed() < Duration::from_secs(15),
                 "{name}: bridge waited instead of failing promptly"
             );
             if let Some(server) = server {

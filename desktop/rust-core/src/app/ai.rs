@@ -583,9 +583,10 @@ fn random_id() -> AppResult<String> {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Instant;
 
     use axum::{Router, http::header, response::IntoResponse, routing::post};
+    use std::time::Instant;
+
     use serde_json::json;
 
     use super::*;
@@ -784,15 +785,8 @@ mod tests {
             )
             .await
             .unwrap();
-
-        let id = t
-            .app
-            .call("StartAI", vec![json!({"kind":"polish","text":"hi"})])
-            .await
-            .unwrap();
-        let id = id.as_str().unwrap().to_owned();
+        let (id, chunks) = start_and_finish(&t, "hi", false).await;
         assert_eq!(id.len(), 16);
-        let chunks = wait_done(&t, &id).await;
         assert_eq!(
             chunks[0],
             json!({"id":id,"delta":"好","done":false,"error":""})
@@ -801,35 +795,68 @@ mod tests {
             chunks.last().unwrap(),
             &json!({"id":id,"delta":"","done":true,"error":""})
         );
-        assert_eq!(t.app.call("TestAI", vec![]).await.unwrap(), json!("好"));
+        crate::wait::until_async("TestAI", async || {
+            match t.app.call("TestAI", vec![]).await {
+                Ok(v) => v == json!("好"),
+                Err(err) if err.code == 2302 => false,
+                Err(err) => panic!("TestAI: {err}"),
+            }
+        })
+        .await;
 
-        let slow = t
-            .app
-            .call("StartAI", vec![json!({"kind":"polish","text":"slow"})])
-            .await
-            .unwrap();
-        let slow = slow.as_str().unwrap().to_owned();
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        t.app.call("CancelAI", vec![json!(slow)]).await.unwrap();
-        let chunks = wait_done(&t, &slow).await;
+        let (_, chunks) = start_and_finish(&t, "slow", true).await;
         assert_eq!(chunks.last().unwrap()["error"], "context canceled");
     }
 
-    async fn wait_done(t: &TestApp, id: &str) -> Vec<Value> {
-        let start = Instant::now();
+    /// 开始一个 AI 任务 (`cancel` 时随即取消) 并等它结束, 返回任务 id 与它的全部块。
+    ///
+    /// Windows 凭据管理器在机器很忙时会把存在的条目读成「没有」(全量测试并行加压时实测 8 条线程各读 300 次,
+    /// 一轮里有 931 次读成 NotFound, 不忙时 0 次), 这时任务以 2302 失败: 整个重来, 不算这里要测的失败。
+    async fn start_and_finish(t: &TestApp, text: &str, cancel: bool) -> (String, Vec<Value>) {
+        let deadline = Instant::now() + crate::wait::PATIENCE;
         loop {
-            let chunks = t.events.payloads(EVENT_AI_STREAM);
-            let mine: Vec<Value> = chunks
+            assert!(Instant::now() < deadline, "AI key never readable");
+            let started = t
+                .app
+                .call("StartAI", vec![json!({"kind":"polish","text":text})])
+                .await;
+            let id = match started {
+                Ok(id) => id.as_str().unwrap().to_owned(),
+                Err(err) if err.code == 2302 => {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    continue;
+                }
+                Err(err) => panic!("StartAI: {err}"),
+            };
+            if cancel {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                t.app.call("CancelAI", vec![json!(id)]).await.unwrap();
+            }
+            let chunks = wait_done(t, &id).await;
+            let error = chunks.last().unwrap()["error"].as_str().unwrap_or_default();
+            if error.starts_with("2302") {
+                continue;
+            }
+            return (id, chunks);
+        }
+    }
+
+    /// 等这个任务的结束块。全量并行跑时 (密钥库读写、建连接都在排队) 一个流式请求可能要好几秒,
+    /// 上限放宽到 [`crate::wait::PATIENCE`], 正常情况照样立即返回。
+    async fn wait_done(t: &TestApp, id: &str) -> Vec<Value> {
+        let mine = || -> Vec<Value> {
+            t.events
+                .payloads(EVENT_AI_STREAM)
                 .into_iter()
                 .filter_map(|mut args| args.pop())
                 .filter(|c| c["id"] == id)
-                .collect();
-            if mine.last().is_some_and(|c| c["done"] == true) {
-                return mine;
-            }
-            assert!(start.elapsed() < Duration::from_secs(10), "no done chunk");
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
+                .collect()
+        };
+        crate::wait::until("AI done chunk", || {
+            mine().last().is_some_and(|c| c["done"] == true)
+        })
+        .await;
+        mine()
     }
 
     #[tokio::test]

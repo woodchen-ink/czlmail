@@ -2,8 +2,6 @@
 //! 登录 → 引导同步 → 读信 → 标已读 → 存草稿 / 发信 → 日程 → 笔记 → 退出。各领域之间的接线
 //! (会话连上后笔记挂上远端、正文预取、网盘同步文件、提醒) 都走正式路径, 不挂任何假会话。
 
-use std::time::Duration;
-
 use serde_json::{Value, json};
 
 use super::testing::TestApp;
@@ -28,14 +26,8 @@ async fn call(t: &TestApp, method: &str, args: Vec<Value>) -> Value {
     }
 }
 
-async fn eventually(what: &str, mut ok: impl AsyncFnMut() -> bool) {
-    for _ in 0..200 {
-        if ok().await {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    panic!("timed out waiting for {what}");
+async fn eventually(what: &str, ok: impl AsyncFnMut() -> bool) {
+    crate::wait::until_async(what, ok).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -181,9 +173,20 @@ async fn sign_in_read_compose_calendar_notes_sign_out() {
         ],
     )
     .await;
-    assert_eq!(call(&t, "SyncNotes", vec![]).await, json!(0));
-    let stored = call(&t, "ReadNote", vec![vault_id.into(), note["id"].clone()]).await;
-    assert_eq!(stored["status"], json!("synced"), "{stored}");
+    // 刚登录时设置、模板的同步也在写网盘, 笔记的条件写入可能撞上 state 变化而留到下一轮
+    // (调度器稍后自己会再试): 一直同步到上传完, 期间不能出现问题。
+    let note_id = note["id"].clone();
+    eventually("note synced", async || {
+        assert_eq!(call(&t, "SyncNotes", vec![]).await, json!(0));
+        let stored = call(
+            &t,
+            "ReadNote",
+            vec![vault_id.clone().into(), note_id.clone()],
+        )
+        .await;
+        stored["status"] == json!("synced")
+    })
+    .await;
 
     // 退出: 会话停掉, 凭据删掉, 界面回到登录页。
     call(&t, "SignOut", vec![]).await;

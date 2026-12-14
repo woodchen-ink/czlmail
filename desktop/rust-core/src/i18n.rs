@@ -319,7 +319,7 @@ mod tests {
     }
 
     /// 后端经 `t("…")` 用到的原文, 每个语言文件都要有 (Go `TestBackendTextsTranslated` 的机制;
-    /// 内核各模块还没有自己的界面文案时扫出的条数可以是 0, App 层移植后由它兜底)。
+    /// 扫 `src` 下全部 `t("…")` 调用)。
     #[test]
     fn backend_texts_translated() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");

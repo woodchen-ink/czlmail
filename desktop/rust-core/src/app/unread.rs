@@ -174,11 +174,10 @@ mod tests {
         );
         assert_eq!(t.app.unread.counted(), None);
         t.app.refresh_unread_soon();
-        tokio::time::sleep(std::time::Duration::from_millis(900)).await;
-        assert_eq!(
-            t.app.call("GetUnreadTotal", vec![]).await.unwrap(),
-            json!(3)
-        );
+        crate::wait::until_async("unread total", async || {
+            t.app.call("GetUnreadTotal", vec![]).await.unwrap() == json!(3)
+        })
+        .await;
         assert!(t.events.names().contains(&"mail:unread".to_owned()));
     }
 }

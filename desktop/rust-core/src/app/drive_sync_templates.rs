@@ -170,7 +170,8 @@ mod tests {
         );
 
         // 等本机改动触发的后台合并做完, 之后两边再合并都不该写网盘。
-        tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+        a.app.hooks.drive.settled().await;
+        b.app.hooks.drive.settled().await;
         a.app.call("SyncTemplates", Vec::new()).await.unwrap();
         b.app.call("SyncTemplates", Vec::new()).await.unwrap();
         let writes = srv.calls_to("FileNode/set").len();

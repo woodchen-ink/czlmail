@@ -229,7 +229,10 @@ pub(crate) mod tests {
             .write(|tx| upsert_mailboxes(tx, "c", std::slice::from_ref(&inbox)))
             .unwrap();
         t.app.refresh_unread_soon();
-        tokio::time::sleep(std::time::Duration::from_millis(900)).await;
+        crate::wait::until("tray badge", || {
+            host.calls().contains(&"badge 4".to_owned())
+        })
+        .await;
         let calls = host.calls();
         assert!(calls.contains(&"icon true".to_owned()), "{calls:?}");
         assert!(

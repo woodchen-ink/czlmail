@@ -194,6 +194,10 @@ impl App {
             return Ok(());
         }
         let token = self.blocking(|a| mcp_token(&*a.store()?)).await?;
+        // 笔记工具按此刻的笔记设置列出 (Go 同); 改笔记设置会重启端点。
+        let notes = self
+            .blocking(|a| Ok(ai_mcp_server::NoteAccess::current(a)))
+            .await?;
 
         let listener = match TcpListener::bind(("127.0.0.1", MCP_DEFAULT_PORT)).await {
             Ok(l) => l,
@@ -206,8 +210,12 @@ impl App {
             tracing::error!(%err, "listen mcp");
             AppError::new(2140, "listen mcp")
         })?;
-        let (router, sessions) =
-            ai_mcp_server::router(Arc::downgrade(self), token.clone(), self.version.clone());
+        let (router, sessions) = ai_mcp_server::router(
+            Arc::downgrade(self),
+            token.clone(),
+            self.version.clone(),
+            notes,
+        );
         let task = tokio::spawn(async move {
             if let Err(err) = axum::serve(listener, router).await {
                 tracing::error!(%err, "mcp server");
@@ -328,7 +336,7 @@ mod tests {
             .unwrap();
         assert_eq!(resp.status(), 403);
 
-        // 真正的 MCP 客户端能握手并列出工具 (这一波还没有工具)。
+        // 真正的 MCP 客户端能握手并列出工具。
         let transport = StreamableHttpClientTransport::with_client(
             http.clone(),
             StreamableHttpClientTransportConfig::with_uri(url.clone()).auth_header(token.clone()),
@@ -342,8 +350,9 @@ mod tests {
         .unwrap();
         let info = client.peer_info().unwrap();
         assert_eq!(info.server_info.as_ref().unwrap().name, "czlmail");
-        // 与 Go 版登记的工具数一致 (testdata/mcp_tools_go.json)。
-        assert_eq!(client.peer().list_all_tools().await.unwrap().len(), 54);
+        // 与 Go 版登记的工具数一致 (testdata/mcp_tools_go.json 的 54 个): 没登录时读不到笔记设置,
+        // 同 Go 不列 17 个笔记工具。
+        assert_eq!(client.peer().list_all_tools().await.unwrap().len(), 54 - 17);
         let _ = client.cancel().await;
 
         // 换令牌: 端点重启, 旧令牌失效。

@@ -23,11 +23,11 @@ impl App {
         if let Some(app) = self.arc() {
             app.stop_push(id).await;
         }
-        let (clear, others) = {
+        let (clear, others, old) = {
             let mut st = self.write_state();
             let others = st.extra.len();
             let si = st.sign_in_mut(id).ok_or_else(|| unknown_sign_in(id))?;
-            si.stop();
+            let old = si.stop();
             si.reason.clear();
             let clear = id == accountid::PRIMARY && others == 0;
             if clear {
@@ -37,8 +37,12 @@ impl App {
                 si.signed_out = true;
                 si.cfg.signed_out = true;
             }
-            (clear, others)
+            (clear, others, old)
         };
+        // 删凭据之前让令牌源停止落盘: 在途的续期不能把刚删掉的令牌写回来。
+        if let Some(old) = old {
+            old.retire_credentials().await;
+        }
 
         // 钥匙串条目按配置文件里的用户名存 (登录时输入的写法), 内存里的已换成服务器返回的写法。
         let mut saved = Config::default();
@@ -56,7 +60,7 @@ impl App {
             c.signed_out = true;
             f.set_sign_in(id, c)
         });
-        let deleted = self.delete_credentials(id, &saved);
+        let deleted = self.delete_credentials(id, saved).await;
         if id == accountid::PRIMARY {
             // 系统里登记的日程提醒 (移动端) 跟着清掉: 退出后不该再替这个账号弹通知。
             self.plan_reminders_soon(true);
@@ -71,20 +75,27 @@ impl App {
     }
 
     /// 删掉这个登录保存在密钥库里的凭据; 没存过不算错。
-    fn delete_credentials(&self, id: &str, cfg: &Config) -> AppResult<()> {
-        let mut first = Ok(());
-        if !cfg.username.is_empty() && !cfg.session_endpoint.is_empty() {
-            first = self
-                .credentials
-                .delete_password(&cfg.session_endpoint, &cfg.username);
-        }
-        if !cfg.issuer.is_empty() {
-            let res = self.credentials.delete_token(id, &cfg.issuer);
-            if first.is_ok() {
-                first = res;
+    /// 密钥库调用会阻塞 (Windows 上删后还要读回核对), 放到阻塞线程上做。
+    async fn delete_credentials(&self, id: &str, cfg: Config) -> AppResult<()> {
+        let (credentials, id) = (self.credentials.clone(), id.to_owned());
+        tokio::task::spawn_blocking(move || {
+            let mut first = Ok(());
+            if !cfg.username.is_empty() && !cfg.session_endpoint.is_empty() {
+                first = credentials.delete_password(&cfg.session_endpoint, &cfg.username);
             }
-        }
-        first.map_err(AppError::from)
+            if !cfg.issuer.is_empty() {
+                let res = credentials.delete_token(&id, &cfg.issuer);
+                if first.is_ok() {
+                    first = res;
+                }
+            }
+            first.map_err(AppError::from)
+        })
+        .await
+        .map_err(|err| {
+            tracing::error!(%err, "delete credentials task failed");
+            AppError::new(2996, "internal task failed")
+        })?
     }
 
     /// `RemoveSignIn`: 移除一个附加登录及其本机缓存与凭据 (主登录用 SignOut)。
@@ -142,9 +153,13 @@ impl App {
             (si.stop(), si.cfg.clone(), st.primary.cfg.clone())
         };
         self.sessions.cancel_flows(Some(id));
-        // 删缓存之前等在途的写入做完: 之后它们都会被拒, 删完不会再有写回的孤儿行。
-        if let Some(syncer) = old.and_then(|s| s.syncer()) {
-            syncer.close().await;
+        if let Some(old) = old {
+            // 删凭据之前让令牌源停止落盘: 在途的续期不能把刚删掉的令牌写回来。
+            old.retire_credentials().await;
+            // 删缓存之前等在途的写入做完: 之后它们都会被拒, 删完不会再有写回的孤儿行。
+            if let Some(syncer) = old.syncer() {
+                syncer.close().await;
+            }
         }
 
         // 钥匙串条目按配置文件里的用户名存 (登录时输入的写法), 内存里的已换成服务器返回的写法。
@@ -160,7 +175,7 @@ impl App {
         // 同一个身份不会登录两次; 万一配置被手改成那样, 不能连主登录的密码一起删。
         let shares_primary = cfg.session_endpoint == primary.session_endpoint
             && cfg.username.to_lowercase() == primary.username.to_lowercase();
-        if !shares_primary && let Err(err) = self.delete_credentials(id, &cfg) {
+        if !shares_primary && let Err(err) = self.delete_credentials(id, cfg).await {
             errors.push(err);
         }
         let prefix = id.to_owned();
@@ -264,6 +279,73 @@ mod tests {
         let f = t.app.config.load_file().unwrap();
         assert!(!f.config.configured() && f.config.server_host.is_empty());
         assert!(!t.app.read_state().primary.signed_out);
+    }
+
+    /// 只记作废次数的会话。
+    #[derive(Default)]
+    struct Retiring {
+        retired: std::sync::atomic::AtomicUsize,
+    }
+
+    #[async_trait::async_trait]
+    impl crate::app::state::Session for Retiring {
+        fn stop(&self) {}
+        async fn retire_credentials(&self) {
+            self.retired
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+        async fn fill_mailbox_page(&self, _: &str, _: &str, _: usize, _: usize) -> AppResult<()> {
+            Ok(())
+        }
+        async fn fill_unread_page(
+            &self,
+            _: &str,
+            _: &[String],
+            _: usize,
+            _: usize,
+        ) -> AppResult<()> {
+            Ok(())
+        }
+        async fn ensure_email(&self, _: &str, _: &str) -> AppResult<bool> {
+            Ok(false)
+        }
+        async fn search_server(
+            &self,
+            _: &str,
+            _: &[crate::app::state::ServerQuery],
+            _: &[String],
+            _: usize,
+        ) -> AppResult<Vec<String>> {
+            Ok(Vec::new())
+        }
+    }
+
+    // 退出与移除登录都先作废会话的凭据 (令牌源停止落盘), 再删密钥库条目。
+    #[tokio::test]
+    async fn test_sign_out_and_remove_retire_session_credentials() {
+        let t = TestApp::new();
+        t.app
+            .config
+            .update_file(|f| {
+                f.config = host("one");
+                f.add_sign_in(host("two"));
+                Ok::<(), ConfigError>(())
+            })
+            .unwrap();
+        {
+            let mut st = t.app.write_state();
+            st.primary = SignIn::new("", host("one"));
+            st.extra = vec![SignIn::new("s2", host("two"))];
+        }
+        let s2 = Arc::new(Retiring::default());
+        t.app.attach_session("s2", s2.clone()).unwrap();
+        t.app.sign_out_of("s2").await.unwrap();
+        assert_eq!(s2.retired.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+        let s2 = Arc::new(Retiring::default());
+        t.app.attach_session("s2", s2.clone()).unwrap();
+        t.app.remove_sign_in("s2").await.unwrap();
+        assert_eq!(s2.retired.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 
     // 正在添加、还没写进配置的登录被退出时, 不能把它当成已退出的登录写进配置。
