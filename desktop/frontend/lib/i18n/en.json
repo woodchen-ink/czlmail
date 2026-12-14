@@ -1670,5 +1670,7 @@
   "加入日历": "Add to calendar",
   "编辑后加入…": "Edit…",
   "识别邮件里的日程": "Detect events in messages",
-  "邮件提到会议的日期与时间时，在正文上方提示加入日历；只在本机识别": "When a message mentions the date and time of a meeting, offer to add it to the calendar above the body. Detection runs on this device only"
+  "邮件提到会议的日期与时间时，在正文上方提示加入日历；只在本机识别": "When a message mentions the date and time of a meeting, offer to add it to the calendar above the body. Detection runs on this device only",
+  "图片没能嵌入正文：{0}": "Couldn't embed the image in the message: {0}",
+  "粘贴": "Paste"
 }

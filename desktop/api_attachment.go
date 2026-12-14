@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"fmt"
 	"io"
 	"mime"
@@ -228,6 +230,41 @@ func (a *App) AttachPaths(accountID string, paths []string) ([]UploadedAttachmen
 		})
 	}
 	return out, nil
+}
+
+// inlineImageTypes 是写信正文里可以内嵌的图片类型 (粘贴的截图、复制的图片)。
+var inlineImageTypes = map[string]bool{
+	"image/png":  true,
+	"image/jpeg": true,
+	"image/gif":  true,
+	"image/webp": true,
+	"image/bmp":  true,
+}
+
+// UploadInlineImage 上传正文里粘贴的图片 (base64), 发信时作为 cid: 引用的内嵌部件随信发出。
+// data: 地址的图片多数客户端 (Gmail、Outlook) 不显示, 内嵌部件则与 Outlook 自己发出的一样。
+func (a *App) UploadInlineImage(accountID, name, contentType, dataBase64 string) (UploadedAttachment, error) {
+	contentType = normalizeType(contentType)
+	if !inlineImageTypes[contentType] {
+		return UploadedAttachment{}, fmt.Errorf("2074 unsupported image type %q", contentType)
+	}
+	data, err := base64.StdEncoding.DecodeString(dataBase64)
+	if err != nil {
+		return UploadedAttachment{}, fmt.Errorf("2074 decode image %s: %w", name, err)
+	}
+	s, err := a.syncerFor(accountID)
+	if err != nil {
+		return UploadedAttachment{}, err
+	}
+	if limit := s.MaxUploadBytes(); limit > 0 && int64(len(data)) > limit {
+		return UploadedAttachment{}, fmt.Errorf("2075 %s is %s, exceeds server limit of %s",
+			name, humanSize(int64(len(data))), humanSize(limit))
+	}
+	blobID, _, size, err := s.UploadBlobType(a.ctx, accountID, contentType, bytes.NewReader(data))
+	if err != nil {
+		return UploadedAttachment{}, err
+	}
+	return UploadedAttachment{BlobID: blobID, Type: contentType, Name: name, Size: size}, nil
 }
 
 // attachmentType 优先按扩展名定类型。服务器通常只能回 application/octet-stream,
