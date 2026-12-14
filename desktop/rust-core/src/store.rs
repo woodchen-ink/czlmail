@@ -10,6 +10,21 @@
 mod error;
 mod migrate;
 
+// 日历、通讯录、网盘、设置、模板、译文、信任名单、头像缓存。
+mod avatar_cache;
+mod calendar;
+mod contact;
+mod filenode;
+mod like;
+mod pim_objects;
+mod settings;
+mod template;
+mod template_file;
+mod template_sync;
+mod translation;
+mod trust;
+mod trust_book;
+
 use std::{
     path::Path,
     sync::{
@@ -22,6 +37,32 @@ use std::{
 use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
 
 pub use error::{StoreError, StoreResult};
+
+pub use avatar_cache::CachedAvatar;
+pub use calendar::{Calendar, EventRow, replace_calendars, upsert_events};
+pub use contact::{
+    AddressBook, ContactEmailRow, ContactRow, ContactSummary, Recipient, replace_address_books,
+    upsert_contacts,
+};
+pub use filenode::{FileNode, upsert_file_nodes};
+pub use pim_objects::{MyRights, PimTable, RawObject, clear_objects, delete_objects};
+pub use settings::{
+    SETTING_FILE_FAVORITES, SETTING_MCP_ALLOW_MODIFY, SETTING_MCP_ALLOW_SEND, SETTING_MCP_ENABLED,
+    SETTING_MCP_TOKEN, SETTING_UPDATE_CHECKED_AT, TimedSetting, put_timed_setting,
+    set_bool_setting,
+};
+pub use template::{Template, delete_template, purge_deleted_templates, save_template};
+pub use template_file::{
+    TEMPLATE_FILE_NAME, TEMPLATE_FILE_TYPE, TOMBSTONE_TTL, TemplateEntry, TemplateFile,
+    TemplateMerge, Translations, UNTITLED_TEMPLATE, encode_template_file, merge_templates,
+    parse_template_file,
+};
+pub use template_sync::{SyncedTemplate, put_synced_template};
+pub use trust::{
+    SETTING_SENDER_AVATARS, SETTING_TRUST_ADDRESS_BOOK, normalize_address, trust_sender,
+    untrust_sender,
+};
+pub use trust_book::{TRUSTED_SENDERS_BOOK, TrustedBookEntry};
 
 /// 只读连接数。界面一次并发的查询不多 (列表、正文、一屏头像), 每条连接各占一份页缓存。
 const READ_CONNECTIONS: usize = 4;
