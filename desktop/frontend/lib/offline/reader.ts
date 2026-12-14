@@ -1,8 +1,10 @@
 // Closed local reading surface. It never installs window.go or window.runtime.
 type Method = "OfflineFixtureStatus" | "ListAccounts" | "ListMailboxes" |
-  "ListUnified" | "ListEmails" | "GetOfflineEmail" | "ThreadEmails";
+  "ListUnified" | "ListEmails" | "GetOfflineEmail" | "ThreadEmails" | "SearchCurrent";
+type SearchTarget = { kind: "inbox" } | { kind: "folder"; accountId: string; mailboxId: string };
+type SearchArgs = { target: SearchTarget; query: string };
 export type Invoke = (command: "mail_preview", envelope: {
-  request: { method: Method; args: readonly unknown[] };
+  request: { method: Method; args: readonly unknown[] | SearchArgs };
 }) => Promise<unknown>;
 export type Key = { accountId: string; id: string };
 export type Folder = { accountId: string; id: string };
@@ -31,12 +33,13 @@ export function createOfflineReader(invoke: Invoke) {
     if (phase === "closed") throw unavailable();
   }
 
-  async function call(method: Method, ...args: unknown[]) {
+  async function send(method: Method, args: readonly unknown[] | SearchArgs) {
     if (phase !== "ready") throw unavailable();
     const reply = await invoke("mail_preview", { request: { method, args } });
     assertActive();
     return reply;
   }
+  const call = (method: Exclude<Method, "SearchCurrent">, ...args: unknown[]) => send(method, args);
 
   return {
     async ready() {
@@ -74,6 +77,18 @@ export function createOfflineReader(invoke: Invoke) {
         throw new Error("1003 mismatched mailbox account");
       }
       return { rows: rows.slice(0, PAGE), more: rows.length > PAGE && offset + PAGE <= MAX_OFFSET };
+    },
+    async search(folder: Folder | null, query: string) {
+      const text = query.trim();
+      if (!text || [...text].length > 128) throw new Error("1003 invalid search");
+      const target: SearchTarget = folder
+        ? {kind: "folder", accountId: folder.accountId, mailboxId: folder.id}
+        : {kind: "inbox"};
+      const rows = list<Header>(await send("SearchCurrent", {target, query: text}));
+      if (folder && rows.some((row) => row.accountId !== folder.accountId)) {
+        throw new Error("1003 mismatched mailbox account");
+      }
+      return { rows: rows.slice(0, PAGE), limited: rows.length > PAGE };
     },
     async detail(key: Header) {
       const value = await call("GetOfflineEmail", key.accountId, key.id) as Detail | null;

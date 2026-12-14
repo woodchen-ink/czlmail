@@ -92,3 +92,30 @@ test("paging matches the restricted host's upper bound", async () => {
   await assert.rejects(reader.page(null,3), /1003/);
   assert.deepEqual(calls, ["OfflineFixtureStatus", "ListUnified"]);
 });
+
+test("search stays in selected folder or unified inbox, never a general request", async () => {
+  const seen = [];
+  let accountId = "s2~c";
+  const row = {id:"1",threadId:"t",subject:"invoice",preview:"",receivedAt:""};
+  const reader = createOfflineReader(async (_, {request}) => {
+    seen.push(request);
+    if (request.method === "OfflineFixtureStatus") return {mode:"synthetic-read-only"};
+    return Array.from({length:26}, () => ({...row,accountId}));
+  });
+  await reader.ready();
+  const folder = {accountId:"s2~c",id:"in"};
+  const found = await reader.search(folder, "  invoice  ");
+  assert.equal(found.rows.length,25);
+  assert.equal(found.limited,true);
+  assert.deepEqual(seen.at(-1), {method:"SearchCurrent",args:{
+    target:{kind:"folder",accountId:"s2~c",mailboxId:"in"},query:"invoice",
+  }});
+  accountId = "c";
+  await assert.rejects(reader.search(folder,"invoice"),/mismatched mailbox account/);
+  await reader.search(null,"invoice");
+  assert.deepEqual(seen.at(-1), {method:"SearchCurrent",args:{target:{kind:"inbox"},query:"invoice"}});
+  await assert.rejects(reader.search(null,"  "),/1003/);
+  await assert.rejects(reader.search(null,"字".repeat(129)),/1003/);
+  reader.close();
+  await assert.rejects(reader.search(null,"invoice"),/1001/);
+});

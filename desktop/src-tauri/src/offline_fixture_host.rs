@@ -21,7 +21,49 @@ enum OfflineRequest {
     ListUnified(String, i64, i64),
     ListEmails(String, String, i64, i64),
     GetOfflineEmail(String, String),
+    SearchCurrent(OfflineSearch),
     ThreadEmails(String, String),
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OfflineSearch {
+    target: SearchTarget,
+    query: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum SearchTarget {
+    Inbox,
+    Folder {
+        #[serde(rename = "accountId")]
+        account_id: String,
+        #[serde(rename = "mailboxId")]
+        mailbox_id: String,
+    },
+}
+
+impl OfflineSearch {
+    fn into_core(self) -> Result<Request, String> {
+        let query = self.query.trim();
+        if query.is_empty() || query.chars().count() > 128 {
+            return Err(DENIED.into());
+        }
+        // Build, never accept, the general SearchScope. A missing/empty
+        // mailbox can otherwise select a broader account or unified scope.
+        let scope = match self.target {
+            SearchTarget::Inbox => serde_json::json!({"kind": "folder", "view": "inbox"}),
+            SearchTarget::Folder { account_id, mailbox_id }
+                if !account_id.trim().is_empty() && !mailbox_id.trim().is_empty() =>
+            {
+                serde_json::json!({"kind": "folder", "accountId": account_id, "mailboxId": mailbox_id})
+            }
+            _ => return Err(DENIED.into()),
+        };
+        let scope = serde_json::from_value(scope).map_err(|_| DENIED)?;
+        Ok(Request::SearchEmailsScoped(scope, query.to_owned(), 26))
+    }
 }
 
 const DENIED: &str = "1001 isolated fixture unavailable";
@@ -126,6 +168,7 @@ impl FixtureHost {
                 Request::ListEmails(account, mailbox, limit, offset)
             }
             OfflineRequest::GetOfflineEmail(account, id) => Request::GetOfflineEmail(account, id),
+            OfflineRequest::SearchCurrent(search) => search.into_core()?,
             OfflineRequest::ThreadEmails(account, id) => Request::ThreadEmails(account, id),
             _ => return Err(DENIED.into()),
         };
@@ -213,4 +256,28 @@ pub(super) fn replay_snapshot(preview: Preview, cases: &[Value]) {
         r#"{"method":"GetEmail","args":["local","1"]}"#).is_err());
     host.invalidate();
     assert!(host.handle(WINDOW, HOME, &first).is_err());
+}
+
+#[test]
+fn search_reuses_scoped_dispatch_and_never_accepts_a_broader_scope() {
+    let mut host = FixtureHost::for_contract_test(Some([1; 32]), [1; 32]).unwrap();
+    let request = r#"{"method":"SearchCurrent","args":{"target":{"kind":"folder","accountId":"s2~c","mailboxId":"in"},"query":"日程"}}"#;
+    assert!(host.handle(WINDOW, HOME, request).is_err());
+    host.handle(WINDOW, HOME, r#"{"method":"OfflineFixtureStatus","args":[]}"#).unwrap();
+    let scoped = host.handle(WINDOW, HOME, request).unwrap();
+    let expected = host.preview.dispatch(serde_json::from_str(
+        r#"{"method":"SearchEmailsScoped","args":[{"kind":"folder","accountId":"s2~c","mailboxId":"in"},"日程",26]}"#
+    ).unwrap()).unwrap();
+    assert_eq!(scoped, expected);
+    for args in [
+        r#"{"target":{"kind":"folder","accountId":"s2~c","mailboxId":" "},"query":"日程"}"#,
+        r#"{"target":{"kind":"inbox","accountId":"c"},"query":"日程"}"#,
+        r#"{"target":{"kind":"all"},"query":"日程"}"#,
+        r#"{"target":{"kind":"inbox"},"query":" ","limit":500}"#,
+    ] {
+        let body = format!(r#"{{"method":"SearchCurrent","args":{args}}}"#);
+        assert!(host.handle(WINDOW, HOME, &body).is_err());
+    }
+    host.invalidate();
+    assert!(host.handle(WINDOW, HOME, request).is_err());
 }

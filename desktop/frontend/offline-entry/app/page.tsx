@@ -79,13 +79,16 @@ export default function OfflinePage() {
 }
 
 function OfflineMailbox({ reader, groups }: { reader: Reader; groups: Group[] }) {
-  const [position, setPosition] = useState<{ folder: Folder | null; offset: number; revision: number }>({
-    folder: null, offset: 0, revision: 0,
+  const [position, setPosition] = useState<{ folder: Folder | null; offset: number; query: string; revision: number }>({
+    folder: null, offset: 0, query: "", revision: 0,
   });
   function navigate(folder: Folder | null, offset: number) {
-    setPosition((previous) => ({ folder, offset, revision: previous.revision + 1 }));
+    setPosition((previous) => ({ folder, offset, query: "", revision: previous.revision + 1 }));
   }
-  const { folder, offset, revision } = position;
+  function submitQuery(query: string) {
+    setPosition((previous) => ({ ...previous, query, revision: previous.revision + 1 }));
+  }
+  const { folder, offset, query, revision } = position;
   return (
     <div className="grid min-h-0 flex-1 gap-3 overflow-auto p-3 md:grid-cols-[minmax(10rem,1fr)_minmax(12rem,2fr)_minmax(15rem,3fr)]">
       <nav aria-label="文件夹" className="min-w-0">
@@ -102,17 +105,19 @@ function OfflineMailbox({ reader, groups }: { reader: Reader; groups: Group[] })
         </section>)}
       </nav>
       <OfflinePageSelection key={revision} reader={reader} folder={folder} offset={offset}
-        navigate={(next) => navigate(folder, next)} />
+        query={query} submitQuery={submitQuery} navigate={(next) => navigate(folder, next)} />
     </div>
   );
 }
 
-function OfflinePageSelection({ reader, folder, offset, navigate }: {
-  reader: Reader; folder: Folder | null; offset: number; navigate: (offset: number) => void;
+function OfflinePageSelection({ reader, folder, offset, query, submitQuery, navigate }: {
+  reader: Reader; folder: Folder | null; offset: number; query: string;
+  submitQuery: (query: string) => void; navigate: (offset: number) => void;
 }) {
   // Navigation remounts this entire subtree, including any selected message.
   // Answers from a previous page cannot fill or reopen the current panel.
-  const [page, setPage] = useState<{ rows: Header[]; more: boolean } | null>(null);
+  const [page, setPage] = useState<{ rows: Header[]; more: boolean; limited?: boolean } | null>(null);
+  const [input, setInput] = useState(query);
   const [failed, setFailed] = useState(false);
   const [selection, setSelection] = useState<{ message: Header | null; revision: number }>({
     message: null, revision: 0,
@@ -122,21 +127,37 @@ function OfflinePageSelection({ reader, folder, offset, navigate }: {
   }
   useEffect(() => {
     let stale = false;
-    void reader.page(folder, offset).then(
+    const load = query
+      ? reader.search(folder, query).then((result) => ({ ...result, more: false }))
+      : reader.page(folder, offset);
+    void load.then(
       (next) => { if (!stale) setPage(next); },
       () => { if (!stale) setFailed(true); },
     );
     return () => { stale = true; };
-  }, [reader, folder, offset]);
+  }, [reader, folder, offset, query]);
 
   return <>
-    <section aria-label="邮件列表">
+    <section aria-label={query ? "本地搜索结果" : "邮件列表"}>
+      <form className="flex gap-2 py-2" onSubmit={(event) => {
+        event.preventDefault();
+        const text = input.trim();
+        if (text && [...text].length <= 128) submitQuery(text);
+      }}>
+        <input className="min-w-0 flex-1 rounded border px-2"
+          aria-label={folder ? "搜索当前文件夹缓存" : "搜索收件箱缓存"}
+          placeholder={folder ? "搜索当前文件夹缓存" : "搜索收件箱缓存"}
+          value={input} maxLength={256} onChange={(event) => setInput(event.target.value)} />
+        <Button type="submit" variant="outline"
+          disabled={!input.trim() || [...input.trim()].length > 128}>搜索</Button>
+        {query && <Button type="button" variant="ghost" onClick={() => submitQuery("")}>返回邮件列表</Button>}
+      </form>
       {failed ? <div role="alert">
-        <p>无法读取文件夹。</p>
-        <Button variant="outline" onClick={() => navigate(offset)}>重试此页</Button>
-        {offset > 0 && <Button variant="ghost" onClick={() => navigate(offset - PAGE)}>上一页</Button>}
-      </div> : !page ? <p role="status">正在读取…</p> :
-        page.rows.length === 0 ? <p>没有本地邮件。</p> :
+        <p>{query ? "无法搜索本地缓存。" : "无法读取文件夹。"}</p>
+        <Button variant="outline" onClick={() => query ? submitQuery(query) : navigate(offset)}>重试</Button>
+        {!query && offset > 0 && <Button variant="ghost" onClick={() => navigate(offset - PAGE)}>上一页</Button>}
+      </div> : !page ? <p role="status">{query ? "正在搜索本地缓存…" : "正在读取…"}</p> :
+        page.rows.length === 0 ? <p>{query ? "没有匹配的本地邮件。" : "没有本地邮件。"}</p> :
         <ol className="space-y-1">
           {page.rows.map((row) => <li key={JSON.stringify([row.accountId, row.id])}>
             <Button variant="ghost" className="max-w-full truncate"
@@ -144,7 +165,8 @@ function OfflinePageSelection({ reader, folder, offset, navigate }: {
               onClick={() => select(row)}>{row.subject || "（无主题）"}</Button>
           </li>)}
         </ol>}
-      {page && (offset > 0 || page.more) && <div className="flex gap-2 py-2">
+      {page?.limited && <p role="status">仅显示前 {PAGE} 封匹配邮件，请缩小搜索范围。</p>}
+      {!query && page && (offset > 0 || page.more) && <div className="flex gap-2 py-2">
         <Button variant="outline" disabled={offset === 0} onClick={() => navigate(offset - PAGE)}>上一页</Button>
         <Button variant="outline" disabled={!page.more} onClick={() => navigate(offset + PAGE)}>下一页</Button>
       </div>}
