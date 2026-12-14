@@ -35,9 +35,18 @@
 mod account_looks;
 mod account_order;
 mod args;
+mod attachment;
+mod attachment_local;
+mod compose;
+mod compose_identities;
+#[cfg(test)]
+mod compose_testing;
+mod compose_transfer;
 mod eml;
 mod filters;
 pub mod hooks;
+mod image_cache;
+mod local_paths;
 mod mail_local;
 mod message_tags;
 mod notes_api;
@@ -50,6 +59,7 @@ mod session;
 mod settings;
 mod signature_library;
 mod smart_folders;
+mod smime_api;
 mod state;
 mod system;
 mod templates;
@@ -126,6 +136,8 @@ pub struct App {
     pub(crate) hooks: hooks::Hooks,
     /// 笔记库与笔记同步的调度 (Go 的 `noteState`)。
     pub(crate) notes: notes_api::NoteState,
+    /// 写信、附件、本地路径共用的进程内状态 (宿主、图片缓存、头像、证书)。
+    pub(crate) compose: compose::ComposeState,
 }
 
 impl App {
@@ -145,6 +157,7 @@ impl App {
             unread: unread::Badge::default(),
             hooks: hooks::Hooks::default(),
             notes: notes_api::NoteState::default(),
+            compose: compose::ComposeState::default(),
         })
     }
 
@@ -180,6 +193,9 @@ impl App {
             return Some(result);
         }
         if let Some(result) = notes_files::dispatch(self, method, args).await {
+            return Some(result);
+        }
+        if let Some(result) = compose::dispatch(self, method, args).await {
             return Some(result);
         }
         search_scope::dispatch(self, method, args).await
@@ -256,6 +272,7 @@ fn local_method(name: &str) -> Option<LocalMethod> {
         .or_else(|| notes_api::method(name))
         .or_else(|| notes_journal::method(name))
         .or_else(|| notes_files::method(name))
+        .or_else(|| compose::method(name))
 }
 
 /// 已经接入的全部方法名 (测试列出 Go 方法的覆盖情况用)。
@@ -268,4 +285,5 @@ pub(crate) fn implemented(name: &str) -> bool {
         || search_scope::ASYNC_METHODS.contains(&name)
         || notes_api::ASYNC_METHODS.contains(&name)
         || notes_files::ASYNC_METHODS.contains(&name)
+        || compose::is_async(name)
 }
