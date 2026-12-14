@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["rust-core", "src-tauri"]
+members = ["rust-core", "rust-platform-ffi", "src-tauri"]
 
 [workspace.package]
 edition = "2024"
