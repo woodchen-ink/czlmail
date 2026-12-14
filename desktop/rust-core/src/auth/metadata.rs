@@ -18,28 +18,28 @@ pub(super) fn http_client() -> Result<reqwest::Client, reqwest::Error> {
 /// 授权服务器元数据 (RFC 8414) 中本应用用得到的部分。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub struct Metadata {
-    #[serde(default, deserialize_with = "null_as_default")]
+    #[serde(default, deserialize_with = "null_default")]
     pub issuer: String,
-    #[serde(default, deserialize_with = "null_as_default")]
+    #[serde(default, deserialize_with = "null_default")]
     pub authorization_endpoint: String,
-    #[serde(default, deserialize_with = "null_as_default")]
+    #[serde(default, deserialize_with = "null_default")]
     pub token_endpoint: String,
-    #[serde(default, deserialize_with = "null_as_default")]
+    #[serde(default, deserialize_with = "null_default")]
     pub registration_endpoint: String,
-    #[serde(default, deserialize_with = "null_as_default")]
+    #[serde(default, deserialize_with = "null_default")]
     pub scopes_supported: Vec<String>,
     #[serde(
         default,
         rename = "code_challenge_methods_supported",
-        deserialize_with = "null_as_default"
+        deserialize_with = "null_default"
     )]
     pub code_challenge_methods: Vec<String>,
-    #[serde(default, deserialize_with = "null_as_default")]
+    #[serde(default, deserialize_with = "null_default")]
     pub grant_types_supported: Vec<String>,
 }
 
 /// Go 的 JSON 解码遇到 `null` 时保留零值, serde 默认会报错。
-fn null_as_default<'de, D, T>(de: D) -> Result<T, D::Error>
+fn null_default<'de, D, T>(de: D) -> Result<T, D::Error>
 where
     D: serde::Deserializer<'de>,
     T: Default + Deserialize<'de>,
@@ -181,7 +181,7 @@ fn normalize_host(host: &str) -> AuthResult<String> {
 /// 受保护资源元数据 (RFC 9728) 中本应用用得到的部分。
 #[derive(Debug, Default, Deserialize)]
 struct ResourceMetadata {
-    #[serde(default, deserialize_with = "null_as_default")]
+    #[serde(default, deserialize_with = "null_default")]
     authorization_servers: Vec<String>,
 }
 

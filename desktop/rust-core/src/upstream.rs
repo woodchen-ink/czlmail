@@ -14,7 +14,7 @@ use serde_json::Value;
 
 use crate::AppError;
 use crate::capability::Capabilities;
-use crate::gojson::null_as_default;
+use crate::gojson::null_default;
 
 pub use method_error::{MethodError, method_error_of};
 
@@ -37,18 +37,18 @@ pub const STATUS_PAUSED: &str = "paused";
 #[serde(rename_all = "camelCase")]
 pub struct Info {
     /// 上游类型: imap / gmail / microsoft, 未来可能更多, 界面不认识的按通用邮箱显示。
-    #[serde(default, deserialize_with = "null_as_default")]
+    #[serde(default, deserialize_with = "null_default")]
     pub kind: String,
-    #[serde(default, deserialize_with = "null_as_default")]
+    #[serde(default, deserialize_with = "null_default")]
     pub status: String,
     /// 状态最近一次变化的时间 (RFC 3339, UTC), 原样转给界面。
-    #[serde(default, deserialize_with = "null_as_default")]
+    #[serde(default, deserialize_with = "null_default")]
     pub status_since: String,
     /// 非 ok 状态的网关错误码, ok 时为 0。
-    #[serde(default, deserialize_with = "null_as_default")]
+    #[serde(default, deserialize_with = "null_default")]
     pub code: i64,
     /// 网关后台重新授权这个邮箱的页面, 只在 authRequired 时有。
-    #[serde(default, deserialize_with = "null_as_default")]
+    #[serde(default, deserialize_with = "null_default")]
     pub reauth_url: String,
     /// 首次导入的进度 (按邮件数), 导入完成后为空。
     #[serde(default)]
@@ -58,9 +58,9 @@ pub struct Info {
 /// 首次导入的进度。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Progress {
-    #[serde(default, deserialize_with = "null_as_default")]
+    #[serde(default, deserialize_with = "null_default")]
     pub done: i64,
-    #[serde(default, deserialize_with = "null_as_default")]
+    #[serde(default, deserialize_with = "null_default")]
     pub total: i64,
 }
 
@@ -88,9 +88,9 @@ pub fn decode(stored: &str) -> Option<Info> {
 /// 网关因为上游不可用而拒绝一次调用的原因 (方法错误里的 `czlUpstream`)。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UpstreamError {
-    #[serde(default, deserialize_with = "null_as_default")]
+    #[serde(default, deserialize_with = "null_default")]
     pub status: String,
-    #[serde(default, deserialize_with = "null_as_default")]
+    #[serde(default, deserialize_with = "null_default")]
     pub code: i64,
 }
 

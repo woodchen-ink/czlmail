@@ -11,7 +11,7 @@ mod store;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::gojson::null_as_default;
+use crate::gojson::null_default;
 
 pub use credentials::{Credentials, StoredToken, password_key, token_key};
 pub use error::ConfigError;
@@ -32,33 +32,33 @@ pub const AUTH_OAUTH: &str = "oauth";
 #[serde(rename_all = "camelCase")]
 pub struct Config {
     /// 邮件服务器地址, 如 mail.example.net
-    #[serde(default, deserialize_with = "null_as_default")]
+    #[serde(default, deserialize_with = "null_default")]
     pub server_host: String,
     /// 决定凭据形态与恢复会话的方式: [`AUTH_PASSWORD`] 或 [`AUTH_OAUTH`]。
-    #[serde(default, deserialize_with = "null_as_default")]
+    #[serde(default, deserialize_with = "null_default")]
     pub auth_method: String,
     /// `issuer` 与 `session_endpoint` 由发现流程填充, 缓存下来避免每次启动重新发现。
     /// `issuer` 指向授权服务器, `session_endpoint` 指向邮件服务器, 二者可能不同。
-    #[serde(default, deserialize_with = "null_as_default")]
+    #[serde(default, deserialize_with = "null_default")]
     pub issuer: String,
-    #[serde(default, deserialize_with = "null_as_default")]
+    #[serde(default, deserialize_with = "null_default")]
     pub session_endpoint: String,
     /// `client_id` 与 `redirect_uri` 来自动态注册, 成对缓存: 端口变了就得重新注册。
-    #[serde(default, deserialize_with = "null_as_default")]
+    #[serde(default, deserialize_with = "null_default")]
     pub client_id: String,
-    #[serde(default, deserialize_with = "null_as_default")]
+    #[serde(default, deserialize_with = "null_default")]
     pub redirect_uri: String,
     /// Go 版没有作用域时写 `null` (nil 切片), 这里用 `None` 表示, 写回时同样是 `null`。
     #[serde(default)]
     pub scopes: Option<Vec<String>>,
     /// 会话建立后由服务器给出, 仅用于界面显示与密钥库的条目名。
-    #[serde(default, deserialize_with = "null_as_default")]
+    #[serde(default, deserialize_with = "null_default")]
     pub username: String,
     /// 用户退出了这个登录, 但还有别的登录在用: 配置与缓存留着, 凭据已删, 启动时不连。
     /// 重新登录 (同一个用户) 后清掉。
     #[serde(
         default,
-        deserialize_with = "null_as_default",
+        deserialize_with = "null_default",
         skip_serializing_if = "is_false"
     )]
     pub signed_out: bool,

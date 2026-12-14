@@ -9,7 +9,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use super::ConfigError;
-use crate::gojson::null_as_default;
+use crate::gojson::null_default;
 use crate::keychain::{Keychain, KeychainError};
 
 /// OAuth 令牌在密钥库里的条目名, 让同一台机器上的多个服务器各自持有独立条目。
@@ -30,17 +30,17 @@ pub fn password_key(session_endpoint: &str, username: &str) -> String {
 /// 存在密钥库里的 OAuth 令牌, JSON 与 Go 版 `oauth2.Token` 相同。
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoredToken {
-    #[serde(default, deserialize_with = "null_as_default")]
+    #[serde(default, deserialize_with = "null_default")]
     pub access_token: String,
     #[serde(
         default,
-        deserialize_with = "null_as_default",
+        deserialize_with = "null_default",
         skip_serializing_if = "String::is_empty"
     )]
     pub token_type: String,
     #[serde(
         default,
-        deserialize_with = "null_as_default",
+        deserialize_with = "null_default",
         skip_serializing_if = "String::is_empty"
     )]
     pub refresh_token: String,
@@ -50,7 +50,7 @@ pub struct StoredToken {
     /// 令牌端点回的 `expires_in` (秒), Go 版原样存着; 判断过期看 `expiry`。
     #[serde(
         default,
-        deserialize_with = "null_as_default",
+        deserialize_with = "null_default",
         skip_serializing_if = "is_zero"
     )]
     pub expires_in: i64,

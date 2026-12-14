@@ -9,7 +9,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::{Config, ConfigError};
-use crate::gojson::null_as_default;
+use crate::gojson::null_default;
 
 /// 附加登录前缀的固定开头, 后接序号。
 const SIGN_IN_PREFIX: &str = "s";
@@ -18,7 +18,7 @@ const SIGN_IN_PREFIX: &str = "s";
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct SignIn {
     /// 该登录的账号 id 前缀, 如 `s2`。
-    #[serde(default, deserialize_with = "null_as_default")]
+    #[serde(default, deserialize_with = "null_default")]
     pub id: String,
     #[serde(flatten)]
     pub config: Config,
@@ -34,14 +34,14 @@ pub struct File {
     /// 其余登录, 按添加顺序。
     #[serde(
         default,
-        deserialize_with = "null_as_default",
+        deserialize_with = "null_default",
         skip_serializing_if = "Vec::is_empty"
     )]
     pub sign_ins: Vec<SignIn>,
     /// 最后分配出去的前缀序号; 主登录算 1, 下一个附加登录是 s2。
     #[serde(
         default,
-        deserialize_with = "null_as_default",
+        deserialize_with = "null_default",
         skip_serializing_if = "is_zero"
     )]
     pub last_sign_in: i64,

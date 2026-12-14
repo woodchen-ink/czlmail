@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::UpstreamError;
-use crate::gojson::null_as_default;
+use crate::gojson::null_default;
 
 /// JMAP 方法级错误 (RFC 8620 §3.6.2), 网关因上游不可用而拒绝时带 `upstream`。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -19,7 +19,7 @@ pub struct MethodError {
     #[serde(
         rename = "type",
         default,
-        deserialize_with = "null_as_default",
+        deserialize_with = "null_default",
         skip_serializing_if = "String::is_empty"
     )]
     pub kind: String,
