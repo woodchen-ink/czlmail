@@ -274,6 +274,9 @@ mod tests {
         /// 令牌与密码经真实系统密钥库写入、读回、删除; 没存过时读作 `None`, 删除不报错。
         #[test]
         fn credentials_round_trip() {
+            if !crate::keychain::tests::system_keyring_available() {
+                return;
+            }
             let credentials = Credentials::new(Keychain::new(TEST_SERVICE));
             let pid = std::process::id();
             let cleanup = Cleanup {

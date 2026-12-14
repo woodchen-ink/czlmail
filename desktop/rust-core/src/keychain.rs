@@ -79,6 +79,27 @@ pub(crate) mod tests {
     /// 测试会真的读写系统密钥库, 用正式服务名会删掉本机正式版的凭据。
     pub(crate) const TEST_SERVICE: &str = "czlmail-rust-test";
 
+    /// 系统密钥库在这个会话里能不能写。SSH 会话里的 macOS 钥匙串、没有 Secret Service 的
+    /// Linux 都写不了, 这时依赖真实密钥库的测试跳过; `CZLMAIL_TEST_KEYRING=1` 时不许跳过。
+    pub(crate) fn system_keyring_available() -> bool {
+        let keychain = Keychain::new(TEST_SERVICE);
+        let user = format!("probe-{}", std::process::id());
+        match keychain.set(&user, "probe") {
+            Ok(()) => {
+                let _ = keychain.delete(&user);
+                true
+            }
+            Err(err) => {
+                assert!(
+                    std::env::var("CZLMAIL_TEST_KEYRING").as_deref() != Ok("1"),
+                    "system keyring unavailable: {err:?}"
+                );
+                eprintln!("skipped: system keyring unavailable ({err:?})");
+                false
+            }
+        }
+    }
+
     /// 结束时 (含断言失败) 删掉测试写的条目。
     struct Cleanup<'a>(&'a Keychain, &'a str);
 
@@ -91,6 +112,9 @@ pub(crate) mod tests {
     /// 真实系统密钥库的写入、读取、覆盖与删除。条目名带进程号, 并行的测试进程互不干扰。
     #[test]
     fn round_trip_in_system_keyring() {
+        if !system_keyring_available() {
+            return;
+        }
         let keychain = Keychain::new(TEST_SERVICE);
         assert_ne!(keychain.service(), Keychain::app().service());
         assert!(!TEST_SERVICE.eq("czlmail") && !crate::paths::dir_name().eq(TEST_SERVICE));

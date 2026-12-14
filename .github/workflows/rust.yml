@@ -39,7 +39,10 @@ jobs:
       # 迁移期间有尚未接线的模块, dead_code 先不算错; 接完后去掉这一项。
       - name: Clippy
         run: cargo clippy -p czlmail-core --all-targets --locked -- -D warnings -A dead_code
+      # 真实密钥库的测试在 Windows 上必须跑到; 其它系统的 CI 会话里密钥库不可用时跳过。
       - name: Test
+        env:
+          CZLMAIL_TEST_KEYRING: ${{ matrix.os == 'windows-latest' && '1' || '' }}
         run: cargo test -p czlmail-core --locked
 
   shell:
