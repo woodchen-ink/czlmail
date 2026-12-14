@@ -7,6 +7,7 @@
 mod app;
 mod error;
 mod events;
+pub mod notes;
 pub mod paths;
 pub mod store;
 
