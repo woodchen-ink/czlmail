@@ -1,0 +1,25 @@
+[workspace]
+resolver = "3"
+members = ["rust-core", "src-tauri"]
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.100.1"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
+
+# 依赖的调试信息只留行号: 完整调试信息让 target/ 多出几个 GB, 调试自己的代码用不到。
+[profile.dev.package."*"]
+debug = "line-tables-only"
+
+# 桌面客户端: 体积与启动速度优先于编译耗时。
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = "symbols"

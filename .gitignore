@@ -44,3 +44,7 @@ AGENTS.md
 
 # 移动端原生壳不在本仓库
 /mobile/
+
+# Rust 构建产物
+/desktop/target/
+/desktop/src-tauri/gen/

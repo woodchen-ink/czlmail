@@ -1,16 +1,29 @@
 {
-  "productName": "CZL Mail Offline Preview",
-  "version": "0.1.0",
-  "identifier": "net.czl.mail.offlinepreview",
-  "build": { "frontendDist": "preview" },
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "CZL Mail",
+  "identifier": "net.czl.mail",
+  "version": "0.0.0",
+  "build": {
+    "frontendDist": "../frontend/out"
+  },
   "app": {
-    "withGlobalTauri": true,
-    "windows": [
-      { "label": "main", "title": "CZL Mail · 离线示例", "width": 840, "height": 600, "minWidth": 420, "minHeight": 360, "dragDropEnabled": false }
-    ],
+    "windows": [],
     "security": {
-      "capabilities": [],
-      "csp": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src ipc: http://ipc.localhost; base-uri 'none'; object-src 'none'; form-action 'none'; frame-src 'none'; frame-ancestors 'none'"
+      "capabilities": ["main"],
+      "csp": {
+        "default-src": "'self'",
+        "script-src": "'self' 'unsafe-inline'",
+        "style-src": "'self' 'unsafe-inline'",
+        "img-src": "'self' data: blob:",
+        "font-src": "'self' data:",
+        "media-src": "'self' data: blob:",
+        "frame-src": "'self' data: blob:",
+        "connect-src": "'self' ipc: http://ipc.localhost",
+        "object-src": "'none'",
+        "base-uri": "'self'",
+        "form-action": "'none'"
+      },
+      "dangerousDisableAssetCspModification": ["script-src"]
     }
   },
   "bundle": {

@@ -1,33 +1,25 @@
 [package]
-name = "czlmail-preview"
-version = "0.1.0"
-edition = "2024"
-rust-version = "1.100.1"
-publish = false
+name = "czlmail"
+version = "0.0.0"
+description = "CZL Mail 桌面端 (Tauri 壳)"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
 
-[features]
-default = ["desktop", "custom-protocol"]
-desktop = ["dep:tauri", "dep:tauri-build", "dep:tokio"]
-custom-protocol = ["desktop", "tauri/custom-protocol"]
-offline-next-host = ["desktop"]
+[lints]
+workspace = true
 
-[[bin]]
-name = "czlmail-preview"
-required-features = ["desktop"]
+[lib]
+name = "czlmail_desktop"
 
 [build-dependencies]
-tauri-build = { version = "2", optional = true }
+tauri-build = "2"
 
 [dependencies]
-jiff = "=1.1.1"
-regex = "1"
 czlmail-core = { path = "../rust-core" }
-rusqlite = { version = "0.37", features = ["bundled"] }
-serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["raw_value"] }
-tauri = { version = "2", optional = true }
-
-tokio = { version = "1", features = ["time"], optional = true }
-
-[lints.rust]
-unsafe_code = "forbid"
+open = "5.4.5"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+tauri = "2"
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
