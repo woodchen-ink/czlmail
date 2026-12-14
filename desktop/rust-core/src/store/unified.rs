@@ -8,7 +8,7 @@ use serde::Serialize;
 
 use super::{
     Store, StoreError, StoreResult,
-    query::{EmailSummary, list_columns, query_summaries},
+    query::{EmailSummary, paged_list_sql, query_summaries},
     sql_util::{count, escape_like, int, placeholders, text},
 };
 
@@ -178,17 +178,17 @@ impl Store {
             args.push(text(&b.mailbox_id));
         }
         args.push(count(limit));
-        let sql = format!(
-            "SELECT {}
-             FROM emails e
-             WHERE EXISTS (SELECT 1 FROM email_keywords k
-                           WHERE k.account_id = e.account_id AND k.email_id = e.id AND k.keyword = '$flagged')
-               AND EXISTS (SELECT 1 FROM email_mailboxes m
-                           WHERE m.account_id = e.account_id AND m.email_id = e.id
-                             AND ({conds}))
-             ORDER BY e.received_at DESC, e.account_id, e.id
-             LIMIT ?",
-            list_columns()
+        let sql = paged_list_sql(
+            &format!(
+                "FROM emails e
+                 WHERE EXISTS (SELECT 1 FROM email_keywords k
+                               WHERE k.account_id = e.account_id AND k.email_id = e.id AND k.keyword = '$flagged')
+                   AND EXISTS (SELECT 1 FROM email_mailboxes m
+                               WHERE m.account_id = e.account_id AND m.email_id = e.id
+                                 AND ({conds}))"
+            ),
+            true,
+            "LIMIT ?",
         );
         self.read(|db| query_summaries(db, &sql, params_from_iter(args)))
     }
@@ -227,13 +227,10 @@ impl Store {
         let (wheres, mut args) = filter_where(boxes, f);
         args.push(count(limit));
         args.push(count(offset));
-        let sql = format!(
-            "SELECT {}
-             FROM emails e
-             WHERE {wheres}
-             ORDER BY e.received_at DESC, e.account_id, e.id
-             LIMIT ? OFFSET ?",
-            list_columns()
+        let sql = paged_list_sql(
+            &format!("FROM emails e WHERE {wheres}"),
+            true,
+            "LIMIT ? OFFSET ?",
         );
         self.read(|db| query_summaries(db, &sql, params_from_iter(args)))
     }
@@ -325,6 +322,33 @@ mod tests {
 
         let unread = s.emails_in_mailboxes(&inboxes, true, 10, 0).unwrap();
         assert_eq!(keys(&unread), "f/x c/y", "unread");
+    }
+
+    /// 先排键再回表的分页: 同一时刻的邮件按账号、id 排, 逐页翻下来不重复不遗漏, 摘要列照常填好。
+    #[test]
+    fn paging_keeps_tie_order() {
+        let (s, _dir) = testing::open();
+        s.write(|tx| {
+            upsert_emails(
+                tx,
+                "c",
+                &[
+                    mail("b", &["a"], at(5), &["$seen"]),
+                    mail("a", &["a"], at(5), &[]),
+                    mail("z", &["a"], at(7), &[]),
+                ],
+            )?;
+            upsert_emails(tx, "b", &[mail("m", &["a"], at(5), &["$flagged"])])
+        })
+        .unwrap();
+        let inboxes = refs(&[("c", "a"), ("b", "a")]);
+        let mut all = Vec::new();
+        for offset in 0..5 {
+            all.extend(s.emails_in_mailboxes(&inboxes, false, 1, offset).unwrap());
+        }
+        assert_eq!(keys(&all), "c/z b/m c/a c/b");
+        assert!(all[1].is_flagged && all[1].is_unread);
+        assert!(!all[3].is_unread);
     }
 
     #[test]
