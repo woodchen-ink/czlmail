@@ -433,7 +433,7 @@ mod tests {
         if !crate::keychain::tests::system_keyring_available() {
             return;
         }
-        let keychain = Keychain::new(crate::keychain::tests::TEST_SERVICE);
+        let keychain = Keychain::new(crate::keychain::tests::process_service("smime"));
         // P-256: Windows 凭据管理器单条上限 2560 字节, RSA 私钥加证书链放不下 (桌面端本来也不导入证书)。
         let chain = testkit::chain(Kind::P256, "kc@example.cz");
         let thumbprint = cert::thumbprint(&chain.leaf);

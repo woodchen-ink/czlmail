@@ -20,8 +20,8 @@ impl App {
     /// 启动时不连、不提示登录失效, 设置 → 账户里可以重新登录 (同一个用户) 或移除。
     pub(super) async fn sign_out_of(&self, id: &str) -> AppResult<()> {
         // 先撤这个登录的推送: 要用到还在的会话。
-        if let Some(hooks) = self.sessions.hooks() {
-            hooks.signing_out(id);
+        if let Some(app) = self.arc() {
+            app.stop_push(id).await;
         }
         let (clear, others) = {
             let mut st = self.write_state();
@@ -57,9 +57,9 @@ impl App {
             f.set_sign_in(id, c)
         });
         let deleted = self.delete_credentials(id, &saved);
-        if let Some(hooks) = self.sessions.hooks() {
-            // 主登录退出: 系统里登记的日程提醒 (移动端) 跟着清掉。
-            hooks.signed_out(id);
+        if id == accountid::PRIMARY {
+            // 系统里登记的日程提醒 (移动端) 跟着清掉: 退出后不该再替这个账号弹通知。
+            self.plan_reminders_soon(true);
         }
         tracing::info!(sign_in = id, others, "signed out");
         if !clear {
@@ -92,11 +92,18 @@ impl App {
         self.sign_in_by_id(id)?;
         if id != accountid::PRIMARY
             && let Ok(f) = self.config.load_file()
-            && let Some(cfg) = f.sign_in(id)
-            && let Some(hooks) = self.sessions.hooks()
+            && let Some(cfg) = f.sign_in(id).cloned()
         {
             // 开启了附加登录同步时别的设备也移除它。
-            hooks.sign_in_removing(id, cfg);
+            let res = self
+                .blocking(move |a| {
+                    a.record_sign_in_removed(&cfg);
+                    Ok(())
+                })
+                .await;
+            if let Err(err) = res {
+                tracing::warn!(%err, "record removed sign-in");
+            }
         }
         let res = self.remove_sign_in(id).await;
         let settled = self.settle_signed_out_primary();
@@ -106,7 +113,7 @@ impl App {
     }
 
     /// 删掉一个附加登录并通知界面。
-    async fn remove_sign_in(self: &Arc<Self>, id: &str) -> AppResult<()> {
+    pub(super) async fn remove_sign_in(self: &Arc<Self>, id: &str) -> AppResult<()> {
         let res = self.drop_sign_in(id).await;
         if id != accountid::PRIMARY && res.as_ref().err().is_none_or(|e| e.code != 2002) {
             self.emit(EVENT_ACCOUNTS_CHANGED, Vec::new());
@@ -125,9 +132,7 @@ impl App {
             ));
         }
         // 先撤推送: 会话还在时连服务器上的订阅一起删。
-        if let Some(hooks) = self.sessions.hooks() {
-            hooks.signing_out(id);
-        }
+        self.stop_push(id).await;
         let (old, mut cfg, primary) = {
             let mut st = self.write_state();
             let Some(index) = st.extra.iter().position(|s| s.id == id) else {

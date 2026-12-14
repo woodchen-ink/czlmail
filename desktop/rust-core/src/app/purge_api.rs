@@ -19,7 +19,7 @@ pub(super) fn method(name: &str) -> Option<LocalMethod> {
 ///
 /// 先确认能退出 (挂着宿主) 再启动清理进程: 清理进程只等本进程 30 秒, 本进程不退就会在运行中删数据目录。
 fn delete_all_data(a: &App, _: &super::Args) -> AppResult<Value> {
-    let Some(host) = a.desktop.host() else {
+    let Some(host) = a.desktop_host() else {
         tracing::error!("delete all data: no host to quit the app");
         return Err(AppError::new(2231, "start cleanup"));
     };
@@ -61,7 +61,7 @@ mod tests {
         assert_eq!(CLEANUPS.load(Ordering::SeqCst), before);
 
         let host = Arc::new(FakeHost::default());
-        t.app.desktop.set_host(host.clone());
+        t.app.set_desktop_host(host.clone());
         t.app.call("DeleteAllData", vec![]).await.unwrap();
         assert!(CLEANUPS.load(Ordering::SeqCst) > before);
         assert_eq!(host.calls(), vec!["quit".to_owned()]);

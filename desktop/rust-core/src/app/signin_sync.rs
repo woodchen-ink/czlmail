@@ -1352,12 +1352,15 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn sign_in_sync_across_devices() {
         use crate::app::drive_sync::tests::{device_with_keychain, drive_file, drive_server};
-        const SERVICE: &str = "czlmail-rust-test-signin-sync";
         if !crate::keychain::tests::system_keyring_available() {
             return;
         }
+        // 两台设备各有自己的密钥库 (同一个服务名会让两边的同步口令密钥互相覆盖, 后台的合并读到对方的密钥),
+        // 服务名带进程号: 同时跑的另一个测试进程用同名条目时不互相删掉。
+        let service_a = crate::keychain::tests::process_service("signin-sync-a");
+        let service_b = crate::keychain::tests::process_service("signin-sync-b");
         let srv = drive_server().await;
-        let a = device_with_keychain(&srv, SERVICE).await;
+        let a = device_with_keychain(&srv, &service_a).await;
         let carol = Config {
             server_host: "two.test".into(),
             auth_method: AUTH_PASSWORD.into(),
@@ -1365,14 +1368,12 @@ mod tests {
             username: "carol@two.test".into(),
             ..Config::default()
         };
-        let keychain = a.app.credentials.keychain().clone();
-        let _cleanup = Cleanup(
-            keychain,
-            vec![
-                SIGN_IN_SYNC_KEY_ENTRY.to_owned(),
-                crate::config::password_key(&carol.session_endpoint, &carol.username),
-            ],
-        );
+        let entries = vec![
+            SIGN_IN_SYNC_KEY_ENTRY.to_owned(),
+            crate::config::password_key(&carol.session_endpoint, &carol.username),
+        ];
+        let _cleanup_a = Cleanup(a.app.credentials.keychain().clone(), entries.clone());
+        let _cleanup_b = Cleanup(crate::keychain::Keychain::new(service_b.clone()), entries);
         a.app.call("DisableSignInSync", Vec::new()).await.unwrap();
         a.app
             .config
@@ -1425,7 +1426,7 @@ mod tests {
             .credentials
             .delete_password(&carol.session_endpoint, &carol.username)
             .unwrap();
-        let b = device_with_keychain(&srv, SERVICE).await;
+        let b = device_with_keychain(&srv, &service_b).await;
         let cb = Arc::new(FakeConnector::default());
         b.app.hooks.drive.set_connector(cb.clone());
         drive_file(&b, SIGN_IN_SYNC_FILE_NAME).await;
@@ -1481,7 +1482,11 @@ mod tests {
         let e = &file.sign_ins[&key];
         assert!(e.sign_in.is_none() && e.password.is_empty(), "{raw}");
 
-        // A 再同步: 网盘里的墓碑较新, A 也移除。
+        // A 再开启同步 (它的密钥库在上面关同步时清掉了): 网盘里的墓碑较新, A 也移除。
+        a.app
+            .call("EnableSignInSync", vec!["correct horse".into()])
+            .await
+            .unwrap();
         a.app.call("SyncSignIns", Vec::new()).await.unwrap();
         assert!(
             ca.calls().iter().any(|c| c.starts_with("remove ")),

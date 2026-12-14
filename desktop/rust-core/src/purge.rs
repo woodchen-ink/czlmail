@@ -167,7 +167,7 @@ mod tests {
 
     use super::*;
     use crate::config::{File, SignIn};
-    use crate::keychain::tests::{TEST_SERVICE, system_keyring_available};
+    use crate::keychain::tests::{process_service, system_keyring_available};
 
     /// 记下被删掉通知登记的实例, 不碰真实的注册表。
     #[derive(Default)]
@@ -220,7 +220,7 @@ mod tests {
             dev_instance: true,
             instance_id: "net.czl.mail.rust-test".to_owned(),
             config: None,
-            keychain: Keychain::new(TEST_SERVICE),
+            keychain: Keychain::new(process_service("purge")),
             integration: None,
             dirs: dirs.clone(),
         };
@@ -256,7 +256,7 @@ mod tests {
         };
         std::fs::write(config_store.path(), serde_json::to_vec(&file).unwrap()).unwrap();
 
-        let keychain = Keychain::new(TEST_SERVICE);
+        let keychain = Keychain::new(process_service("purge"));
         let password = password_key("https://mail.example.test/jmap/session", "a@example.test");
         let token = token_key("s2", "https://idp.example.test");
         let other_password = password_key("https://other.example.test/jmap", "b@example.test");

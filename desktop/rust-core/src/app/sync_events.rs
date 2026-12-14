@@ -74,9 +74,7 @@ impl SyncEvents for SessionEvents {
         };
         app.emit(EVENT_MAIL_CHANGED, vec![Value::from(account_id)]);
         app.refresh_unread_soon();
-        if let Some(hooks) = app.sessions.hooks() {
-            hooks.mail_changed(account_id);
-        }
+        app.mail_stored(account_id);
     }
 
     fn pim_changed(&self, account_id: &str, type_name: &str) {
@@ -87,9 +85,7 @@ impl SyncEvents for SessionEvents {
             EVENT_PIM_CHANGED,
             vec![json!({"accountId": account_id, "type": type_name})],
         );
-        if let Some(hooks) = app.sessions.hooks() {
-            hooks.pim_changed(account_id, type_name);
-        }
+        app.pim_stored(account_id, type_name);
     }
 
     fn round(&self, status: &RoundStatus) {
@@ -116,9 +112,7 @@ impl SyncEvents for SessionEvents {
         app.emit(EVENT_ACCOUNTS_CHANGED, Vec::new());
         app.refresh_unread_soon();
         // 推送订阅按账号列出要推的收件箱, 账号变了要重新对齐。
-        if let Some(hooks) = app.sessions.hooks() {
-            hooks.accounts_changed(&self.sign_in);
-        }
+        app.push_settings_changed();
     }
 }
 
@@ -234,10 +228,7 @@ impl App {
         }
         self.emit(EVENT_NEW_MAIL, vec![json!(notices)]);
         // 推送生效后由推送通知 (程序在后台时同步根本不跑), 这里再弹会在前台重复一条。
-        let covered = self
-            .sessions
-            .hooks()
-            .is_some_and(|h| h.push_covers(account_id));
+        let covered = self.push_covers(account_id);
         if self.setting_on("notifyMail", true) && !self.mail_muted(account_id) && !covered {
             self.notify_new_mail(&notices);
         }

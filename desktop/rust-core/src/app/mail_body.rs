@@ -14,7 +14,7 @@ use std::{
 use serde::Serialize;
 use serde_json::Value;
 
-use super::{App, Args, args::reply, eml, mail_actions::id_list};
+use super::{App, Args, args::reply, attachment_local::safe_filename, eml, mail_actions::id_list};
 use crate::{
     AppError, AppResult,
     shell::{FileDialog, FileFilter},
@@ -61,6 +61,12 @@ pub(super) async fn dispatch(
 /// 拉取并缓存单封邮件的正文, 返回带正文的完整邮件。
 async fn fetch_body(app: &Arc<App>, args: &Args) -> AppResult<Value> {
     let (account, id): (String, String) = (args.get(0)?, args.get(1)?);
+    fetch_body_json(app, &account, &id).await
+}
+
+/// `FetchBody`: 拉取并缓存单封邮件的正文, 返回带正文的完整邮件 (AI 取正文也走这里)。
+pub(super) async fn fetch_body_json(app: &Arc<App>, account: &str, id: &str) -> AppResult<Value> {
+    let (account, id) = (account.to_owned(), id.to_owned());
     if eml::is_eml_id(&id) {
         return app.eml_detail(&id);
     }
@@ -392,27 +398,6 @@ fn read_limited(path: &Path, limit: u64) -> AppResult<Vec<u8>> {
         ));
     }
     Ok(raw)
-}
-
-/// 把邮件主题变成可用的文件名。Windows 对文件名字符与长度都有限制,
-/// 主题里的冒号、斜杠在 "Re: 合同/报价" 这类邮件里几乎必然出现。
-fn safe_filename(subject: &str) -> String {
-    let s = subject.trim();
-    if s.is_empty() {
-        return "email".into();
-    }
-    let s: String = s
-        .chars()
-        .map(|c| {
-            if "<>:\"/\\|?*".contains(c) || (c as u32) < 32 {
-                '_'
-            } else {
-                c
-            }
-        })
-        .take(80)
-        .collect();
-    s.trim_end_matches(['.', ' ']).to_owned()
 }
 
 #[cfg(test)]

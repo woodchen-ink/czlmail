@@ -1,25 +1,22 @@
-//! 退订、已读回执与定时发送上限 (Go `api_mail_extras.go` 的 `Unsubscribe` / `SendReadReceipt`,
-//! `api_mail.go` 的 `MaxDelayedSend`)。
+//! 退订与已读回执 (Go `api_mail_extras.go` 的 `Unsubscribe` / `SendReadReceipt`)。
 //!
-//! 退订邮件与回执都是一封纯文本邮件。写信与发信由 `compose` 领域负责, 这里只用同步器发这种
-//! 不带附件、不签名、不分开发送的简单邮件 (`send_plain`), 与 Go 经 `SendEmail` 发出的结果相同。
+//! 退订邮件与回执都是一封纯文本邮件, 与 Go 一样经写信的发送流程 (`compose` 的 `send_email`) 发出。
 
 use std::{sync::Arc, time::Duration};
 
 use serde_json::Value;
 
-use super::{App, Args, args::reply, eml, mail_server::mailbox_of_kind};
+use super::{App, Args, args::reply, eml, integration::external_url, open_requests::parse_mailto};
 use crate::{
     AppError, AppResult,
     jmap::Identity,
-    store::{Address, EmailDetail, KIND_DRAFTS, KIND_SENT},
-    syncer::Draft,
+    store::{Address, EmailDetail},
 };
 
 const ONE_CLICK_TIMEOUT: Duration = Duration::from_secs(20);
 
 #[cfg(test)]
-pub(super) const ASYNC_METHODS: &[&str] = &["Unsubscribe", "SendReadReceipt", "MaxDelayedSend"];
+pub(super) const ASYNC_METHODS: &[&str] = &["Unsubscribe", "SendReadReceipt"];
 
 pub(super) async fn dispatch(
     app: &Arc<App>,
@@ -29,19 +26,8 @@ pub(super) async fn dispatch(
     Some(match method {
         "Unsubscribe" => unsubscribe(app, args).await,
         "SendReadReceipt" => send_read_receipt(app, args).await.map(|()| Value::Null),
-        "MaxDelayedSend" => max_delayed_send(app, args).await,
         _ => return None,
     })
-}
-
-/// 账号允许的最长定时发送秒数, 0 表示不支持定时发送 (没有会话时也是 0)。
-async fn max_delayed_send(app: &Arc<App>, args: &Args) -> AppResult<Value> {
-    let account: String = args.get(0)?;
-    let n = match app.mail_syncer(&account).await {
-        Ok(s) => s.max_delayed_send(&account),
-        Err(_) => 0,
-    };
-    reply(n)
 }
 
 /// 按邮件的退订头退订, 返回采用的方式: posted (一键退订) / sent (发退订邮件) / opened (打开网页)。
@@ -70,12 +56,10 @@ async fn unsubscribe(app: &Arc<App>, args: &Args) -> AppResult<Value> {
         app.send_unsubscribe_mail(&account, &d, &u.mailto).await?;
         return reply("sent");
     }
-    let target = external_http_url(&u.http)
-        .ok_or_else(|| AppError::new(2227, "unsubscribe link not allowed"))?;
-    match app.desktop_host() {
-        Some(host) => host.open_url(&target),
-        None => tracing::warn!("open unsubscribe page: no desktop host"),
-    }
+    // 地址完全由发件人控制: 同打开链接一样只放行带主机的 http / https (与 mailto)。
+    let target =
+        external_url(&u.http).ok_or_else(|| AppError::new(2227, "unsubscribe link not allowed"))?;
+    app.open_url(&target);
     reply("opened")
 }
 
@@ -100,52 +84,6 @@ async fn one_click_unsubscribe(target: &str) -> AppResult<()> {
         return Err(failed(&format!("HTTP {status}")));
     }
     Ok(())
-}
-
-/// 要交给系统浏览器的退订网页: 只认带主机的 http / https, 控制字符与空白一律拒绝
-/// (地址完全由发件人控制; 正常的地址里它们都已被百分号编码)。同 Go `externalURL` 对 http(s) 的处理。
-fn external_http_url(raw: &str) -> Option<String> {
-    if raw.is_empty() || raw.chars().any(|c| c.is_control() || c.is_whitespace()) {
-        return None;
-    }
-    let u = url::Url::parse(raw).ok()?;
-    let ok = matches!(u.scheme(), "http" | "https") && u.host_str().is_some_and(|h| !h.is_empty());
-    ok.then(|| u.to_string())
-}
-
-/// mailto 退订地址里的收件人、主题与正文 (Go `parseMailto` 用到的部分)。
-#[derive(Debug, Default, PartialEq, Eq)]
-struct Mailto {
-    to: String,
-    subject: String,
-    body: String,
-}
-
-fn parse_mailto(raw: &str) -> Mailto {
-    let rest = raw.get("mailto:".len()..).unwrap_or_default();
-    let (addr, query) = rest.split_once('?').unwrap_or((rest, ""));
-    let mut m = Mailto {
-        to: percent_encoding::percent_decode_str(addr)
-            .decode_utf8()
-            .map(|s| s.into_owned())
-            .unwrap_or_default(),
-        ..Mailto::default()
-    };
-    let mut extra_to = Vec::new();
-    for (k, v) in url::form_urlencoded::parse(query.as_bytes()) {
-        match k.to_lowercase().as_str() {
-            "to" => extra_to.push(v.into_owned()),
-            "subject" if m.subject.is_empty() => m.subject = v.into_owned(),
-            "body" if m.body.is_empty() => m.body = v.into_owned(),
-            _ => {}
-        }
-    }
-    if !extra_to.is_empty() {
-        m.to = format!("{}, {}", m.to, extra_to.join(", "))
-            .trim_matches([',', ' '])
-            .to_owned();
-    }
-    m
 }
 
 /// 回复发件人的已读回执请求, 并打上 $mdnsent 避免重复提示。
@@ -270,8 +208,7 @@ impl App {
         .await
     }
 
-    /// 发一封纯文本邮件 (Go 里经 `SendEmail` 发出的退订邮件与回执)。
-    // 待接: compose.send_email —— 写信领域接好后可以改为调它, 结果相同。
+    /// 发一封纯文本邮件 (Go 里经 `SendEmail` 发出的退订邮件与回执): 与写信走同一个发送流程。
     async fn send_plain(
         self: &Arc<Self>,
         account: &str,
@@ -281,19 +218,7 @@ impl App {
         text_body: String,
         in_reply_to: &str,
     ) -> AppResult<()> {
-        let s = self.mail_syncer(account).await?;
-        let (drafts, sent) = {
-            let acc = account.to_owned();
-            self.blocking(move |a| {
-                let store = a.store()?;
-                Ok((
-                    mailbox_of_kind(&store, &acc, KIND_DRAFTS)?,
-                    mailbox_of_kind(&store, &acc, KIND_SENT)?,
-                ))
-            })
-            .await?
-        };
-        let d = Draft {
+        self.send_email(super::compose::ComposeRequest {
             account_id: account.to_owned(),
             identity_id: identity.id.clone(),
             to: vec![Address {
@@ -303,11 +228,9 @@ impl App {
             subject,
             text_body,
             in_reply_to: in_reply_to.to_owned(),
-            from_email: identity.email.clone(),
-            from_name: identity.name.clone(),
-            ..Draft::default()
-        };
-        Ok(s.send(&d, &drafts, &sent).await?)
+            ..Default::default()
+        })
+        .await
     }
 }
 
@@ -357,24 +280,21 @@ mod tests {
 
     #[test]
     fn parse_mailto_and_links() {
+        let m = parse_mailto(
+            "mailto:list%2Bunsub@example.test?subject=stop&body=please&to=b@example.test",
+        );
         assert_eq!(
-            parse_mailto(
-                "mailto:list%2Bunsub@example.test?subject=stop&body=please&to=b@example.test"
-            ),
-            Mailto {
-                to: "list+unsub@example.test, b@example.test".into(),
-                subject: "stop".into(),
-                body: "please".into()
-            }
+            (m.to.as_str(), m.subject.as_str(), m.body.as_str()),
+            ("list+unsub@example.test, b@example.test", "stop", "please")
         );
         assert_eq!(parse_mailto("mailto:").to, "");
         assert_eq!(
-            external_http_url("https://example.test/u?id=1").as_deref(),
+            external_url("https://example.test/u?id=1").as_deref(),
             Some("https://example.test/u?id=1")
         );
-        assert!(external_http_url("https://example.test/a b").is_none());
-        assert!(external_http_url("javascript:alert(1)").is_none());
-        assert!(external_http_url("file:///etc/passwd").is_none());
+        assert!(external_url("https://example.test/a b").is_none());
+        assert!(external_url("javascript:alert(1)").is_none());
+        assert!(external_url("file:///etc/passwd").is_none());
     }
 
     /// 写进缓存的邮件带上退订信息 (正文取过时由同步器写入)。

@@ -162,68 +162,9 @@ pub(super) fn human_size(n: u64) -> String {
     format!("{} KB", n / 1024)
 }
 
-/// 按扩展名定类型 (Go `attachmentType`): 服务器通常只能回 application/octet-stream,
-/// 收件方据此无法预览, 甚至不知道该用什么程序打开。
+/// 按扩展名定类型 (Go `attachmentType`), 与邮件附件共用一份。
 pub(super) fn attachment_type(path: &Path, server_type: &str) -> String {
-    let ext = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(gostrings::to_lower)
-        .unwrap_or_default();
-    // 待接: mail.attachmentType (Go 的 mime.TypeByExtension 还会查系统登记); 这里是常见类型的内置表。
-    let by_ext = match ext.as_str() {
-        "avif" => "image/avif",
-        "bmp" => "image/bmp",
-        "css" => "text/css; charset=utf-8",
-        "csv" => "text/csv; charset=utf-8",
-        "doc" => "application/msword",
-        "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        "eml" => "message/rfc822",
-        "gif" => "image/gif",
-        "gz" => "application/gzip",
-        "heic" => "image/heic",
-        "htm" | "html" => "text/html; charset=utf-8",
-        "ics" => "text/calendar",
-        "jpeg" | "jpg" => "image/jpeg",
-        "js" | "mjs" => "text/javascript; charset=utf-8",
-        "json" => "application/json",
-        "md" => "text/markdown",
-        "mp3" => "audio/mpeg",
-        "mp4" => "video/mp4",
-        "odt" => "application/vnd.oasis.opendocument.text",
-        "pdf" => "application/pdf",
-        "png" => "image/png",
-        "ppt" => "application/vnd.ms-powerpoint",
-        "pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-        "rtf" => "application/rtf",
-        "svg" => "image/svg+xml",
-        "tif" | "tiff" => "image/tiff",
-        "txt" => "text/plain; charset=utf-8",
-        "vcf" => "text/vcard",
-        "wasm" => "application/wasm",
-        "webp" => "image/webp",
-        "xls" => "application/vnd.ms-excel",
-        "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        "xml" => "text/xml; charset=utf-8",
-        "zip" => "application/zip",
-        "7z" => "application/x-7z-compressed",
-        _ => "",
-    };
-    if !by_ext.is_empty() {
-        return normalize_type(by_ext);
-    }
-    if !server_type.is_empty() {
-        return normalize_type(server_type);
-    }
-    "application/octet-stream".into()
-}
-
-fn normalize_type(t: &str) -> String {
-    let t = gostrings::to_lower(t.trim());
-    match t.split_once(';') {
-        Some((head, _)) => head.trim().to_owned(),
-        None => t,
-    }
+    super::attachment::attachment_type(&path.to_string_lossy(), server_type)
 }
 
 /// 路径的最后一段 (Go `filepath.Base`)。

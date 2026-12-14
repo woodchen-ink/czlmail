@@ -156,7 +156,7 @@ impl App {
             title,
             ..FileDialog::default()
         };
-        let picked = match self.pim_desktop() {
+        let picked = match self.desktop_host() {
             Some(h) => h.open_file_dialog(dialog).await,
             None => Err(crate::shell::DialogError),
         };

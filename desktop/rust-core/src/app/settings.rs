@@ -261,9 +261,7 @@ fn save_settings(a: &App, mut s: AppSettings) -> AppResult<()> {
     }
     a.refresh_unread_soon();
     a.emit(EVENT_SETTINGS_CHANGED, Vec::new());
-    if let Some(host) = a.hooks.host() {
-        host.settings_saved();
-    }
+    a.settings_saved();
     Ok(())
 }
 
@@ -396,9 +394,7 @@ fn set_ui_locale(a: &App, locale: &str) {
         a.remember_ui_locale();
     }
     // 每次都交给宿主: 原生壳刚装好时还没存过, 只在变化时发会漏掉第一次。
-    if let Some(host) = a.hooks.host() {
-        host.ui_locale(locale, changed);
-    }
+    a.ui_locale_told(locale, changed);
 }
 
 #[cfg(test)]

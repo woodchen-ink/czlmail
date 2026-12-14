@@ -352,7 +352,7 @@ fn load_push_regs(store: &Store) -> BTreeMap<String, PushRelayReg> {
 }
 
 impl App {
-    fn push_enabled(&self) -> bool {
+    pub(super) fn push_enabled(&self) -> bool {
         self.push.enabled.load(Ordering::Acquire)
     }
 
@@ -467,7 +467,6 @@ impl App {
     }
 
     /// 在同步开始前恢复这个登录「推送已生效」的标记 (见 [`PushRelayReg::accounts`])。
-    /// 待接: 会话领域在 iOS 上连上一个登录、开始同步前调用。
     pub(crate) fn prime_push(&self, sign_in: &str) {
         if !self.push_enabled() {
             return;
@@ -482,7 +481,7 @@ impl App {
     }
 
     /// 跟随一个登录的会话运行: 启动时、每 12 小时、被唤醒时对齐推送订阅。会话结束时由调用方中止这个任务。
-    /// 待接: 会话领域在 iOS 上连上一个登录后 `tokio::spawn` 它, 断开时 abort。
+    /// 会话连上后由 `wiring` 登记在会话上, 会话停掉时中止。
     pub(crate) async fn push_loop(self: Arc<Self>, sign_in: String, s: Arc<dyn PushSession>) {
         /// 任务结束 (含被中止) 时清掉这个登录的覆盖标记。
         struct Uncover(Arc<App>, String);
@@ -687,7 +686,7 @@ impl App {
             })
             .await
             .unwrap_or_default();
-        let own = self.push_own_addresses();
+        let own = self.own_addresses_sorted().await;
         let mut ids = Vec::new();
         let mut filters = HashMap::new();
         for (id, inbox) in candidates {
@@ -707,20 +706,6 @@ impl App {
             ids.push(id);
         }
         (ids, filters)
-    }
-
-    /// 自己的地址, 排序后用于推送过滤。
-    /// 待接: 通知领域的 ownAddresses (所有登录的登录名 + 所有账号的发件身份, 带缓存); 接上之前只有登录名。
-    fn push_own_addresses(&self) -> Vec<String> {
-        let mut own: Vec<String> = self
-            .read_state()
-            .sign_ins()
-            .map(|s| s.cfg.username.to_lowercase())
-            .filter(|u| !u.is_empty())
-            .collect();
-        own.sort();
-        own.dedup();
-        own
     }
 
     /// 保证中转里有这个登录的登记, 并把最新的设备令牌带过去。
@@ -868,7 +853,6 @@ impl App {
     /// 退出或移除一个登录时撤掉它的推送, 否则这台手机仍会收到该登录的新邮件通知。
     /// 会话还在时连服务器上的订阅一起删; 会话已经没了 (离线、凭据失效) 只删中转登记,
     /// 中转回 404 后服务器会自己停用那个推送地址。
-    /// 待接: 会话领域在退出 / 移除登录时调用。
     pub(crate) async fn stop_push(self: &Arc<Self>, sign_in: &str) {
         if !self.push_enabled() || self.store().is_err() {
             return;
@@ -896,7 +880,6 @@ impl App {
 
     /// 主登录换人、清缓存前删掉上一个身份在中转的登记: 旧会话已经没了, 服务器上的订阅删不掉,
     /// 但中转回 404 后服务器会自己停用那个推送地址, 上一个人的新邮件不再推到这台手机。别的登录的登记不动。
-    /// 待接: 会话领域在主登录换人时调用。
     pub(crate) async fn forget_push(self: &Arc<Self>) {
         if !self.push_enabled() {
             return;

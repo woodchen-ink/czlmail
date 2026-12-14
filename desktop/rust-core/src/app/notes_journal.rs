@@ -267,8 +267,9 @@ fn set_journal_config(a: &App, mut cfg: JournalConfig, lang: &str) -> AppResult<
     ] {
         store.set_string_setting(key, value)?;
     }
-    // 待接: ai_settings.sync_soon — 日记设置随 `ai-settings.json` 同步 (Go 的 `syncAISettingsSoon`),
-    // `hooks::DriveFile` 还没有 AI 设置这一项。
+    // 日记设置随 `ai-settings.json` 同步 (Go 的 `syncAISettingsSoon`)。
+    a.hooks
+        .drive_file_changed(super::hooks::DriveFile::AiSettings);
     if cfg.folder.is_empty() {
         cfg.folder = a.default_journal_folder(lang);
     }

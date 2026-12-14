@@ -82,6 +82,15 @@ pub(crate) mod tests {
     /// 测试会真的读写系统密钥库, 用正式服务名会删掉本机正式版的凭据。
     pub(crate) const TEST_SERVICE: &str = "czlmail-rust-test";
 
+    /// 本测试进程独有的测试服务名 (`czlmail-rust-test-<用途>-<进程号>`)。
+    ///
+    /// 用固定条目名 (同步口令密钥、AI 密钥、证书指纹清单) 的测试用它: 系统密钥库是全机共享的,
+    /// 同时跑的另一个测试进程 (另一个工作树、另一条 `cargo test`) 会读写同名条目, 互相删掉对方刚写的。
+    /// 这些测试结束时 (含失败) 都删掉自己写的条目, 不会在密钥库里越积越多。
+    pub(crate) fn process_service(purpose: &str) -> String {
+        format!("{TEST_SERVICE}-{purpose}-{}", std::process::id())
+    }
+
     /// 系统密钥库在这个会话里能不能写。SSH 会话里的 macOS 钥匙串、没有 Secret Service 的
     /// Linux 都写不了, 这时依赖真实密钥库的测试跳过; `CZLMAIL_TEST_KEYRING=1` 时不许跳过。
     pub(crate) fn system_keyring_available() -> bool {

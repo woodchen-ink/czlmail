@@ -2,77 +2,12 @@
 
 use std::sync::Arc;
 
-use async_trait::async_trait;
-
-use super::{
-    mail_server::server_query_filter,
-    state::{ServerQuery, Session},
-    testing::TestApp,
-};
+use super::{signin_connect::LiveSession, testing::TestApp};
 use crate::{
-    AppResult,
     jmap::Client,
     jmaptest::{self, BasicAuth},
     syncer::Syncer,
 };
-
-/// 包着真实同步器的会话。翻页补取等方法照真实会话的做法直接交给同步器。
-pub(crate) struct SyncerSession(pub(crate) Arc<Syncer>);
-
-#[async_trait]
-impl Session for SyncerSession {
-    fn stop(&self) {
-        self.0.stop();
-    }
-
-    fn syncer(&self) -> Option<Arc<Syncer>> {
-        Some(Arc::clone(&self.0))
-    }
-
-    async fn fill_mailbox_page(
-        &self,
-        account_id: &str,
-        mailbox_id: &str,
-        offset: usize,
-        limit: usize,
-    ) -> AppResult<()> {
-        Ok(self
-            .0
-            .fill_mailbox_page(account_id, mailbox_id, offset as u64, limit as u64)
-            .await?)
-    }
-
-    async fn fill_unread_page(
-        &self,
-        account_id: &str,
-        mailbox_ids: &[String],
-        offset: usize,
-        limit: usize,
-    ) -> AppResult<()> {
-        Ok(self
-            .0
-            .fill_unread_page(account_id, mailbox_ids, offset as u64, limit as u64)
-            .await?)
-    }
-
-    async fn ensure_email(&self, account_id: &str, email_id: &str) -> AppResult<bool> {
-        Ok(self.0.ensure_email(account_id, email_id).await?)
-    }
-
-    async fn search_server(
-        &self,
-        account_id: &str,
-        queries: &[ServerQuery],
-        mailbox_ids: &[String],
-        limit: usize,
-    ) -> AppResult<Vec<String>> {
-        let filters: Vec<_> = queries.iter().map(server_query_filter).collect();
-        Ok(self
-            .0
-            .search_server(account_id, &filters, mailbox_ids, limit as u64)
-            .await?)
-    }
-}
 
 /// 一台假服务器, 用户 `me@example.test` 的个人账号 `a`, 已作为主登录挂在 TestApp 上。
 pub(crate) struct MailServer {
@@ -123,7 +58,7 @@ pub(crate) async fn attach(
         .unwrap();
     let syncer = Arc::new(Syncer::new(client, t.store()).with_sign_in(sign_in));
     t.app
-        .attach_session(sign_in, Arc::new(SyncerSession(Arc::clone(&syncer))))
+        .attach_session(sign_in, Arc::new(LiveSession::new(Arc::clone(&syncer))))
         .unwrap();
     syncer
 }

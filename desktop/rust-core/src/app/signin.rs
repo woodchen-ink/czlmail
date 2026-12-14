@@ -73,14 +73,14 @@ async fn call(app: &Arc<App>, method: &str, args: &Args) -> AppResult<Value> {
             app.sign_in_by_id(&id)?;
             app.password_sign_in(&id, false, &s(1)?, &s(2)?, &s(3)?)
                 .await?;
-            app.recorded(&id);
+            app.recorded(&id).await;
         }
         "SignInAgainOAuth" => {
             let id = s(0)?;
             app.sign_in_by_id(&id)?;
             app.oauth_sign_in(&id, false, &s(1)?, &s(2)?, &s(3)?)
                 .await?;
-            app.recorded(&id);
+            app.recorded(&id).await;
         }
         "AddSignInWithPassword" => {
             let (host, user, pass) = (s(0)?, s(1)?, s(2)?);
@@ -161,10 +161,17 @@ impl App {
         }
     }
 
-    /// 添加或重新登录成功 (附加登录跨设备同步记录它)。
-    fn recorded(&self, id: &str) {
-        if let Some(hooks) = self.sessions.hooks() {
-            hooks.sign_in_recorded(id);
+    /// 添加或重新登录成功: 附加登录跨设备同步刷新它的记录 (Go 的 `recordSignIn`)。
+    async fn recorded(self: &Arc<Self>, id: &str) {
+        let id = id.to_owned();
+        let res = self
+            .blocking(move |a| {
+                a.record_sign_in(&id);
+                Ok(())
+            })
+            .await;
+        if let Err(err) = res {
+            tracing::warn!(%err, "record sign-in");
         }
     }
 
@@ -294,7 +301,7 @@ impl App {
                     None => s.to_owned(),
                 })),
             };
-            let browser = self.sessions.browser().ok_or_else(|| {
+            let browser = self.sessions.browser(self.desktop_host()).ok_or_else(|| {
                 AppError::from(auth::AuthError::OpenBrowser(std::io::Error::other(
                     "no browser",
                 )))
@@ -411,7 +418,7 @@ impl App {
         }
         tracing::info!(sign_in = %id, "sign-in added");
         self.emit(super::sync_events::EVENT_ACCOUNTS_CHANGED, Vec::new());
-        self.recorded(&id);
+        self.recorded(&id).await;
         Ok(id)
     }
 

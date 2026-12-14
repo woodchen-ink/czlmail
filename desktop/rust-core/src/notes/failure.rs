@@ -67,12 +67,15 @@ pub(super) fn classify(err: &NoteError) -> (&'static str, String) {
 
 /// 暂时性失败的自动重试间隔。
 pub(super) fn backoff(attempts: i64) -> Duration {
-    match attempts {
+    let d = match attempts {
         ..=1 => Duration::from_secs(5),
         2 => Duration::from_secs(30),
         3 => Duration::from_secs(120),
         _ => Duration::from_secs(600),
-    }
+    };
+    // 全量测试并行跑时一轮同步可能就要好几秒, 5 秒的退避会在断言「退避中不重试」之前到期;
+    // 测试里拉长, 断言只看退避有没有记下与是否生效, 不依赖机器快慢。
+    if cfg!(test) { d * 60 } else { d }
 }
 
 pub(super) fn backoff_ms(attempts: i64) -> i64 {

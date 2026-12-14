@@ -120,11 +120,14 @@ mod unified;
 mod unread;
 mod unread_folders;
 mod update_api;
+mod wiring;
 
 #[cfg(test)]
 mod calendar_tests;
 #[cfg(test)]
 mod coverage;
+#[cfg(test)]
+mod e2e_tests;
 #[cfg(test)]
 mod mail_testing;
 #[cfg(test)]
@@ -209,11 +212,13 @@ pub struct App {
     pub(crate) desktop: tray::Desktop,
     pub(crate) integration_state: integration::IntegrationState,
     pub(crate) push: push_relay::PushState,
+    /// 领域之间的接线 (提醒循环、正文预取), 见 `wiring`。
+    pub(crate) wiring: wiring::Wiring,
 }
 
 impl App {
     pub fn new(options: AppOptions) -> Arc<Self> {
-        Arc::new_cyclic(|this| Self {
+        let app = Arc::new_cyclic(|this| Self {
             this: this.clone(),
             config: ConfigStore::at(options.data_dir.join("config.json")),
             credentials: Credentials::new(options.keychain),
@@ -236,8 +241,11 @@ impl App {
             desktop: tray::Desktop::default(),
             integration_state: integration::IntegrationState::default(),
             push: push_relay::PushState::default(),
+            wiring: wiring::Wiring::default(),
             hooks: hooks::Hooks::new(this.clone()),
-        })
+        });
+        app.install_wiring();
+        app
     }
 
     /// 按方法名调用。`args` 是按位置排列的参数, 返回值是该方法结果的 JSON

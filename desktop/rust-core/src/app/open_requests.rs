@@ -187,7 +187,7 @@ fn parse_mail_link(raw: &str) -> Option<OpenRequest> {
 }
 
 /// 解析 RFC 6068 mailto 链接。
-fn parse_mailto(raw: &str) -> OpenRequest {
+pub(super) fn parse_mailto(raw: &str) -> OpenRequest {
     let mut req = OpenRequest {
         kind: "compose".to_owned(),
         ..OpenRequest::default()

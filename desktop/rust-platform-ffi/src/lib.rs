@@ -5,6 +5,7 @@
 //!
 //! - Windows 拼写检查 API (COM, 固定在一条系统线程上调用): [`spell`]
 //! - Windows 按进程号等待进程退出: [`process`]
+//! - Windows 主窗口的位置记忆与抢前台: [`window`]
 //! - macOS LaunchServices (默认邮件 / 日历应用): [`launch_services`]
 //! - 系统证书存储里带私钥的证书 (Windows 个人证书存储 + CNG, macOS 钥匙串身份), S/MIME 签名用: [`cert_store`]
 
@@ -15,6 +16,10 @@ pub mod spell;
 #[cfg(windows)]
 #[allow(unsafe_code)]
 pub mod process;
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub mod window;
 
 #[cfg(target_os = "macos")]
 #[allow(unsafe_code)]

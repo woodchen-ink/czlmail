@@ -7,9 +7,9 @@
 //!
 //! 后端自己展示的文案 (托盘、通知) 用随程序编进来的词典 ([`EmbeddedLocales`])。
 
-use std::sync::{Arc, PoisonError, RwLock, Weak};
+use std::sync::{Arc, PoisonError, RwLock};
 
-use super::{App, LocaleCatalog, hooks::HostHooks};
+use super::{App, LocaleCatalog};
 use crate::shell::DesktopHost;
 
 /// 托盘默认的悬停提示 (没有未读时)。
@@ -31,68 +31,38 @@ impl LocaleCatalog for EmbeddedLocales {
     }
 }
 
-/// 挂上的桌面宿主; 移动端与测试里没有。
+/// 挂上的桌面宿主 (App 上唯一的宿主槽, 各领域都从 [`App::desktop_host`] 取); 移动端与测试里没有。
 #[derive(Default)]
 pub(crate) struct Desktop {
     host: RwLock<Option<Arc<dyn DesktopHost>>>,
 }
 
-impl Desktop {
-    pub(crate) fn host(&self) -> Option<Arc<dyn DesktopHost>> {
-        self.host
+impl App {
+    /// 桌面壳的宿主能力 (文件对话框、唤出窗口、用系统浏览器打开、托盘)。
+    /// 移动端与测试里没有, 要用对话框的方法报 2993。
+    pub(crate) fn desktop_host(&self) -> Option<Arc<dyn DesktopHost>> {
+        self.desktop
+            .host
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
     }
 
-    pub(crate) fn set_host(&self, host: Arc<dyn DesktopHost>) {
-        *self.host.write().unwrap_or_else(PoisonError::into_inner) = Some(host);
-    }
-}
-
-/// 宿主对设置与语言变化的反应 (Go `SaveSettings` 末尾与 `SetUILocale` 里的那几步)。
-struct DesktopHooks {
-    app: Weak<App>,
-}
-
-impl HostHooks for DesktopHooks {
-    fn settings_saved(&self) {
-        let Some(app) = self.app.upgrade() else {
-            return;
-        };
-        // 推送订阅重新对齐 (只在 iOS 上真的有推送循环)。
-        app.push_settings_changed();
-        // 待接: reminders.planRemindersSoon (日程提醒的轮询与移动端登记还没接)。
+    /// 只挂上宿主, 不启动后台任务 (测试; 正式运行用 [`App::attach_desktop`])。
+    pub fn set_desktop_host(&self, host: Arc<dyn DesktopHost>) {
+        *self
+            .desktop
+            .host
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = Some(host);
     }
 
-    fn ui_locale(&self, _locale: &str, changed: bool) {
-        // 待接: 移动端宿主的 reportUILocale (原生壳每次都要, 桌面端不用)。
-        if !changed {
-            return;
-        }
-        let Some(app) = self.app.upgrade() else {
-            return;
-        };
-        app.set_tray_menu_text();
-        // 还没统计过就不画: 首次统计会用新语言画。
-        if let Some(n) = app.unread.counted() {
-            app.draw_tray_unread(n);
-        }
-        // 待接: reminders.planRemindersSoon(false) (按新文案重新登记提醒)。
-        app.refresh_handlers();
-    }
-}
-
-impl App {
     /// 壳启动后交出宿主能力。在异步运行时里调用 (启动后台任务); 不等缓存库: 要库的部分等启动就绪后再做。
     ///
     /// 做的事 (Go `startup` 里与宿主有关的部分): 托盘文字用界面语言、登记协议与文件关联、
     /// 统计一次未读数画到托盘、按设置启动 MCP 端点、开始定期检查更新。
     pub async fn attach_desktop(self: &Arc<Self>, host: Arc<dyn DesktopHost>) {
-        self.desktop.set_host(host);
-        self.hooks.set_host(Arc::new(DesktopHooks {
-            app: Arc::downgrade(self),
-        }));
+        self.set_desktop_host(host);
         self.set_tray_menu_text();
         let ready = self
             .blocking(|a| {
@@ -117,15 +87,15 @@ impl App {
     }
 
     /// 按界面语言改托盘菜单的文字。
-    fn set_tray_menu_text(&self) {
-        if let Some(host) = self.desktop.host() {
+    pub(super) fn set_tray_menu_text(&self) {
+        if let Some(host) = self.desktop_host() {
             host.set_tray_menu_labels(&self.t("打开 CZL Mail", &[]), &self.t("退出 CZL Mail", &[]));
         }
     }
 
     /// 未读数变了: 换托盘图标的角标与提示文字, macOS 另改菜单栏与 Dock 角标。没有桌面宿主时什么也不做。
     pub(crate) fn draw_tray_unread(&self, n: i64) {
-        let Some(host) = self.desktop.host() else {
+        let Some(host) = self.desktop_host() else {
             return;
         };
         let count = u64::try_from(n).unwrap_or(0);
@@ -264,11 +234,8 @@ pub(crate) mod tests {
         assert!(calls.contains(&"badge 4".to_owned()), "{calls:?}");
 
         // 界面告知语言 (TestApp 只有源语言的词典, 换语言即退回源语言, 不算变化)。
-        let hooks = DesktopHooks {
-            app: Arc::downgrade(&t.app),
-        };
         let before = host.calls().len();
-        hooks.ui_locale("zh-CN", true);
+        t.app.ui_locale_told("zh-CN", true);
         let after = host.calls();
         assert!(after[before..].contains(&"tooltip CZL Mail — 4 封未读".to_owned()));
         t.app.before_exit().await;

@@ -13,7 +13,7 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 use tokio::sync::Notify;
 
 use super::{
@@ -28,7 +28,7 @@ pub(super) const EVENT_AI_STREAM: &str = "ai:stream";
 /// API Key 在系统密钥库里的条目名 (服务名同登录凭据, 测试用测试服务名)。
 pub(super) const AI_KEYRING_KEY: &str = "ai:apikey";
 /// 本地 API Key 的修改时间, 网盘同步时据此判断哪边较新 (Go `settingAIKeyUpdatedAt`)。
-const SETTING_AI_KEY_UPDATED_AT: &str = "aiApiKeyUpdatedAt";
+pub(super) const SETTING_AI_KEY_UPDATED_AT: &str = "aiApiKeyUpdatedAt";
 /// 限制发给模型的正文长度, 超长营销邮件截断, 避免意外的高额费用。
 const AI_MAX_INPUT: usize = 24000;
 /// 一个任务最长跑多久。
@@ -250,14 +250,13 @@ impl App {
         }
     }
 
-    /// 取一封邮件交给模型: 经界面同样的入口读 (Go 里是 `GetEmail`, 正文没取过时 `FetchBody`)。
+    /// 取一封邮件交给模型: 与界面同样的读法 (Go 里是 `GetEmail`, 正文没取过时 `FetchBody`)。
     async fn ai_email(self: &Arc<Self>, account: &str, id: &str) -> AppResult<AiEmail> {
-        let args = vec![json!(account), json!(id)];
-        // App::call 会分发回本领域, 递归的 future 要装箱。
-        let mut d = decode_email(Box::pin(self.call("GetEmail", args.clone())).await?)?;
+        let mut d = decode_email(
+            super::mail_local::get_email_json(self, account.to_owned(), id.to_owned()).await?,
+        )?;
         if !d.body_fetched {
-            // 待接: mail.FetchBody (正文拉取在邮件领域, 经方法名调用, 接上之前报 2999)。
-            d = decode_email(Box::pin(self.call("FetchBody", args)).await?)?;
+            d = decode_email(super::mail_body::fetch_body_json(self, account, id).await?)?;
         }
         Ok(d)
     }
@@ -485,7 +484,8 @@ fn save_ai_config(a: &App, args: &Args) -> AppResult<Value> {
         let now = jiff::Timestamp::now().as_second().to_string();
         store.set_string_setting(SETTING_AI_KEY_UPDATED_AT, &now)?;
     }
-    // 待接: ai_settings_sync.syncAISettingsSoon (ai-settings.json 的网盘同步还没移植, DriveFile 里也没有这一项)。
+    a.hooks
+        .drive_file_changed(super::hooks::DriveFile::AiSettings);
     reply(a.ai_config())
 }
 

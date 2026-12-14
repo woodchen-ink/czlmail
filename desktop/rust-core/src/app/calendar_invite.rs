@@ -16,6 +16,7 @@ use super::{
         set_pim,
     },
     eml,
+    integration::meeting_url,
 };
 use crate::{
     AppError, AppResult, capability, gostrings,
@@ -241,10 +242,7 @@ impl App {
             tracing::warn!("open meeting link: rejected");
             return Err(AppError::new(2227, "link not allowed"));
         };
-        match self.pim_desktop() {
-            Some(host) => host.open_url(&url),
-            None => tracing::warn!("open meeting link: no desktop host"),
-        }
+        self.open_url(&url);
         Ok(())
     }
 }
@@ -267,88 +265,6 @@ fn default_calendar(store: &crate::store::Store, account_id: &str) -> AppResult<
         return Err(AppError::new(2225, "no calendar in this account"));
     }
     Ok(first)
-}
-
-/// 会议链接额外放行的程序协议, 全部小写, 写死不开放配置。
-const MEETING_SCHEMES: &[&str] = &["msteams", "zoommtg", "zoomus", "webex", "wemeet", "skype"];
-
-/// mailto 链接允许保留的参数。链接由发件人控制, 其余参数 (如 attach= 会让部分邮件程序附上本机文件) 一律丢弃。
-const MAILTO_PARAMS: &[&str] = &["to", "cc", "bcc", "subject", "body"];
-
-fn clean_url_text(raw: &str) -> bool {
-    !raw.is_empty() && !raw.chars().any(|r| r.is_control() || r.is_whitespace())
-}
-
-/// 拆出协议 (Go `url.Parse` 的 getScheme: 字母开头, 其后字母数字与 `+-.`)。
-fn split_scheme(raw: &str) -> Option<(String, &str)> {
-    let (scheme, rest) = raw.split_once(':')?;
-    let mut chars = scheme.chars();
-    let first = chars.next()?;
-    if !first.is_ascii_alphabetic()
-        || !chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
-    {
-        return None;
-    }
-    Some((gostrings::to_lower(scheme), rest))
-}
-
-/// 校验交给系统打开的地址 (Go `externalURL`): 只认有主机的 http / https 与 mailto。
-// 待接: misc.OpenLink 的 externalURL, 这里是它的最小实现。
-fn external_url(raw: &str) -> Option<String> {
-    if !clean_url_text(raw) {
-        return None;
-    }
-    let (scheme, rest) = split_scheme(raw)?;
-    match scheme.as_str() {
-        "http" | "https" => {
-            let host = rest
-                .strip_prefix("//")?
-                .split(['/', '?', '#'])
-                .next()
-                .unwrap_or_default();
-            (!host.is_empty()).then(|| raw.to_owned())
-        }
-        "mailto" => {
-            let (body, fragment) = match rest.split_once('#') {
-                Some((b, f)) => (b, Some(f)),
-                None => (rest, None),
-            };
-            let (opaque, query) = body.split_once('?').unwrap_or((body, ""));
-            if opaque.is_empty() || opaque.starts_with('/') {
-                return None;
-            }
-            let kept: Vec<&str> = query
-                .split('&')
-                .filter(|pair| {
-                    let key = pair.split_once('=').map_or(*pair, |(k, _)| k);
-                    MAILTO_PARAMS.contains(&gostrings::to_lower(key).as_str())
-                })
-                .collect();
-            let mut out = format!("mailto:{opaque}");
-            if !kept.is_empty() {
-                out.push('?');
-                out.push_str(&kept.join("&"));
-            }
-            if let Some(f) = fragment {
-                out.push('#');
-                out.push_str(f);
-            }
-            Some(out)
-        }
-        _ => None,
-    }
-}
-
-fn meeting_url(raw: &str) -> Option<String> {
-    if let Some(u) = external_url(raw) {
-        return Some(u);
-    }
-    if !clean_url_text(raw) {
-        return None;
-    }
-    let (scheme, rest) = split_scheme(raw)?;
-    let body = rest.split(['?', '#']).next().unwrap_or_default();
-    (MEETING_SCHEMES.contains(&scheme.as_str()) && !body.is_empty()).then(|| raw.to_owned())
 }
 
 #[cfg(test)]

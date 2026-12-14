@@ -15,6 +15,8 @@ use tokio::task::AbortHandle;
 use super::{
     App,
     account_looks::{ACCOUNT_LOOK_PREFIX, FAVORITE_FOLDER_PREFIX},
+    ai::{AI_KEYRING_KEY, SETTING_AI_KEY_UPDATED_AT},
+    drive_sync_ai::AI_SYNCED_SETTINGS,
     message_tags::MESSAGE_TAG_PREFIX,
     session_guard::{ConnectError, Guard, given_up, no_stored_credential, probe_session},
     signature_library::LIBRARY_SIGNATURE_PREFIX,
@@ -46,26 +48,6 @@ const RECONCILED_AT_PREFIX: &str = "reconciledAt:";
 /// 等启动读完配置与缓存库的上限。
 const READY_WAIT: Duration = Duration::from_secs(30);
 
-/// 参与跨设备同步的 AI / MCP / 日记设置 (Go 的 `aiSyncedSettings`)。
-// 待接: ai 领域的同名常量出来后改用它。
-const AI_SYNCED_SETTINGS: [&str; 12] = [
-    "aiEnabled",
-    "aiBaseUrl",
-    "aiModel",
-    "aiTranslateLang",
-    "aiReasoningTranslate",
-    "aiReasoningWrite",
-    store::SETTING_MCP_ENABLED,
-    store::SETTING_MCP_ALLOW_SEND,
-    store::SETTING_MCP_ALLOW_MODIFY,
-    "notesJournalFolder",
-    "notesJournalName",
-    "notesJournalTemplate",
-];
-const SETTING_AI_KEY_UPDATED_AT: &str = "aiApiKeyUpdatedAt";
-/// 密钥库里 AI API Key 的条目名。
-const AI_KEYRING_KEY: &str = "ai:apikey";
-
 /// 一个登录的会话: 同步器加上跟着它的后台任务 (同步循环、对账、正文回填)。停掉即中止全部任务并停用同步器。
 pub(super) struct LiveSession {
     syncer: Arc<Syncer>,
@@ -87,8 +69,12 @@ impl LiveSession {
     }
 
     /// 登记一个跟着会话走的后台任务; 会话已停时立即中止它。
-    fn spawn(&self, task: impl Future<Output = ()> + Send + 'static) {
-        let handle = tokio::spawn(task).abort_handle();
+    pub(super) fn spawn(&self, task: impl Future<Output = ()> + Send + 'static) {
+        self.track(tokio::spawn(task).abort_handle());
+    }
+
+    /// 登记一个别处启动的、跟着会话走的任务 (笔记调度); 会话已停时立即中止它。
+    pub(super) fn track(&self, handle: AbortHandle) {
         let mut tasks = self.tasks.lock().unwrap_or_else(PoisonError::into_inner);
         if tasks.stopped {
             handle.abort();
@@ -304,13 +290,11 @@ impl App {
             Arc::clone(&syncer),
             sign_in.to_owned(),
         ));
-        // 正文回填只跟主登录走: 整库只跑一次。笔记由笔记领域经钩子启动。
+        // 正文回填只跟主登录走: 整库只跑一次。
         if sign_in == accountid::PRIMARY {
             live.spawn(run_body_text_backfill(Arc::clone(&store)));
         }
-        if let Some(hooks) = self.sessions.hooks() {
-            hooks.connected(sign_in, &syncer);
-        }
+        self.session_connected(sign_in, &syncer, &live);
         {
             let syncer = Arc::clone(&syncer);
             live.spawn(async move { syncer.run().await });
@@ -382,8 +366,9 @@ impl App {
         }
 
         tracing::info!("signed in as a different identity, clearing local cache");
-        if let Some(hooks) = self.sessions.hooks() {
-            hooks.identity_reset();
+        // 先删掉上一个身份在推送中转的登记 (要读将被清掉的 pushRelay 设置)。在阻塞线程上, 可以等。
+        if let (Ok(rt), Some(app)) = (tokio::runtime::Handle::try_current(), self.arc()) {
+            rt.block_on(app.forget_push());
         }
         let mut primary_only: Vec<String> =
             AI_SYNCED_SETTINGS.iter().map(|s| (*s).to_owned()).collect();

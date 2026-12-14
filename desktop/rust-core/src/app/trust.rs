@@ -1,7 +1,7 @@
 //! 远程内容的信任管理 (Go `api_trust.go` 的本机部分)。
 //!
 //! 默认拦截一切远程图片; 只有显式信任的发件人, 或 (开关开启时) 通讯录里的人, 才会在打开邮件时直接加载。
-//! 本机名单先生效; 服务端的「Trusted Senders」通讯录 (与 Bulwark 共用) 由会话侧经 [`super::hooks::ServerHooks`] 写入。
+//! 本机名单先生效; 服务端的「Trusted Senders」通讯录 (与 Bulwark 共用) 在后台写入 (见 `wiring`)。
 
 use std::collections::BTreeSet;
 
@@ -43,10 +43,7 @@ fn set_trusted(a: &App, account_id: &str, address: &str, trusted: bool) -> AppRe
             untrust_sender(tx, account_id, address)
         }
     })?;
-    match a.hooks.server() {
-        Some(h) => h.trust_changed(address, trusted),
-        None => tracing::debug!("trusted senders book not updated: no session hooks"),
-    }
+    a.sync_trust_soon(address, trusted);
     Ok(())
 }
 
