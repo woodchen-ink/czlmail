@@ -1,4 +1,4 @@
-//! 内核对还没移植 (或属于宿主) 的部分的依赖, 各是一个窄 trait。
+//! 内核对宿主 (壳、原生壳) 与词典的依赖, 各是一个窄 trait。
 //!
 //! 钩子都在锁外调用, 实现不能阻塞: 要联网或等待的事自己放到后台任务里做 (Go 里这些调用点都是 `go ...`)。
 //! 没有挂上实现时等同 Go 里"没有网盘可同步" (`errNoDriveSync`) 或桌面端没有宿主请求的情形: 只记调试日志。
@@ -8,7 +8,7 @@ use std::sync::{Arc, PoisonError, RwLock};
 /// 界面的源语言, 词典的 key 就是这种语言的原文。
 pub const SOURCE_LOCALE: &str = "zh-CN";
 
-/// 后端自己展示的文案用的词典 (Go 的 `internal/i18n.Catalog`), 词典模块接入前用 [`SourceLocale`]。
+/// 后端自己展示的文案用的词典 (Go 的 `internal/i18n.Catalog`); 程序里是编进来的词典 (`tray::EmbeddedLocales`), 测试多用 [`SourceLocale`]。
 pub trait LocaleCatalog: Send + Sync {
     /// 有没有这种语言的词典; 源语言总是有。
     fn has(&self, locale: &str) -> bool;

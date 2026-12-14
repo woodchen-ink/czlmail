@@ -30,7 +30,7 @@ const SIGN_IN_SYNC_KEY_ENTRY: &str = "sign-in-sync-key";
 /// 主程序等清理进程等多久。
 const WAIT_FOR_EXIT: Duration = Duration::from_secs(30);
 
-/// 删掉系统通知的登记 (Windows 的 AppUserModelID 与唤起类 ID)。通知模块还没移植, 由它实现。
+/// 删掉系统通知的登记 (Windows 的 AppUserModelID 与唤起类 ID)。由壳经 `notify` 模块实现, 测试换成记录用的假实现。
 pub trait NotificationRegistration {
     /// 删掉 `instance_id` 这个实例的通知登记; 没有登记过不算失败。
     fn unregister(&self, instance_id: &str) -> Result<(), AppError>;

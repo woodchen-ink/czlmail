@@ -721,7 +721,7 @@ pub(super) mod tests {
         let err = t.app.call("SyncTemplates", Vec::new()).await.unwrap_err();
         assert_eq!(err.code, CODE_NO_DRIVE_SYNC);
         assert!(quiet(DriveFile::Templates, &err));
-        // 文件对话框还没接到内核上。
+        // 测试里没有挂宿主, 文件对话框打不开。
         let err = t
             .app
             .call("ImportTemplatesFile", Vec::new())

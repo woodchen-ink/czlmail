@@ -1,7 +1,7 @@
 //! 邮件过滤器 (Go `api_filters.go`) 里不碰服务器的部分: 脚本与规则互转。
 //!
-//! 读写服务器上的 SieveScript 要会话 (`GetFilters` / `SaveFilters` / `SaveSieveScript` 还没接),
-//! 接的时候读到的脚本经 [`filter_state`] 给界面, 界面给的规则经 [`filter_script`] 生成脚本。
+//! 读写服务器上的 SieveScript (`GetFilters` / `SaveFilters` / `SaveSieveScript`) 在 `filters_api`:
+//! 读到的脚本经 [`filter_state`] 给界面, 界面给的规则经 [`filter_script`] 生成脚本。
 
 use serde::Serialize;
 

@@ -1,7 +1,8 @@
 //! S/MIME (Go `api_smime.go`): 签名证书的列表与导入、发送时的签名、收到邮件的验签。
 //!
-//! 桌面端用系统证书存储里的证书 (私钥由系统持有, 不导出), 需要平台 FFI, 尚未移植:
-//! 壳可经 [`App::set_certificate_store`] 挂上实现, 没挂时列表与签名报 2170 (同 Go 在不支持的平台上的行为)。
+//! 桌面端用系统证书存储里的证书 (私钥由系统持有, 不导出, 平台 FFI 在 `rust-platform-ffi`):
+//! 壳启动时经 [`App::set_certificate_store`] 挂上 `smime::SystemCertificates`, 没挂时 (测试) 列表与签名报 2170
+//! (同 Go 在不支持的平台上的行为)。
 //! 手机上用导入的 .p12 / .pfx, 私钥存在系统密钥库里 (服务名同登录凭据)。
 
 use std::{
@@ -82,7 +83,7 @@ pub(crate) struct Certificates {
     imported: OnceLock<Arc<ImportedCertificates>>,
 }
 
-/// 系统证书存储没有挂上时的占位: 一律不支持。
+/// 系统证书存储没有挂上时 (测试、移动端): 一律不支持。
 struct NoStore;
 
 impl CertificateStore for NoStore {

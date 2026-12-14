@@ -1,5 +1,6 @@
 //! 对应 Go 版 `server_test.go` 与 `example_test.go`。Go 版的 `TestSyncerAgainstMock` 用真实的同步器跑,
-//! 同步器还没移植, 这里用内核的 JMAP 客户端发同步器会发的请求 (引导、增量、写回、发信、推送)。
+//! 这里不经同步器, 直接用内核的 JMAP 客户端发同步器会发的请求 (引导、增量、写回、发信、推送),
+//! 只测假服务器本身; 同步器对着它跑的测试在 `syncer` 与 `app` 里。
 
 use std::sync::Arc;
 use std::time::Duration;
