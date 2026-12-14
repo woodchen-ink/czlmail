@@ -468,3 +468,65 @@ fn response_body<'a>(
     }
     Ok(body)
 }
+
+impl<H:BoundHttp,R:ReconcileStore,F:Fn(&str)->Option<i64>> crate::pim_sync::PimPort for NativeMailAdapter<'_,H,R,F> {
+    fn open_kind(&self,local:&str,generation:u64,kind:crate::pim_store::Kind)->crate::pim_sync::Support {
+        use crate::pim_sync::Support;
+        let (prefix,account)=split_id(local);
+        if prefix!=self.catalog.prefix()||generation!=self.catalog.generation() {return Support::Unknown;}
+        match self.catalog.current().accounts.get(account) {
+            Some(acc) if acc.account_capabilities.contains_key(kind.capability())=>Support::Available,
+            Some(_)=>Support::Missing,
+            None=>Support::Unknown,
+        }
+    }
+    fn max_objects(&self)->usize {self.metadata_batch()}
+    fn read_kind(
+        &mut self,local:&str,generation:u64,kind:crate::pim_store::Kind,request:crate::pim_sync::Read<'_>,
+    )->Result<crate::pim_sync::Reply,WireError> {
+        let (_,account)=split_id(local);
+        if !jmap_id(account)||self.open_kind(local,generation,kind)!=crate::pim_sync::Support::Available {
+            return Err(WireError::Stopped);
+        }
+        let raw=self.post(&request.wire(kind,account))?;
+        request.decode(kind,account,&raw)
+    }
+}
+
+impl<H:BoundHttp,R:ReconcileStore,F:Fn(&str)->Option<i64>> NativeMailAdapter<'_,H,R,F> {
+    pub fn write_pim(
+        &mut self,local:&str,generation:u64,plan:&crate::pim_write::Plan,
+    )->Result<crate::pim_write::Receipt,WireError> {
+        use crate::pim_sync::{PimPort,Support};
+        let (_,account)=split_id(local);
+        if !plan.matches(local,generation)||self.open_kind(local,generation,plan.kind())!=Support::Available||
+            self.catalog.current().accounts.get(account).is_none_or(|acc|acc.is_read_only) {
+            return Err(WireError::Stopped);
+        }
+        let raw=self.post(plan.wire())?;
+        plan.decode(&raw).map_err(|_| WireError::Unexpected)
+    }
+}
+
+
+impl<H:BoundHttp,R:ReconcileStore,F:Fn(&str)->Option<i64>> NativeMailAdapter<'_,H,R,F> {
+    pub fn identity_addresses(
+        &mut self,local:&str,generation:u64,
+    )->Result<BTreeSet<String>,WireError> {
+        let (prefix,account)=split_id(local);
+        let submission="urn:ietf:params:jmap:submission";
+        if prefix!=self.catalog.prefix()||generation!=self.catalog.generation()||!jmap_id(account) {
+            return Err(WireError::Stopped);
+        }
+        let Some(acc)=self.catalog.current().accounts.get(account) else {return Err(WireError::Stopped);};
+        if !acc.account_capabilities.contains_key(submission) {return Ok(BTreeSet::new());}
+        let req=json!({"using":[CORE,MAIL,submission],"methodCalls":[
+            ["Identity/get",{"accountId":account,"properties":["id","email"]},"identity-addresses"]
+        ]});
+        let response=one_result(&self.post(&req)?,"Identity/get","identity-addresses",account)?;
+        let rows=response["list"].as_array().filter(|v|v.len()<=500).ok_or(WireError::Unexpected)?;
+        Ok(rows.iter().filter_map(|row|row["email"].as_str()).filter(|mail|
+            mail.contains('@')&&mail.len()<=320&&!mail.bytes().any(|b|b.is_ascii_control()))
+            .map(str::to_lowercase).collect())
+    }
+}

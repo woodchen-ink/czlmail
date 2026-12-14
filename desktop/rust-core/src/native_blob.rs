@@ -13,6 +13,7 @@ const MAX_ATTACHMENT_SIZING:u64=256<<20;
 const MAX_UPLOAD_REPLY:usize=64<<10;
 const CORE:&str="urn:ietf:params:jmap:core";
 const MAIL:&str="urn:ietf:params:jmap:mail";
+const DRIVE:&str="urn:ietf:params:jmap:filenode";
 const OCTETS:&str="application/octet-stream";
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
@@ -66,19 +67,19 @@ fn media_type(type_hint:&str)->Result<&str,BlobError> {
     Ok(value)
 }
 fn read_account<'a>(
-    local:&'a str,gate:&SessionWriteGate,catalog:&SessionCatalog,writable:bool,
+    local:&'a str,gate:&SessionWriteGate,catalog:&SessionCatalog,writable:bool,capability:&str,
 )->Result<&'a str,BlobError> {
     let (prefix,server)=split_id(local);
     if !jmap_id(server) || prefix!=catalog.prefix() || !gate.matches_route(local,catalog.generation())
         || !catalog.current().accounts.get(server).is_some_and(|account|
-            account.account_capabilities.contains_key(MAIL) && (!writable || !account.is_read_only)) {
+            account.account_capabilities.contains_key(capability) && (!writable || !account.is_read_only)) {
         return Err(BlobError::WrongRoute);
     }
     Ok(server)
 }
 
 #[derive(Clone,Copy)]
-pub enum ReadUse { Attachment(u64), RawMessage, SafeRasterPreview }
+pub enum ReadUse { Attachment(u64), RawMessage, SafeRasterPreview, DriveFile(u64) }
 
 pub struct DownloadPlan {
     local_account:String,sign_in:String,generation:u64,url:String,max_bytes:u64,
@@ -90,10 +91,11 @@ impl DownloadPlan {
         local:&str,blob:&str,use_case:ReadUse,gate:&SessionWriteGate,
         catalog:&SessionCatalog,allow:&ApprovedOrigins,
     )->Result<Self,BlobError> {
-        let account=read_account(local,gate,catalog,false)?;
+        let capability=if matches!(use_case,ReadUse::DriveFile(_)) {DRIVE} else {MAIL};
+        let account=read_account(local,gate,catalog,false,capability)?;
         if !jmap_id(blob) { return Err(BlobError::Missing); }
         let max_bytes=match use_case {
-            ReadUse::Attachment(max)=>max.min(MAX_ATTACHMENT_SIZING),
+            ReadUse::Attachment(max)|ReadUse::DriveFile(max)=>max.min(MAX_ATTACHMENT_SIZING),
             ReadUse::RawMessage=>MAX_RAW_BYTES,
             ReadUse::SafeRasterPreview=>MAX_PREVIEW_BYTES,
         };
@@ -157,7 +159,18 @@ impl UploadPlan {
     pub fn new(
         local:&str,mime:&str,length:u64,gate:&SessionWriteGate,catalog:&SessionCatalog,allow:&ApprovedOrigins,
     )->Result<Self,BlobError> {
-        let account=read_account(local,gate,catalog,true)?;
+        Self::with_capability(local,mime,length,gate,catalog,allow,MAIL)
+    }
+    pub fn new_drive(
+        local:&str,mime:&str,length:u64,gate:&SessionWriteGate,catalog:&SessionCatalog,allow:&ApprovedOrigins,
+    )->Result<Self,BlobError> {
+        Self::with_capability(local,mime,length,gate,catalog,allow,DRIVE)
+    }
+    fn with_capability(
+        local:&str,mime:&str,length:u64,gate:&SessionWriteGate,catalog:&SessionCatalog,allow:&ApprovedOrigins,
+        capability:&str,
+    )->Result<Self,BlobError> {
+        let account=read_account(local,gate,catalog,true,capability)?;
         let mime=media_type(mime)?;
         let server_limit=catalog.current().capabilities.get(CORE).and_then(|caps| caps.get("maxSizeUpload"))
             .and_then(Value::as_u64).filter(|max| *max>0).unwrap_or(MAX_ATTACHMENT_SIZING);
@@ -190,7 +203,7 @@ impl ImportPlan {
         local:&str,target:&str,upload:UploadedBlob,received_at:Option<&str>,
         gate:&SessionWriteGate,catalog:&SessionCatalog,
     )->Result<Self,BlobError> {
-        let account=read_account(local,gate,catalog,true)?;
+        let account=read_account(local,gate,catalog,true,MAIL)?;
         if !upload.matches(local,catalog.generation()) || !jmap_id(target) ||
             !upload.mime().eq_ignore_ascii_case("message/rfc822") || upload.size()>MAX_RAW_BYTES {
             return Err(BlobError::WrongRoute);

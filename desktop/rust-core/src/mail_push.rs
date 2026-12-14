@@ -87,7 +87,7 @@ impl PushLoop {
         if self.phase!=Phase::CatchingUp(serial) { return Err(PushError::State); }
         self.phase=Phase::Listening(serial);
         Ok(StreamPlan {serial,template:&catalog.current().event_source_url,
-            heartbeat_s:HEARTBEAT_S,types:&["Mailbox","Email"]})
+            heartbeat_s:HEARTBEAT_S,types:&["Mailbox","Email","Calendar","CalendarEvent","AddressBook","ContactCard","FileNode"]})
     }
     pub fn allow_event(&self,generation:u64,serial:u64)->Result<(),PushError> {
         self.check(generation)?;
@@ -118,4 +118,30 @@ pub fn mail_stream_url(
     let ping=plan.heartbeat_s.to_string();
     let types=plan.types.join(",");
     crate::native_blob::expand(plan.template,&[("types",&types),("closeafter","no"),("ping",&ping)],allowed)
+}
+
+
+pub struct PimNotice {
+    pub account:String,pub kind:crate::pim_store::Kind,pub state:String,
+}
+pub fn pim_notices(catalog:&mut SessionCatalog,generation:u64,frame:&[u8])
+    ->Result<Vec<PimNotice>,PushError>
+{
+    if generation!=catalog.generation(){return Err(PushError::Stale);}
+    if frame.len()>MAX_EVENT_BYTES{return Err(PushError::Decode);}
+    let decoded:StateChange=serde_json::from_slice(frame).map_err(|_| PushError::Decode)?;
+    if decoded.event_type!="StateChange"{return Err(PushError::Decode);}
+    let mut rows=vec![];
+    for (id,states) in decoded.changed {
+        if !jmap_id(&id){return Err(PushError::Decode);}
+        let Some(account)=catalog.current().accounts.get(&id) else {catalog.queue_refresh();continue;};
+        let local=local_id(catalog.prefix(),&id);
+        for (name,state) in states {
+            let Some(kind)=crate::pim_store::Kind::from_wire(&name) else {continue;};
+            if account.account_capabilities.contains_key(kind.capability())&&!state.is_empty()&&state.len()<=4096 {
+                rows.push(PimNotice{account:local.clone(),kind,state});
+            }
+        }
+    }
+    Ok(rows)
 }

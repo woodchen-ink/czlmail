@@ -11,6 +11,10 @@ czlmail-core = { path = "../rust-core" }
 czlmail-preview = { path = "../src-tauri", default-features = false }
 jiff = "=1.1.1"
 regex = "1"
+chrono = "0.4"
+chrono-tz = "0.10"
+iana-time-zone = "0.1"
+rrule = "=0.14.0"
 rusqlite = { version = "0.37", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

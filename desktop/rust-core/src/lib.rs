@@ -75,3 +75,9 @@ pub mod native_blob;
 pub mod mail_attachment;
 
 pub mod legacy_migration;
+
+pub mod pim_store;
+
+pub mod pim_sync;
+
+pub mod pim_write;

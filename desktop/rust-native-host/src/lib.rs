@@ -20,3 +20,9 @@ mod native_smime_mime;
 mod native_smime_cms;
 
 mod native_smime_verify;
+
+mod native_calendar_clock;
+
+mod native_pim_read;
+
+mod native_pim_forms;

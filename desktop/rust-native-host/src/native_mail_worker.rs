@@ -26,11 +26,12 @@ const SUBMISSION:&str="urn:ietf:params:jmap:submission";
 const MAX_EVENTS:usize=128;
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-pub enum NativeClientError {Profile(ProfileError),Unavailable,NotSignedIn,Scope,Provider,Rejected}
+pub enum NativeClientError {Profile(ProfileError),Unavailable,NotSignedIn,Scope,Provider,Rejected,WriteUnconfirmed}
 pub enum MailEvent {
     NewMail {account:String,email_ids:Vec<String>},
     Changed {account:String},
     ReconcilePending {account:String},
+    PimChanged {account:String,kind:&'static str},
     AccountsChanged,
     SignInFinished {accepted:bool},
 }
@@ -93,12 +94,16 @@ pub enum Task {
     EmlPart {account:String,id:String},
     Attachment {account:String,email:String,blob:Option<String>},
     UploadAttachment {account:String,source:crate::native_attachment_files::PickerAttachment},
+    DriveUpload {account:String,parent:Option<String>,source:crate::native_attachment_files::PickerAttachment},
+    DriveDownload {account:String,node:String},
     ImportRaw {account:String,mailbox:String,bytes:Vec<u8>},
+    PimRead(crate::native_pim_read::Read),
+    PimEdit {account:String,kind:czlmail_core::pim_store::Kind,edit:czlmail_core::pim_write::Edit},
     Events, Stop,
 }
 pub enum TaskOutput {
     Json(Value), RestorePending, Ready, Done, Mutation(MutationRun),
-    Draft(Saved), Sent(SendResult), Raw(Vec<u8>), Imported(String),
+    Draft(Saved), Sent(SendResult), Raw(Vec<u8>), Imported(String), PimEdited(PimWriteResult),
     Events(Vec<MailEvent>),
     Attachments(Vec<crate::native_attachment_files::SavedAttachment>),
     UploadedAttachment(crate::native_attachment_files::UploadedAttachment),
@@ -240,7 +245,11 @@ impl DesktopOwner {
                 .map_err(|_| NativeClientError::Rejected),
             Task::Attachment{account,email,blob}=>self.get_attachments(&account,&email,blob.as_deref()),
             Task::UploadAttachment{account,source}=>self.upload_attachment(&account,source),
+            Task::DriveUpload{account,parent,source}=>self.drive_upload(&account,parent,source),
+            Task::DriveDownload{account,node}=>self.drive_download(&account,&node),
             Task::ImportRaw{account,mailbox,bytes}=>self.import(&account,&mailbox,bytes),
+            Task::PimEdit{account,kind,edit}=>self.write_pim(&account,kind,edit),
+            Task::PimRead(request)=>self.read_pim(request),
             Task::Events=>Ok(TaskOutput::Events(self.events.0.drain(..).collect())),
             Task::Stop=>Ok(TaskOutput::Done),
         }
@@ -665,13 +674,20 @@ impl DesktopOwner {
         let mut reconcile=SqliteReconcile::new(&mut self.reconcile_db,&active.write_gate);
         let max=Some(active.catalog.current().max_objects_in_get().clamp(1,500));
         let mut account_ids=active.catalog.current().accounts.iter()
-            .filter(|(_,account)| account.account_capabilities.contains_key("urn:ietf:params:jmap:mail"))
-            .map(|(id,a)| (!a.is_personal,czlmail_core::local_id(prefix,id))).collect::<Vec<_>>();
+            .map(|(id,a)| (!a.is_personal,czlmail_core::local_id(prefix,id),
+                a.account_capabilities.contains_key("urn:ietf:params:jmap:mail"))).collect::<Vec<_>>();
         account_ids.sort();
+        let generation=active.catalog.generation();
         let mut adapter=NativeMailAdapter::new(&mut active.catalog,&mut active.transport,&mut reconcile,decode_clock);
-        for (_,account) in account_ids {
-            if MailCoordinator::new(&mut self.db,&active.write_gate,&mut adapter,&mut self.events,max).sync_mail(&account).is_err() {
-                self.events.push(MailEvent::ReconcilePending {account});
+        for (_,account,has_mail) in account_ids {
+            if has_mail && MailCoordinator::new(&mut self.db,&active.write_gate,&mut adapter,&mut self.events,max).sync_mail(&account).is_err() {
+                self.events.push(MailEvent::ReconcilePending {account:account.clone()});
+            }
+            for kind in czlmail_core::pim_store::Kind::ALL {
+                if matches!(czlmail_core::pim_sync::sync(&mut self.db,&active.write_gate,&account,generation,kind,
+                    &mut adapter,&crate::native_calendar_clock::CalendarClock,unix_now()),Ok(true)) {
+                    self.events.push(MailEvent::PimChanged {account:account.clone(),kind:kind.wire()});
+                }
             }
         }
         Ok(())
@@ -681,6 +697,7 @@ impl DesktopOwner {
         let gen=active.catalog.generation();
         if active.write_gate.is_stopped() || active.push.allow_event(gen,serial).is_err() { return; }
         let Ok(notices)=czlmail_core::mail_push::notices(&mut active.catalog,gen,bytes) else {return;};
+        let pims=czlmail_core::mail_push::pim_notices(&mut active.catalog,gen,bytes).unwrap_or_default();
         let cap=Some(active.catalog.current().max_objects_in_get().clamp(1,500));
         let mut against=SqliteReconcile::new(&mut self.reconcile_db,&active.write_gate);
         let mut adapter=NativeMailAdapter::new(&mut active.catalog,&mut active.transport,&mut against,decode_clock);
@@ -688,6 +705,15 @@ impl DesktopOwner {
             if MailCoordinator::new(&mut self.db,&active.write_gate,&mut adapter,&mut self.events,cap)
                 .sync_notice(&item.account,item.kind,&item.state).is_err() {
                 self.events.push(MailEvent::ReconcilePending {account:item.account});
+            }
+        }
+        for item in pims {
+            if czlmail_core::pim_store::state(&self.db,&item.account,item.kind).ok().as_deref()==Some(item.state.as_str()) {
+                continue;
+            }
+            if matches!(czlmail_core::pim_sync::sync(&mut self.db,&active.write_gate,&item.account,gen,item.kind,
+                &mut adapter,&crate::native_calendar_clock::CalendarClock,unix_now()),Ok(true)) {
+                self.events.push(MailEvent::PimChanged{account:item.account,kind:item.kind.wire()});
             }
         }
     }
@@ -851,5 +877,120 @@ impl DesktopOwner {
         } else { None });
         let TaskOutput::Raw(raw)=self.raw(account,email)? else { return Err(NativeClientError::Rejected); };
         Ok(TaskOutput::Json(crate::native_smime_verify::verify(&raw,from)))
+    }
+}
+
+
+pub struct PimWriteResult {pub receipt:czlmail_core::pim_write::Receipt,pub refresh_pending:bool}
+impl DesktopOwner {
+    fn write_pim(
+        &mut self,account:&str,kind:czlmail_core::pim_store::Kind,edit:czlmail_core::pim_write::Edit,
+    )->Result<TaskOutput,NativeClientError> {
+        let (prefix,generation)=self.route(account)?;
+        let prefix=prefix.to_owned();
+        let active=self.sessions.get_mut(&prefix).ok_or(NativeClientError::NotSignedIn)?;
+        let plan=czlmail_core::pim_write::Plan::new(kind,account,generation,&active.write_gate,edit)
+            .map_err(|_| NativeClientError::Rejected)?;
+        let mut reconcile=SqliteReconcile::new(&mut self.reconcile_db,&active.write_gate);
+        let mut adapter=NativeMailAdapter::new(&mut active.catalog,&mut active.transport,&mut reconcile,decode_clock);
+        let receipt=adapter.write_pim(account,generation,&plan).map_err(|error| {
+            if error==WireError::Stopped {NativeClientError::NotSignedIn}
+            else {NativeClientError::WriteUnconfirmed}
+        })?;
+        let mut pending=false;
+        if !receipt.accepted.is_empty() {
+            pending=czlmail_core::pim_sync::sync(&mut self.db,&active.write_gate,account,generation,kind,
+                &mut adapter,&crate::native_calendar_clock::CalendarClock,unix_now()).is_err();
+            if !pending {self.events.push(MailEvent::PimChanged {account:account.to_owned(),kind:kind.wire()});}
+        }
+        Ok(TaskOutput::PimEdited(PimWriteResult {receipt,refresh_pending:pending}))
+    }
+}
+
+impl DesktopOwner {
+    fn read_pim(&mut self,request:crate::native_pim_read::Read)->Result<TaskOutput,NativeClientError> {
+        use crate::native_pim_read::Read;
+        use czlmail_core::pim_store::Kind;
+        let (account,id,kind)=match request {
+            Read::Event{account,id}=>(account,id,Kind::Event),
+            Read::Contact{account,id}=>(account,id,Kind::Contact),
+            others=>return crate::native_pim_read::project(&self.db,others).map(TaskOutput::Json)
+                .map_err(|_| NativeClientError::Rejected),
+        };
+        let mut own=std::collections::BTreeSet::new();
+        let exists=match kind {
+            Kind::Event=>"SELECT EXISTS(SELECT 1 FROM calendar_events WHERE account_id=?1 AND id=?2)",
+            _=>"SELECT EXISTS(SELECT 1 FROM contacts WHERE account_id=?1 AND id=?2)",
+        };
+        let exists:bool=self.db.query_row(exists,params![account,id],|r|r.get(0))
+            .map_err(|_|NativeClientError::Rejected)?;
+        if let Ok((prefix,generation))=self.route(&account) {
+            let prefix=prefix.to_owned();
+            if let Some(sign)=self.legacy.sessions().config_for_persistence().get(&prefix)
+                && sign.username.contains('@') {own.insert(sign.username.to_lowercase());}
+            if let Some(active)=self.sessions.get_mut(&prefix) {
+                let mut reconcile=SqliteReconcile::new(&mut self.reconcile_db,&active.write_gate);
+                let mut transport=NativeMailAdapter::new(&mut active.catalog,&mut active.transport,&mut reconcile,decode_clock);
+                if !exists {
+                    let _=czlmail_core::pim_sync::sync(&mut self.db,&active.write_gate,&account,generation,kind,
+                        &mut transport,&crate::native_calendar_clock::CalendarClock,unix_now());
+                }
+                if kind==Kind::Event {
+                    own.extend(transport.identity_addresses(&account,generation).unwrap_or_default());
+                }
+            }
+        }
+        let result=if kind==Kind::Event {crate::native_pim_forms::event(&self.db,&account,&id,&own)}
+            else {crate::native_pim_forms::contact(&self.db,&account,&id)};
+        result.map(TaskOutput::Json).map_err(|_| NativeClientError::Rejected)
+    }
+}
+
+
+impl DesktopOwner {
+    fn drive_upload(
+        &mut self,account:&str,parent:Option<String>,source:crate::native_attachment_files::PickerAttachment,
+    )->Result<TaskOutput,NativeClientError> {
+        let prefix=self.route(account)?.0.to_owned();
+        if let Some(id)=parent.as_deref() {
+            let is_dir:bool=self.db.query_row("SELECT EXISTS(SELECT 1 FROM file_nodes
+                WHERE account_id=?1 AND id=?2 AND type='directory')",params![account,id],|r|r.get(0))
+                .map_err(|_|NativeClientError::Rejected)?;
+            if !is_dir {return Err(NativeClientError::Scope);}
+        }
+        let filename=source.filename().trim().to_owned();
+        if filename.is_empty()||matches!(filename.as_str(),"."|".."){return Err(NativeClientError::Rejected);}
+        let sample=self.db.query_row("SELECT raw_json FROM file_nodes WHERE account_id=? AND raw_json<>'' LIMIT 1",
+            [account],|r|r.get::<_,String>(0)).optional().map_err(|_|NativeClientError::Rejected)?;
+        let typed=sample.and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+            .is_some_and(|row|matches!(row["@type"].as_str(),Some("File"|"Directory")));
+        let active=self.sessions.get_mut(&prefix).ok_or(NativeClientError::NotSignedIn)?;
+        let plan=UploadPlan::new_drive(account,source.content_type(),source.size(),&active.write_gate,
+            &active.catalog,active.transport.approved_origins()).map_err(blob_error)?;
+        let file=active.transport.send_blob_upload(&plan,source.reader()).map_err(blob_error)?;
+        let mut properties=serde_json::json!({"parentId":parent,"name":filename,"blobId":file.blob_id()});
+        if typed {
+            properties["@type"]=serde_json::json!("File");
+            properties["mediaType"]=serde_json::json!(file.mime());
+        } else {properties["type"]=serde_json::json!(file.mime());}
+        self.write_pim(account,czlmail_core::pim_store::Kind::File,
+            czlmail_core::pim_write::Edit::Create(properties))
+    }
+    fn drive_download(&mut self,account:&str,node:&str)->Result<TaskOutput,NativeClientError> {
+        let prefix=self.route(account)?.0.to_owned();
+        let (blob,size):(String,i64)=self.db.query_row(
+            "SELECT blob_id,size FROM file_nodes WHERE account_id=?1 AND id=?2 AND type='file'",
+            params![account,node],|row|Ok((row.get(0)?,row.get(1)?)),
+        ).map_err(|_|NativeClientError::Rejected)?;
+        let cap=u64::try_from(size).ok().filter(|n|*n>0).unwrap_or(64<<20).min(64<<20);
+        let active=self.sessions.get_mut(&prefix).ok_or(NativeClientError::NotSignedIn)?;
+        let plan=DownloadPlan::new(account,&blob,ReadUse::DriveFile(cap),&active.write_gate,&active.catalog,
+            active.transport.approved_origins()).map_err(blob_error)?;
+        let mut stream=active.transport.start_blob_download(&plan).map_err(blob_error)?;
+        let mut file=vec![];
+        let written=plan.write_to(&active.write_gate,&mut stream.stream,stream.content_length,&mut file)
+            .map_err(blob_error)?;
+        if size>0&&written!=size as u64 {return Err(NativeClientError::Provider);}
+        Ok(TaskOutput::Raw(file))
     }
 }

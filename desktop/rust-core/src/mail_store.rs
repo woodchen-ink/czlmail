@@ -92,7 +92,7 @@ impl SessionWriteGate {
         let (prefix, server) = split_id(account);
         prefix == self.sign_in.as_str() && jmap_id(server)
     }
-    fn permit(&self, account: &str) -> Result<std::sync::RwLockReadGuard<'_, ()>, StoreError> {
+    pub(crate) fn permit(&self, account: &str) -> Result<std::sync::RwLockReadGuard<'_, ()>, StoreError> {
         if !self.owns(account) { return Err(StoreError::Scope); }
         let guard = self.writes.read().map_err(|_| StoreError::Stopped)?;
         if self.is_stopped() { return Err(StoreError::Stopped); }
@@ -112,7 +112,7 @@ pub fn read_state(db: &Connection, account: &str, kind: DataKind) -> Result<Stri
     Ok(value.unwrap_or_default())
 }
 
-fn require_existing_account(db: &Connection, account: &str) -> Result<(), StoreError> {
+pub(crate) fn require_existing_account(db: &Connection, account: &str) -> Result<(), StoreError> {
     let exists: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM accounts WHERE id=?)",
         [account], |r| r.get(0))?;
     if !exists { return Err(StoreError::Scope); }
