@@ -37,8 +37,16 @@ mod account_order;
 mod args;
 mod eml;
 mod filters;
+mod filters_api;
 pub mod hooks;
+mod mail_actions;
+mod mail_body;
+mod mail_directory;
+mod mail_extras;
 mod mail_local;
+mod mail_refresh;
+mod mail_server;
+mod mailbox_admin;
 mod message_tags;
 mod pim_local;
 mod reminders;
@@ -57,6 +65,8 @@ mod unread_folders;
 
 #[cfg(test)]
 mod coverage;
+#[cfg(test)]
+mod mail_testing;
 #[cfg(test)]
 pub(crate) mod testing;
 
@@ -121,6 +131,8 @@ pub struct App {
     pub(crate) emls: eml::Registry,
     pub(crate) unread: unread::Badge,
     pub(crate) hooks: hooks::Hooks,
+    /// 邮件领域的进程内小状态 (桌面宿主、整夹拉取、目录缓存)。
+    pub(crate) mail: mail_server::MailState,
 }
 
 impl App {
@@ -139,6 +151,7 @@ impl App {
             emls: eml::Registry::default(),
             unread: unread::Badge::default(),
             hooks: hooks::Hooks::default(),
+            mail: mail_server::MailState::default(),
         })
     }
 
@@ -170,7 +183,28 @@ impl App {
         if let Some(result) = unified::dispatch(self, method, args).await {
             return Some(result);
         }
-        search_scope::dispatch(self, method, args).await
+        if let Some(result) = search_scope::dispatch(self, method, args).await {
+            return Some(result);
+        }
+        if let Some(result) = mail_actions::dispatch(self, method, args).await {
+            return Some(result);
+        }
+        if let Some(result) = mailbox_admin::dispatch(self, method, args).await {
+            return Some(result);
+        }
+        if let Some(result) = mail_body::dispatch(self, method, args).await {
+            return Some(result);
+        }
+        if let Some(result) = mail_extras::dispatch(self, method, args).await {
+            return Some(result);
+        }
+        if let Some(result) = mail_refresh::dispatch(self, method, args).await {
+            return Some(result);
+        }
+        if let Some(result) = mail_directory::dispatch(self, method, args).await {
+            return Some(result);
+        }
+        filters_api::dispatch(self, method, args).await
     }
 
     /// 在阻塞线程上执行只读写本地 (缓存库、配置文件) 的方法: SQLite 接口是同步的, 不能占着异步运行时的线程。
@@ -251,4 +285,11 @@ pub(crate) fn implemented(name: &str) -> bool {
         || mail_local::ASYNC_METHODS.contains(&name)
         || unified::ASYNC_METHODS.contains(&name)
         || search_scope::ASYNC_METHODS.contains(&name)
+        || mail_actions::ASYNC_METHODS.contains(&name)
+        || mailbox_admin::ASYNC_METHODS.contains(&name)
+        || mail_body::ASYNC_METHODS.contains(&name)
+        || mail_extras::ASYNC_METHODS.contains(&name)
+        || mail_refresh::ASYNC_METHODS.contains(&name)
+        || mail_directory::ASYNC_METHODS.contains(&name)
+        || filters_api::ASYNC_METHODS.contains(&name)
 }

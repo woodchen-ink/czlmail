@@ -54,6 +54,8 @@ url = "2.5.9"
 png = { version = "0.18.1", default-features = false }
 rmcp = { version = "3.14.0", default-features = false, features = ["client", "server", "transport-io", "transport-streamable-http-client-reqwest"] }
 czlmail-platform-ffi = { version = "0.0.0", path = "../rust-platform-ffi" }
+zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+percent-encoding = "2.3.2"
 
 [dev-dependencies]
 hyper-util = { version = "0.1.22", default-features = false, features = ["tokio"] }
