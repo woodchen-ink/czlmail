@@ -8,7 +8,7 @@ import type { main } from "@/wailsjs/go/models";
 
 /**
  * 筛选文件夹: 自己组合条件 (未读、待办旗标、标签、有附件、发件人、账号、范围) 的跨账号视图,
- * 侧栏「全部账号」里排在「未读」下面。定义经个人网盘的 smart-folders.json 同步, 见后端 smart_folders.go。
+ * 侧栏「全部账号」里排在「未读」下面。定义经个人网盘的 smart-folders.json 同步, 见后端 rust-core/src/app/smart_folders.rs。
  */
 export type SmartFolder = main.SmartFolder;
 /** 本地缓存里的邮件数与其中的未读数; accounts 按本机账号 id 分开数, 没有的账号不出现 (后端 SmartFolderCount)。 */

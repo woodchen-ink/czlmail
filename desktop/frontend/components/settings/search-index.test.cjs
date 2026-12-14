@@ -16,7 +16,7 @@ const dictionaries = {
   ru: require(path.join(i18nDir, "ru.json")),
 };
 
-/** Load search-index.ts with the real dictionaries but without Next.js, React or Wails. */
+/** Load search-index.ts with the real dictionaries but without Next.js, React or the desktop shell. */
 function loadIndex(locale = "cs") {
   const file = path.join(dir, "search-index.ts");
   const output = ts.transpileModule(fs.readFileSync(file, "utf8"), {

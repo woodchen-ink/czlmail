@@ -100,5 +100,5 @@ app/src/main/assets/capacitor.config.json
 app/src/main/assets/capacitor.plugins.json
 app/src/main/res/xml/config.xml
 
-# Go 内核 (scripts/build-core.sh 生成)
+# Rust 内核 (scripts/build-core.sh 生成)
 app/src/main/jniLibs/

@@ -3,10 +3,10 @@
  *
  * 界面代码一律经 `wailsjs/go/main/App` 与 `wailsjs/runtime/runtime` 调后端,
  * 这两个生成文件最终读的是 `window.go.main.App` 与 `window.runtime`。
- * 在 Capacitor 里没有 Wails, 由这段首帧前的内联脚本把这两个对象装上,
- * 转给原生壳 (iOS / Android) 的插件 `CzlCore`, 原生插件再调 Go 内核 —— 界面代码两端不用分支。
+ * 在 Capacitor 里由这段首帧前的内联脚本把这两个对象装上 (桌面端是 src-tauri/src/boot.js),
+ * 转给原生壳 (iOS / Android) 的插件 `CzlCore`, 原生插件再调 Rust 内核 —— 界面代码各端不用分支。
  *
- * 约定与 Wails 一致: 方法参数按位置传数组, 失败时 Promise 以错误文本 reject;
+ * 约定与桌面端一致: 方法参数按位置传数组, 失败时 Promise 以错误文本 reject;
  * 事件参数是数组, 按位置展开交给回调。
  *
  * 写成字符串而不是模块: 要赶在任何组件调绑定之前同步执行,
@@ -71,10 +71,10 @@ export const nativeBootScript = `(function () {
 /**
  * 本地路径 (/czl-*) 的访问地址。
  *
- * 桌面端由 Wails AssetServer 在同源下处理, 用相对路径即可。
- * Android 的页面源是 https://localhost, 原生壳在 WebView 的请求拦截里把 /czl-* 交给 Go (同源, 相对路径照用)。
+ * 桌面端由壳的自定义协议在同源下处理 (src-tauri/src/scheme.rs), 用相对路径即可。
+ * Android 的页面源是 https://localhost, 原生壳在 WebView 的请求拦截里把 /czl-* 交给内核 (同源, 相对路径照用)。
  * iOS 的页面由 Capacitor 自己的 scheme 提供, 无法挂额外的路径处理器,
- * 原生壳另注册了 `czl-local://` 交给 Go 处理 (CzlServe)。
+ * 原生壳另注册了 `czl-local://` 交给内核处理 (CzlServe)。
  */
 export const LOCAL_SCHEME_ORIGIN = "czl-local://app";
 

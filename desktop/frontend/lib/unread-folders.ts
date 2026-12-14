@@ -6,7 +6,7 @@ import { Events, api, onEvent, type Mailbox } from "@/lib/api";
 
 /**
  * 「未读」看哪些文件夹: 默认是下面几类以外的全部, 用户可以逐个文件夹改 (侧栏右键「未读」→ 选择文件夹)。
- * 只记与默认不同的文件夹 ("账号/文件夹"), 新出现的文件夹照默认处理; 与后端 unread_folders.go 一致。
+ * 只记与默认不同的文件夹 ("账号/文件夹"), 新出现的文件夹照默认处理; 与后端 rust-core/src/app/unread_folders.rs 一致。
  */
 export interface UnreadFolders {
   /** 默认不算、但要算进「未读」的文件夹。 */
@@ -15,7 +15,7 @@ export interface UnreadFolders {
   exclude: string[];
 }
 
-/** 默认不算进「未读」的文件夹类别, 与后端 api_unified.go 的 unreadSkipKinds 一致。 */
+/** 默认不算进「未读」的文件夹类别, 与后端 rust-core/src/app/unread_folders.rs 的 UNREAD_SKIP_KINDS 一致。 */
 export const UNREAD_SKIP_KINDS = ["junk", "trash", "sent", "drafts", "scheduled"];
 
 export const unreadFolderKey = (accountId: string, mailboxId: string) => `${accountId}/${mailboxId}`;

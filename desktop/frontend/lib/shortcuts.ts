@@ -126,7 +126,7 @@ const IGNORED_KEYS = new Set(["Shift", "Control", "Alt", "Meta", "AltGraph", "Ca
  * 系统的复制粘贴, 模块切换 (Ctrl+1…6、Ctrl+,), 右侧面板开关 (Ctrl+Shift+P), 正文缩放 (Ctrl+加减号、Ctrl+0),
  * 以及列表的多选与翻页 (同 Outlook: Shift / Ctrl / Ctrl+Shift 加方向键, Home、End、PgUp、PgDn 及其组合, Ctrl+空格)。
  * Ctrl+Z 不在其中: 它是「撤销」动作的默认键位, 输入框里照旧是系统的撤销 (mail-shell 不处理输入框里的按键)。
- * Ctrl+R / Ctrl+F / Ctrl+P / F5 不必保留: Wails 在 Windows 上关掉了 WebView2 自带的快捷键
+ * Ctrl+R / Ctrl+F / Ctrl+P / F5 不必保留: 桌面壳在 Windows 上关掉 WebView2 自带的快捷键
  * (AreBrowserAcceleratorKeysEnabled=false), 正式版里它们不会刷新、查找或打印。
  */
 const RESERVED = new Set([

@@ -8,7 +8,7 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 
 /**
  * 页面与内核之间的插件。页面侧由 desktop/frontend/lib/native-bridge.ts 装成
- * window.go.main.App 与 window.runtime, 界面代码照常调 Wails 生成的绑定。
+ * window.go.main.App 与 window.runtime, 界面代码照常调 wailsjs 绑定 (见 desktop/frontend/wailsjs/README.md)。
  */
 @CapacitorPlugin(name = "CzlCore")
 public class CzlCorePlugin extends Plugin {

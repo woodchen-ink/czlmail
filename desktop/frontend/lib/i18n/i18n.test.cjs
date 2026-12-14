@@ -14,7 +14,7 @@ const english = require("./en.json");
 const dictionaries = fs.readdirSync(__dirname).filter((name) => /^[a-z]{2}(-[A-Z]{2})?\.json$/.test(name))
   .map((name) => [name, require(path.join(__dirname, name))]);
 
-/** Load an isolated locale store without building Next.js or generating Wails bindings. */
+/** Load an isolated locale store without building Next.js or starting the desktop shell. */
 function loadLocale({ saved = null, blocked = false, languages } = {}) {
   const storage = new Map(saved === null ? [] : [["czlmail.locale", saved]]);
   const document = { documentElement: { lang: "zh-CN" } };
@@ -218,21 +218,27 @@ test("Every dictionary covers exactly the English keys and is registered", () =>
   }
 });
 
-test("Every localized error code exists in the Go backend", () => {
+test("Every localized error code exists in the Rust backend", () => {
   const api = fs.readFileSync(path.join(root, "lib/api.ts"), "utf8");
   const table = api.slice(api.indexOf("const ERROR_MESSAGES"), api.indexOf("};", api.indexOf("const ERROR_MESSAGES")));
   const codes = [...table.matchAll(/^ {2}"(\d{4,5})":/gm)].map((m) => m[1]);
   assert.ok(codes.length > 50, "error table not found");
-  /** Go sources under desktop/, skipping the frontend and build output. */
-  function goFiles(directory) {
+  /** Rust sources of the desktop crates (kernel, shell, mobile FFI, platform FFI). */
+  function rustFiles(directory) {
     return fs.readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
       const file = path.join(directory, entry.name);
-      if (entry.isDirectory()) return ["frontend", "build", "node_modules"].includes(entry.name) ? [] : goFiles(file);
-      return entry.name.endsWith(".go") && !entry.name.endsWith("_test.go") ? [file] : [];
+      if (entry.isDirectory()) return rustFiles(file);
+      return entry.name.endsWith(".rs") ? [file] : [];
     });
   }
-  const backend = goFiles(path.join(root, "..")).map((file) => fs.readFileSync(file, "utf8")).join("\n");
-  const missing = codes.filter((code) => !new RegExp(`"${code}[ "]`).test(backend));
+  const crates = ["rust-core", "src-tauri", "rust-mobile", "rust-platform-ffi"].map((name) => path.join(root, "..", name, "src"));
+  // Comments, assertions and dates do not count: the code has to be something the backend actually returns.
+  const backend = crates.flatMap(rustFiles)
+    .flatMap((file) => fs.readFileSync(file, "utf8").split("\n"))
+    .filter((line) => !/\bassert/.test(line))
+    .map((line) => line.replace(/\/\/.*$/, ""))
+    .join("\n");
+  const missing = codes.filter((code) => !new RegExp(`(?<![\\w.:-])${code}(?![\\w.:-])`).test(backend));
   assert.deepEqual(missing, [], "codes in ERROR_MESSAGES that the backend never returns");
 });
 

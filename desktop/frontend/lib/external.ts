@@ -16,8 +16,8 @@ export const MEETING_LINK = /^(https?|msteams|zoommtg|zoomus|webex|wemeet|skype)
  * 消毒阶段已经过滤过，但那一层的输出要经过沙箱 iframe 再回到这里，
  * 中间任何一环出问题都不该让 file: 或其它本地协议被直接唤起。
  *
- * 交给后端的 OpenLink 而不是 Wails 的 BrowserOpenURL: 后者会静默丢弃含
- * ~ ! ( ) * ; 等合法字符的地址, 点了没有任何反应。后端同样只放行这三种协议。
+ * 交给后端的 OpenLink, 不直接调运行时的 BrowserOpenURL: 链接的校验与打开收在后端一处,
+ * 地址里的 ~ ! ( ) * ; 等合法字符原样保留。后端同样只放行这三种协议。
  * 笔记里的外部链接与日程的会议链接也走这里, 同样不直接调 BrowserOpenURL。
  */
 export function openExternal(url: string): void {

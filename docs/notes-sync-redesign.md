@@ -1,7 +1,7 @@
 # 笔记「同步 / 新建 / 保存」重新设计方案
 
 日期：2026-11-16
-状态：已按方案 B 实现（含第 7 节三项与 4.8 的规则变化），Go 与前端回归通过，尚未在真实服务器上走查。标「已验证」的问题用临时测试在假远端上复现过，现已改成 `internal/notes/sync_failure_test.go` 里的回归测试；其余是读代码得出。
+状态：已按方案 B 实现（含第 7 节三项与 4.8 的规则变化），Go 与前端回归通过，尚未在真实服务器上走查。标「已验证」的问题用临时测试在假远端上复现过，现为 `desktop/rust-core/src/notes/` 里的回归测试；其余是读代码得出。
 
 与方案的出入：
 - 问题清单入口放在侧栏底部「回收站」同一行（「N 项未同步」），不是同步按钮上的角标：顶部工具行在最窄宽度下放不下第六个按钮。手机档是同一个弹出清单，没有另做二级页。
@@ -17,7 +17,7 @@
 | --- | --- | --- |
 | 新建 | 本机立刻建「未命名.md」，状态 `pending`，唤醒同步 | `notes.Create` |
 | 输入 | 停 0.5 秒写入本机库（带版本号比对），状态 `pending`，每次保存都唤醒同步 | `use-note-document.ts` → `notes.Update` |
-| 同步轮 | 唤醒后等 0.75 秒；另有每分钟一次定时。整轮上限 2 分钟 | `desktop/notes.go` `runNotes` |
+| 同步轮 | 唤醒后等 0.75 秒；另有每分钟一次定时。整轮上限 2 分钟 | `desktop/rust-core/src/app/notes_api.rs` `run_notes` |
 | 拉取 | 取**整个网盘**的 FileNode 快照，逐个比对 Notes 下的节点，变了的下载正文 | `syncVault` / `pull` |
 | 上传 | 待同步项按「目录 → 附件 → 修改时间从旧到新」排序，每轮最多 12 条；每条：读远端 → 上传正文 → 带 `ifInState` 写 FileNode | `push` / `SetFileConditional` |
 
@@ -147,16 +147,16 @@
 
 | 位置 | 改动 |
 | --- | --- |
-| `internal/notes/sync.go` | 重写 `syncVault` 的循环与 `push` 的错误处理；加结果核对 |
-| `internal/notes/model.go`、`pending.go`、新增 `failure.go` | 字段、分类、退避、问题清单查询 |
-| `internal/syncer/notes.go` | `SetFileConditional` 按服务器返回的错误类型分类 |
-| `desktop/notes.go`、`api_notes.go` | 调度（防抖、续跑条件、按条超时）；手动同步等待；新增「问题清单 / 重试 / 丢弃」三个绑定 |
-| `frontend/components/notes/`、`lib/notes/`、`lib/api.ts`、`i18n/en.json` | 状态显示、问题清单、文案；重新生成 Wails 绑定 |
+| `rust-core/src/notes/sync.rs` | 重写 `syncVault` 的循环与 `push` 的错误处理；加结果核对 |
+| `rust-core/src/notes/model.rs`、`failure.rs` | 字段、分类、退避、问题清单查询 |
+| `rust-core/src/syncer/notes.rs` | `set_file_conditional` 按服务器返回的错误类型分类 |
+| `rust-core/src/app/notes_api.rs` | 调度（防抖、续跑条件、按条超时）；手动同步等待；新增「问题清单 / 重试 / 丢弃」三个绑定 |
+| `frontend/components/notes/`、`lib/notes/`、`lib/api.ts`、`i18n/en.json` | 状态显示、问题清单、文案；在 `wailsjs/` 补方法签名 |
 | MCP `get_note_operation` | 返回里带上失败类别 |
 | 测试 | 把验证问题用的 5 条探针改成回归测试，另加退避、父目录等待、手动同步等待；`use-note-sync.test.cjs` 跟着改 |
 | 文档 | 根 `CLAUDE.md` 笔记一节、`notes-v1-requirements-and-design.md` 的实施状态 |
 
-不动：冲突判定、对比与解决、附件存储、日记、导入导出、正文编辑器。iOS 与 Android 共用同一份 Go 内核与界面，一并生效；`web-phone-note` 只读，不受影响。
+不动：冲突判定、对比与解决、附件存储、日记、导入导出、正文编辑器。iOS 与 Android 共用同一份内核与界面，一并生效；`web-phone-note` 只读，不受影响。
 
 ## 6. 风险
 

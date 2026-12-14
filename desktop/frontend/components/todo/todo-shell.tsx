@@ -55,7 +55,7 @@ const sameTask = (a: TaskItem, b: { accountId: string; id: string }) => a.accoun
 /**
  * 待办模块: 任务 (存在日历里的 Task, 「清单」即日历, 与 Bulwark 及 CalDAV 客户端互通) 与打了待办旗标的邮件
  * (设置 → 标签开了「用旗标标记待办」时)。左侧是清单, 右侧可切换列表 (按截止时间分组) 与看板 (按状态分列)。
- * 到期提醒在后端 (task_reminders.go)。
+ * 到期提醒在后端 (rust-core/src/app/reminders.rs)。
  */
 export function TodoShell({ active }: { active: boolean }) {
   useI18n();
