@@ -12,6 +12,8 @@ use serde::Serialize;
 use serde_json::Value;
 use tauri::{AppHandle, Emitter, State, WebviewWindow};
 
+use crate::host::Shell;
+
 pub(crate) const BOOT_SCRIPT: &str = include_str!("boot.js");
 
 /// 事件统一走一个 Tauri 事件, 名字与参数放在载荷里, 由绑定脚本分发给订阅者。
@@ -46,12 +48,29 @@ impl EventSink for WebviewEvents {
 }
 
 /// 调内核的方法。失败时返回 `<码> <英文>` 文本, 与 Wails 绑定 reject 的内容相同。
+///
+/// 少数 Go 版 `App` 方法其实是窗口操作, 由壳自己处理: 关闭窗口与主页面看门狗的报到。
 #[tauri::command]
 pub(crate) async fn czl_call(
     core: State<'_, Arc<App>>,
+    shell: State<'_, Shell>,
+    window: WebviewWindow,
     method: String,
     args: Vec<Value>,
 ) -> Result<Value, String> {
+    match method.as_str() {
+        // 界面自绘的关闭按钮: 与点系统标题栏的关闭按钮相同 (缩到托盘还是退出见 window.rs)。
+        "CloseWindow" => {
+            window.close().map_err(|err| {
+                tracing::warn!(%err, "close window");
+                "2996 window action failed".to_owned()
+            })?;
+            return Ok(Value::Null);
+        }
+        // 报到照样交给内核记日志 (带导航类型与地址)。
+        "ReportPageLoad" => shell.watchdog().report(),
+        _ => {}
+    }
     core.call(&method, args)
         .await
         .map_err(|err| err.to_string())
@@ -63,6 +82,8 @@ pub(crate) enum WindowAction {
     Minimise,
     ToggleMaximise,
     IsMaximised,
+    /// 在 `--wails-draggable: drag` 的区域按住鼠标拖动 (boot.js 判断)。
+    StartDrag,
 }
 
 /// Wails 运行时里界面用到的窗口操作。
@@ -79,6 +100,7 @@ pub(crate) fn czl_window(window: WebviewWindow, action: WindowAction) -> Result<
             .map(|()| !maximized)
         }),
         WindowAction::IsMaximised => window.is_maximized(),
+        WindowAction::StartDrag => window.start_dragging().map(|()| false),
     };
     result.map_err(|err| {
         tracing::warn!(%err, "window action");
