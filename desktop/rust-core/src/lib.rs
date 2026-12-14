@@ -5,9 +5,12 @@
 //! 桌面端由 `src-tauri` 装进 Tauri, 移动端由各自的原生壳装载。
 
 mod app;
+pub mod emlfile;
 mod error;
 mod events;
+mod go_time;
 pub mod paths;
+pub mod smime;
 pub mod store;
 
 pub use app::{App, AppOptions};
