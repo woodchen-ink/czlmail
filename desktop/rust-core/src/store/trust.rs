@@ -2,6 +2,8 @@
 
 use rusqlite::{Transaction, params};
 
+use crate::gostrings::to_lower;
+
 use super::{Store, StoreError, StoreResult};
 
 /// 是否自动信任通讯录中的发件人。
@@ -22,7 +24,7 @@ pub const SETTING_SENDER_AVATARS: &str = "senderAvatars";
 /// 那些规则是各家服务商自己的, 对 a.b@example.com 和 ab@example.com
 /// 做等价处理会在不支持该规则的服务器上把信任错误地扩散到另一个人身上。
 pub fn normalize_address(addr: &str) -> String {
-    addr.trim().to_lowercase()
+    to_lower(addr.trim())
 }
 
 /// 把发件人加入信任名单。

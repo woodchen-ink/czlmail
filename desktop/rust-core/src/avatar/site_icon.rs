@@ -91,10 +91,7 @@ impl Upstream {
         if err.is_some() && data.is_empty() {
             return Err(PageError);
         }
-        if !header_str(&resp, CONTENT_TYPE)
-            .to_lowercase()
-            .contains("html")
-        {
+        if !crate::gostrings::to_lower(&header_str(&resp, CONTENT_TYPE)).contains("html") {
             data.clear();
         }
         Ok((data, resp.url().clone()))
@@ -225,7 +222,7 @@ impl LinkSink {
         for attr in &tag.attrs {
             let key: &str = &attr.name.local;
             match key {
-                "rel" => rel = attr.value.to_lowercase(),
+                "rel" => rel = crate::gostrings::to_lower(&attr.value),
                 "href" => attr.value.trim().clone_into(&mut href),
                 "sizes" => attr.value.to_string().clone_into(&mut sizes),
                 _ => {}
@@ -250,8 +247,7 @@ impl LinkSink {
 }
 
 fn icon_size(sizes: &str) -> i64 {
-    sizes
-        .to_lowercase()
+    crate::gostrings::to_lower(sizes)
         .split_whitespace()
         .filter_map(|s| s.split('x').next().and_then(|w| w.parse::<i64>().ok()))
         .fold(0, i64::max)

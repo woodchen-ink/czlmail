@@ -8,18 +8,19 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 
 use crate::AppError;
+use crate::jmap::capability as cap;
 
-// 能力 URI。日历、通讯录、网盘等在 Go 版里定义在 jmapx, 那个包移植之前先放在这里。
-pub const MAIL_URI: &str = "urn:ietf:params:jmap:mail";
-pub const SUBMISSION_URI: &str = "urn:ietf:params:jmap:submission";
-pub const VACATION_URI: &str = "urn:ietf:params:jmap:vacationresponse";
-pub const CALENDARS_URI: &str = "urn:ietf:params:jmap:calendars";
-pub const CONTACTS_URI: &str = "urn:ietf:params:jmap:contacts";
-pub const FILE_NODE_URI: &str = "urn:ietf:params:jmap:filenode";
-pub const SIEVE_URI: &str = "urn:ietf:params:jmap:sieve";
-pub const PRINCIPALS_URI: &str = "urn:ietf:params:jmap:principals";
-pub const CALENDARS_PARSE_URI: &str = "urn:ietf:params:jmap:calendars:parse";
-pub const CONTACTS_PARSE_URI: &str = "urn:ietf:params:jmap:contacts:parse";
+// 能力 URI, 取值即 JMAP 客户端用的那一份 ([`crate::jmap::capability`])。
+pub const MAIL_URI: &str = cap::MAIL;
+pub const SUBMISSION_URI: &str = cap::SUBMISSION;
+pub const VACATION_URI: &str = cap::VACATION_RESPONSE;
+pub const CALENDARS_URI: &str = cap::CALENDARS;
+pub const CONTACTS_URI: &str = cap::CONTACTS;
+pub const FILE_NODE_URI: &str = cap::FILENODE;
+pub const SIEVE_URI: &str = cap::SIEVE;
+pub const PRINCIPALS_URI: &str = cap::PRINCIPALS;
+pub const CALENDARS_PARSE_URI: &str = cap::CALENDARS_PARSE;
+pub const CONTACTS_PARSE_URI: &str = cap::CONTACTS_PARSE;
 
 /// 账号的原始能力表: 能力 URI → 能力对象。
 pub type Capabilities = Map<String, Value>;

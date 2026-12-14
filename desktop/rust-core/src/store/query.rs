@@ -6,10 +6,11 @@ use jiff::Timestamp;
 use rusqlite::{Connection, OptionalExtension, Params, Row, params};
 use serde::{Deserialize, Serialize};
 
+use crate::{go_time, otp};
+
 use super::{
     Store, StoreError, StoreResult,
     email::{Address, Attachment},
-    json_time,
     sql_util::count,
 };
 
@@ -26,7 +27,7 @@ pub struct EmailSummary {
     pub from: Vec<Address>,
     /// 供已发送、草稿这类文件夹在列表里显示收件人(发件人都是自己)。
     pub to: Vec<Address>,
-    #[serde(serialize_with = "json_time::serialize")]
+    #[serde(serialize_with = "crate::go_time::serialize_local")]
     pub received_at: Timestamp,
     pub preview: String,
     pub has_attachment: bool,
@@ -35,7 +36,7 @@ pub struct EmailSummary {
     /// 附件文件名, 列表里显示成文件标签; 升级前缓存、还没补齐的邮件为空, 只显示回形针。
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub attachment_names: Vec<String>,
-    /// 从主题与摘要 (阅读视图里是正文) 认出的验证码, 认不出为空。见 [`EmailSummary::fill_code`]。
+    /// 从主题与摘要 (阅读视图里是正文) 认出的验证码, 认不出为空。查询时由 [`crate::otp`] 填上。
     #[serde(skip_serializing_if = "String::is_empty")]
     pub code: String,
     pub size: i64,
@@ -96,8 +97,9 @@ pub struct Unsubscribe {
     pub receipt_to: String,
 }
 
-/// 验证码识别 (Go 的 `internal/otp`), 那个模块还没移植。
-/// 列表与阅读视图读出来后由调用方经 [`EmailSummary::fill_code`] / [`EmailDetail::fill_code`] 填上。
+/// 验证码识别。列表与阅读视图的查询读出来时已按 [`crate::otp::extract`] 填好 (同 Go 版在查询里调 `otp.Extract`);
+/// 想换一种识别 (或给不经查询拼出的摘要补上) 时经 [`EmailSummary::fill_code`] / [`EmailDetail::fill_code`] 重填。
+/// [`crate::otp::extract`] 本身就实现了这个 trait。
 pub trait CodeExtractor {
     /// 主题优先, 其次 `text` (摘要或正文); 认不出时为空串。
     fn extract(&self, subject: &str, text: &str) -> String;
@@ -245,14 +247,14 @@ fn summary_from_row(row: &Row<'_>, with_thread: bool) -> StoreResult<EmailSummar
     } else {
         (0, 0)
     };
-    Ok(EmailSummary {
+    let mut e = EmailSummary {
         account_id: get_s(0)?,
         id: get_s(1)?,
         thread_id: get_s(2)?,
         subject: get_s(3)?,
         from: decode_addresses(&get_s(4)?)?,
         to: decode_addresses(&get_s(5)?)?,
-        received_at: json_time::from_unix(row.get(6).map_err(StoreError::query)?),
+        received_at: go_time::from_unix(row.get(6).map_err(StoreError::query)?),
         preview: get_s(7)?,
         has_attachment,
         signed: flag(row, 9)?,
@@ -268,7 +270,9 @@ fn summary_from_row(row: &Row<'_>, with_thread: bool) -> StoreResult<EmailSummar
         thread_count,
         draft_count,
         mailbox_ids: Vec::new(),
-    })
+    };
+    e.fill_code(&otp::extract);
+    Ok(e)
 }
 
 /// 执行一条选出摘要列的查询。带会话计数列与否按列数识别。
@@ -463,7 +467,7 @@ fn detail_from_row(row: &Row<'_>, account_id: &str) -> StoreResult<EmailDetail> 
     let attachments: Option<Vec<Attachment>> =
         serde_json::from_str(&get_s(22)?).map_err(StoreError::Decode)?;
 
-    Ok(EmailDetail {
+    let mut d = EmailDetail {
         summary: EmailSummary {
             account_id: account_id.to_owned(),
             id: get_s(0)?,
@@ -471,7 +475,7 @@ fn detail_from_row(row: &Row<'_>, account_id: &str) -> StoreResult<EmailDetail> 
             subject: get_s(2)?,
             from: decode_addresses(&get_s(3)?)?,
             to: decode_addresses(&get_s(15)?)?,
-            received_at: json_time::from_unix(row.get(4).map_err(StoreError::query)?),
+            received_at: go_time::from_unix(row.get(4).map_err(StoreError::query)?),
             preview: get_s(5)?,
             has_attachment: flag(row, 6)?,
             signed: flag(row, 7)?,
@@ -501,7 +505,9 @@ fn detail_from_row(row: &Row<'_>, account_id: &str) -> StoreResult<EmailDetail> 
         // 存的是空串表示检查过、没有退订头; 读不懂的同样当作没有, 与 Go 忽略解码错误一致。
         unsubscribe: unsubscribe.map(|raw| serde_json::from_str(&raw).unwrap_or_default()),
         mdn_sent: flag(row, 27)?,
-    })
+    };
+    d.fill_code(&otp::extract);
+    Ok(d)
 }
 
 /// 判断文本里有没有成形的 HTML 标签。写得严是为了不把纯文本误判成 HTML:

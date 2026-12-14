@@ -5,6 +5,8 @@ use std::collections::{BTreeMap, HashSet};
 use rusqlite::{Transaction, params};
 use serde::{Deserialize, Serialize};
 
+use crate::gostrings::to_lower;
+
 use super::{
     Store, StoreError, StoreResult,
     mailbox_kind::{KIND_CUSTOM, infer_mailbox_kind},
@@ -12,7 +14,7 @@ use super::{
 
 /// 邮箱(文件夹)行。`role` 为 JMAP 语义角色, 可能为空(用户自建文件夹)。
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase")]
 pub struct Mailbox {
     pub id: String,
     pub parent_id: String,
@@ -152,13 +154,13 @@ fn assign_kinds(boxes: &mut [Mailbox]) {
     let declared: HashSet<String> = boxes
         .iter()
         .filter(|b| !b.role.is_empty())
-        .map(|b| b.role.to_lowercase())
+        .map(|b| to_lower(&b.role))
         .collect();
 
     let mut claimed = HashSet::new();
     for b in boxes.iter_mut() {
         if !b.role.is_empty() {
-            b.kind = b.role.to_lowercase();
+            b.kind = to_lower(&b.role);
             continue;
         }
         let kind = infer_mailbox_kind("", &b.name);

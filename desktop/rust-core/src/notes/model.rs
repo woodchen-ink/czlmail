@@ -164,7 +164,7 @@ pub(super) fn valid_name(name: &str) -> bool {
     if name.chars().any(|c| u32::from(c) < 32) {
         return false;
     }
-    let stem = name.split('.').next().unwrap_or_default().to_uppercase();
+    let stem = crate::gostrings::to_upper(name.split('.').next().unwrap_or_default());
     if matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL") {
         return false;
     }

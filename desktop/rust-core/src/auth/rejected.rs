@@ -87,7 +87,7 @@ impl Watch {
         if let Err(err) = &res
             && token_rejected(err)
         {
-            (self.on_suspect)();
+            self.suspect();
         }
         res
     }
@@ -95,8 +95,13 @@ impl Watch {
     /// 看响应状态码: 只有 401 算迹象, 403、5xx 都不算。
     pub fn observe_status(&self, status: StatusCode) {
         if status == StatusCode::UNAUTHORIZED {
-            (self.on_suspect)();
+            self.suspect();
         }
+    }
+
+    /// 发出一次"凭据可能失效"的迹象。
+    pub(super) fn suspect(&self) {
+        (self.on_suspect)();
     }
 
     /// 加上认证头发出请求。连不上不算迹象。

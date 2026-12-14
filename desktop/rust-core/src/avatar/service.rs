@@ -384,7 +384,7 @@ impl Drop for Leave {
 }
 
 fn normalize(raw: &str) -> Option<String> {
-    let email = raw.trim().to_lowercase();
+    let email = crate::gostrings::to_lower(raw.trim());
     let at = email.rfind('@')?;
     (at > 0 && at < email.len() - 1).then_some(email)
 }
@@ -457,7 +457,7 @@ mod tests {
     use tokio::sync::Notify;
 
     use super::*;
-    use crate::store::StoreResult;
+    use crate::store::{Store, StoreError};
 
     #[test]
     fn test_candidates() {
@@ -511,31 +511,33 @@ mod tests {
         assert_eq!(normalize("a@"), None);
     }
 
-    #[derive(Default)]
-    struct MemoryCache {
-        rows: Mutex<HashMap<String, CachedAvatar>>,
+    /// 测试用的缓存库 (同 Go 用例: 临时目录里的真实库)。
+    struct TestStore {
+        store: Arc<Store>,
+        _dir: tempfile::TempDir,
     }
 
-    impl AvatarCache for MemoryCache {
-        fn avatar(&self, key: &str) -> StoreResult<Option<CachedAvatar>> {
-            Ok(self.rows.lock().unwrap().get(key).cloned())
+    impl TestStore {
+        fn open() -> Self {
+            let (store, dir) = crate::store::testing::open();
+            Self {
+                store: Arc::new(store),
+                _dir: dir,
+            }
         }
 
-        fn put_avatar(&self, key: &str, avatar: &CachedAvatar) -> StoreResult<()> {
-            let mut row = avatar.clone();
-            row.fetched_at = Timestamp::now();
-            self.rows.lock().unwrap().insert(key.to_owned(), row);
-            Ok(())
+        fn get(&self, key: &str) -> Option<CachedAvatar> {
+            self.store.avatar(key).unwrap()
         }
     }
 
-    fn new_test_service<F, Fut>(fetch: F) -> (Service, Arc<MemoryCache>)
+    fn new_test_service<F, Fut>(fetch: F) -> (Service, TestStore)
     where
         F: Fn(String) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = Option<CachedAvatar>> + Send + 'static,
     {
-        let st = Arc::new(MemoryCache::default());
-        let store: Arc<dyn AvatarCache> = st.clone();
+        let st = TestStore::open();
+        let store: Arc<dyn AvatarCache> = st.store.clone();
         let svc = Service::with_fetcher(
             Box::new(move || Some(store.clone())),
             Box::new(|| true),
@@ -563,9 +565,17 @@ mod tests {
                 Some(png())
             }
         });
-        let mut old = png();
-        old.fetched_at = Timestamp::now() - POSITIVE_TTL - SignedDuration::from_hours(1);
-        st.rows.lock().unwrap().insert("g:old".to_owned(), old);
+        st.store.put_avatar("g:old", &png()).unwrap();
+        let old = (Timestamp::now() - POSITIVE_TTL - SignedDuration::from_hours(1)).as_second();
+        st.store
+            .write(|tx| {
+                tx.execute(
+                    "UPDATE avatar_cache SET fetched_at = ?1 WHERE key = 'g:old'",
+                    [old],
+                )
+                .map_err(StoreError::query)
+            })
+            .unwrap();
 
         let start = Instant::now();
         let img = svc.lookup("g:old").await;
@@ -584,7 +594,7 @@ mod tests {
         svc.lock()
             .refreshed
             .insert("g:other".to_owned(), Instant::now());
-        svc.refresh(st.clone(), "g:other");
+        svc.refresh(st.store.clone(), "g:other");
         tokio::task::yield_now().await;
         if let Ok(k) = fetched.try_recv() {
             panic!("refreshed {k} during cooldown");
@@ -623,16 +633,10 @@ mod tests {
                 |key| async move { key.starts_with("f:").then(CachedAvatar::missing) },
             );
         assert!(svc.lookup("g:a").await.is_none());
-        assert!(st.rows.lock().unwrap().get("g:a").is_none());
+        assert!(st.get("g:a").is_none());
         let missing = svc.lookup("f:b").await;
         assert!(missing.is_some_and(|m| m.missing));
-        assert!(
-            st.rows
-                .lock()
-                .unwrap()
-                .get("f:b")
-                .is_some_and(|m| m.missing)
-        );
+        assert!(st.get("f:b").is_some_and(|m| m.missing));
         assert!(svc.lock().inflight.is_empty());
     }
 
@@ -667,8 +671,8 @@ mod tests {
             eprintln!("set CZLMAIL_TEST_HOST to run");
             return;
         }
-        let st = Arc::new(MemoryCache::default());
-        let store: Arc<dyn AvatarCache> = st.clone();
+        let st = TestStore::open();
+        let store: Arc<dyn AvatarCache> = st.store.clone();
         let svc = Service::new(move || Some(store.clone()), || true).unwrap();
         for (email, want) in [
             ("wood@czl.net", true),
@@ -684,7 +688,7 @@ mod tests {
         }
 
         // 第二次应命中缓存 (包括负缓存), 不再访问上游: 换一个上游一律失败的服务, 共用同一份缓存。
-        let store: Arc<dyn AvatarCache> = st.clone();
+        let store: Arc<dyn AvatarCache> = st.store.clone();
         let offline = Service::with_fetcher(
             Box::new(move || Some(store.clone())),
             Box::new(|| true),

@@ -4,7 +4,6 @@ use std::collections::HashMap;
 
 use jiff::Timestamp;
 use rusqlite::{Transaction, params};
-use serde_json::{Map, Value};
 
 use super::{Store, StoreError, StoreResult};
 
@@ -21,8 +20,8 @@ pub struct AccountRow {
 /// 缓存里的账号。
 ///
 /// Go 版的 `store.Account` 直接带着给界面的 `features` / `upstream`, 由 `capability.Decode` /
-/// `upstream.Decode` 从 `capabilities` 解出; 那两个包还没移植, 这里给出原始能力串,
-/// 界面上的账号 (连同 signIn / signInHost) 由持有它们的上层拼装。
+/// `upstream.Decode` 从 `capabilities` 解出; 这里保留原始能力串, 经 [`CachedAccount::features`] /
+/// [`CachedAccount::upstream`] 解出。界面上的账号 (连同 signIn / signInHost) 由持有它们的上层拼装。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CachedAccount {
     pub account: AccountRow,
@@ -30,8 +29,20 @@ pub struct CachedAccount {
     pub capabilities: String,
 }
 
-/// 原始能力表: URI → 能力对象。
-pub type Capabilities = Map<String, Value>;
+/// 原始能力表: URI → 能力对象。与 [`crate::capability::Capabilities`] 是同一个类型。
+pub use crate::capability::Capabilities;
+
+impl CachedAccount {
+    /// 账号能用的功能 (Go 的 `capability.Decode`): 旧版存的 URI 数组也认, 没存过能力时当作全部支持。
+    pub fn features(&self) -> crate::capability::Features {
+        crate::capability::decode(&self.capabilities)
+    }
+
+    /// 网关账号的上游状态 (Go 的 `upstream.Decode`), 不是网关账号时为 `None`。
+    pub fn upstream(&self) -> Option<crate::upstream::Info> {
+        crate::upstream::decode(&self.capabilities)
+    }
+}
 
 impl Store {
     /// 读出已缓存的账号, 个人账号排在共享账号前面。
@@ -97,6 +108,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::{AccountRow, Capabilities, upsert_accounts};
+    use crate::capability::Features;
     use crate::store::{StoreError, testing};
 
     fn personal(id: &str) -> AccountRow {
@@ -114,8 +126,8 @@ mod tests {
         }
     }
 
-    /// Go 的 TestAccountFeatures: 账号行存下的能力原样读回; 旧版存的 URI 数组照原样给出,
-    /// 由能力解码方认两种写法。功能开关的解码属于 capability 模块 (未移植), 那部分断言随它移植。
+    /// Go 的 TestAccountFeatures: 账号行存下的能力原样读回 (旧版存的 URI 数组照原样给出),
+    /// 解出的功能开关与 Go 相同。
     #[test]
     fn account_features() {
         let (s, _dir) = testing::open();
@@ -169,6 +181,60 @@ mod tests {
             got["old"],
             json!(["urn:ietf:params:jmap:mail", "urn:ietf:params:jmap:sieve"])
         );
+
+        // 功能开关 (Go 用例的断言): 账号行的能力经 capability 解码。
+        let features: HashMap<String, Features> = s
+            .accounts()
+            .unwrap()
+            .into_iter()
+            .map(|a| (a.account.id.clone(), a.features()))
+            .collect();
+        let want = [
+            (
+                "c",
+                Features {
+                    submission: true,
+                    max_delayed_send: 120,
+                    calendars: true,
+                    ..Features::default()
+                },
+            ),
+            ("s2~g", Features::default()),
+            ("x", Features::all()),
+            (
+                "old",
+                Features {
+                    sieve: true,
+                    ..Features::default()
+                },
+            ),
+        ];
+        for (id, w) in want {
+            assert_eq!(features[id], w, "{id}: features");
+        }
+    }
+
+    /// 网关账号的上游状态从缓存的能力里读出; 普通账号与旧版的 URI 数组没有。
+    #[test]
+    fn account_upstream() {
+        let (s, _dir) = testing::open();
+        let by_account = HashMap::from([(
+            "g".to_owned(),
+            caps(json!({
+                "urn:ietf:params:jmap:mail": {},
+                "https://czl.net/jmap/upstream": {"kind": "imap", "status": "authRequired", "code": 7},
+            })),
+        )]);
+        s.write(|tx| upsert_accounts(tx, &[personal("g"), personal("c")], &by_account))
+            .unwrap();
+        let list = s.accounts().unwrap();
+        let by_id = |id: &str| list.iter().find(|a| a.account.id == id).unwrap();
+        let info = by_id("g").upstream().unwrap();
+        assert_eq!(
+            (info.kind.as_str(), info.status.as_str(), info.code),
+            ("imap", "authRequired", 7)
+        );
+        assert_eq!(by_id("c").upstream(), None);
     }
 
     /// 移除附加登录时它的账号行连同能力一起删掉, 其余登录的能力不动。

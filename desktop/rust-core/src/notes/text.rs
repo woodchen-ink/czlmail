@@ -1,54 +1,9 @@
-//! 与 Go 标准库逐字一致的字符串小工具: 大小写、文件名比较、`/` 分隔的相对路径与路径段转义。
+//! 与 Go 标准库逐字一致的字符串小工具: 文件名比较、`/` 分隔的相对路径与路径段转义。
 //! 笔记名在两个版本之间比较与排序, 行为必须相同。
 
-/// Go 的 `strings.ToLower`: 逐字符取单个小写字符。
-/// 与 `str::to_lowercase` 的差别: 不做词尾 σ→ς, `İ` 得到单个 `i` (字节长度检查依赖这一点)。
-pub(super) fn lower(s: &str) -> String {
-    s.chars().map(lower_char).collect()
-}
-
-fn lower_char(c: char) -> char {
-    if c == '\u{130}' {
-        return 'i';
-    }
-    let mut it = c.to_lowercase();
-    match (it.next(), it.next()) {
-        (Some(l), None) => l,
-        _ => c,
-    }
-}
-
-fn upper_char(c: char) -> char {
-    let mut it = c.to_uppercase();
-    match (it.next(), it.next()) {
-        (Some(u), None) => u,
-        _ => c,
-    }
-}
-
-/// Go 的 `strings.EqualFold`: 按 Unicode 简单大小写折叠比较。
-pub(super) fn equal_fold(a: &str, b: &str) -> bool {
-    let mut x = a.chars();
-    let mut y = b.chars();
-    loop {
-        match (x.next(), y.next()) {
-            (None, None) => return true,
-            (Some(c), Some(d)) if fold_eq(c, d) => {}
-            _ => return false,
-        }
-    }
-}
-
-fn fold_eq(c: char, d: char) -> bool {
-    if c == d {
-        return true;
-    }
-    // 土耳其语的 İ / ı 在 Go 的折叠表里各自独立, 不与 i / I 相等。
-    if matches!(c, '\u{130}' | '\u{131}') || matches!(d, '\u{130}' | '\u{131}') {
-        return false;
-    }
-    lower_char(c) == lower_char(d) || upper_char(c) == upper_char(d)
-}
+// 大小写与折叠比较与缓存层、验证码识别共用一份 (Go 的 `strings.ToLower` / `strings.EqualFold`):
+// 不做词尾 σ→ς, `İ` 得到单个 `i` (字节长度检查依赖这一点)。
+pub(super) use crate::gostrings::{equal_fold, to_lower as lower};
 
 /// 最后一个 `.` 起的扩展名 (含点); 调用方按不区分大小写比较。
 pub(super) fn extension(name: &str) -> &str {

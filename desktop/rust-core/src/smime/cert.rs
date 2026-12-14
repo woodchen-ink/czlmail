@@ -149,7 +149,11 @@ pub(super) fn usable(c: &X509Certificate<'_>, from: &str, now: Timestamp) -> Opt
         Err(_) => return Some(Problem::Usage),
         _ => {}
     }
-    if !from.is_empty() && !emails(c).iter().any(|e| e.eq_ignore_ascii_case(from)) {
+    if !from.is_empty()
+        && !emails(c)
+            .iter()
+            .any(|e| crate::gostrings::equal_fold(e, from))
+    {
         return Some(Problem::Address);
     }
     None

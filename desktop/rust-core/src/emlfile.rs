@@ -26,9 +26,16 @@ pub const MAX_BYTES: usize = 64 << 20;
 /// 正文 (纯文本与 HTML 各自) 的上限, 与 syncer 取服务器正文相同: 再大阅读栏也渲染不完。
 const MAX_BODY_BYTES: usize = 1 << 20;
 
-/// HTML 正文转纯文本 (Go 的 `internal/htmltext`, 尚未移植)。只有 HTML 正文时用它填 [`Message::text`]。
+/// HTML 正文转纯文本 (Go 的 `internal/htmltext`)。只有 HTML 正文时用它填 [`Message::text`]。
+/// 实际用 [`crate::htmltext::convert`] (函数本身就实现了这个 trait): `emlfile::parse(raw, &htmltext::convert)`。
 pub trait HtmlToText {
     fn convert(&self, html: &str) -> String;
+}
+
+impl<F: Fn(&str) -> String> HtmlToText for F {
+    fn convert(&self, html: &str) -> String {
+        self(html)
+    }
 }
 
 /// 一个附件或内嵌部件, `data` 是解码后的内容。
@@ -239,25 +246,6 @@ fn is_signature_part(t: &str) -> bool {
 mod tests {
     use super::*;
 
-    /// 测试用的 HTML 转文本: 去掉标签。真实实现在 htmltext 模块 (尚未移植)。
-    struct StripTags;
-
-    impl HtmlToText for StripTags {
-        fn convert(&self, html: &str) -> String {
-            let mut out = String::new();
-            let mut in_tag = false;
-            for c in html.chars() {
-                match c {
-                    '<' => in_tag = true,
-                    '>' => in_tag = false,
-                    c if !in_tag => out.push(c),
-                    _ => {}
-                }
-            }
-            out
-        }
-    }
-
     fn crlf(s: &str) -> Vec<u8> {
         s.replace('\n', "\r\n").into_bytes()
     }
@@ -267,7 +255,7 @@ mod tests {
     }
 
     fn parse(raw: &[u8]) -> Result<Message, EmlError> {
-        super::parse(raw, &StripTags)
+        super::parse(raw, &crate::htmltext::convert)
     }
 
     #[test]

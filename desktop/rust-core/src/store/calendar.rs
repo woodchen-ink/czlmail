@@ -3,10 +3,12 @@
 use rusqlite::{OptionalExtension, Transaction, params, params_from_iter, types::Value};
 use serde::Serialize;
 
+use crate::gostrings::to_lower;
+
 use super::{
     Store, StoreError, StoreResult,
-    like::escape_like,
     pim_objects::{MyRights, RawObject, decode_rights, encode_rights, raw_objects},
+    sql_util::escape_like,
 };
 
 /// 日历容器。
@@ -220,7 +222,7 @@ impl Store {
 
     /// 按标题、地点、描述检索事件原文。
     pub fn search_events(&self, query: &str, limit: i64) -> StoreResult<Vec<RawObject>> {
-        let like = format!("%{}%", escape_like(&query.to_lowercase()));
+        let like = format!("%{}%", escape_like(&to_lower(query)));
         self.read(|db| {
             raw_objects(
                 db,

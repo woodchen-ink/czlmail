@@ -3,10 +3,12 @@
 use rusqlite::{Connection, OptionalExtension, Params, Transaction, params};
 use serde::Serialize;
 
+use crate::gostrings::to_lower;
+
 use super::{
     Store, StoreError, StoreResult,
-    like::escape_like,
     pim_objects::{MyRights, decode_rights, encode_rights},
+    sql_util::escape_like,
 };
 
 /// 文件或目录。
@@ -188,7 +190,7 @@ impl Store {
         query: &str,
         limit: i64,
     ) -> StoreResult<Vec<FileNode>> {
-        let like = format!("%{}%", escape_like(&query.to_lowercase()));
+        let like = format!("%{}%", escape_like(&to_lower(query)));
         self.read(|db| {
             scan_file_nodes(
                 db,

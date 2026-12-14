@@ -1,15 +1,9 @@
 use jiff::Timestamp;
 
-use crate::store::StoreResult;
+use crate::store::{Store, StoreResult};
 
-/// 一条头像缓存。`missing` 为真表示上游确认没有该头像。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CachedAvatar {
-    pub content_type: String,
-    pub data: Vec<u8>,
-    pub missing: bool,
-    pub fetched_at: Timestamp,
-}
+/// 一条头像缓存, 与缓存库 `avatar_cache` 表的行是同一个类型。`missing` 为真表示上游确认没有该头像。
+pub use crate::store::CachedAvatar;
 
 impl CachedAvatar {
     pub(crate) fn image(content_type: impl Into<String>, data: Vec<u8>) -> Self {
@@ -39,4 +33,14 @@ pub trait AvatarCache: Send + Sync {
 
     /// 写入或覆盖一条缓存。`fetched_at` 一律记为写入时刻, 不取传入值。
     fn put_avatar(&self, key: &str, avatar: &CachedAvatar) -> StoreResult<()>;
+}
+
+impl AvatarCache for Store {
+    fn avatar(&self, key: &str) -> StoreResult<Option<CachedAvatar>> {
+        Store::avatar(self, key)
+    }
+
+    fn put_avatar(&self, key: &str, avatar: &CachedAvatar) -> StoreResult<()> {
+        Store::put_avatar(self, key, avatar)
+    }
 }

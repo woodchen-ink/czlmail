@@ -6,6 +6,7 @@ use super::{
     Store, StoreError, StoreResult,
     query::{EmailSummary, SUMMARY_COLUMNS, query_summaries},
     sql_util::{count, escape_like, text},
+    trust::normalize_address,
 };
 
 /// 往来邮件按方向筛选。
@@ -38,12 +39,6 @@ impl Direction {
             Self::All => &["from_json", "to_json", "cc_json", "bcc_json"],
         }
     }
-}
-
-/// 地址比较前统一成小写、去掉首尾空白。
-/// (与 trust 模块的 `NormalizeAddress` 相同; 那部分由另一子任务移植, 合并时改用它。)
-fn normalize_address(addr: &str) -> String {
-    addr.trim().to_lowercase()
 }
 
 /// 「地址列里出现任一地址」的条件。

@@ -2,7 +2,11 @@
 
 use rusqlite::{Transaction, params};
 
-use super::{Store, StoreError, StoreResult, sql_util::count};
+use super::{
+    Store, StoreError, StoreResult,
+    settings::{delete_prefixed_settings, delete_setting},
+    sql_util::count,
+};
 
 /// 记录缓存属于哪个登录身份 (会话地址 + 用户名) 的设置键。
 /// 退出登录时缓存保留 (重新登录不必重新引导), 换成别人登录时据此清空, 否则上一个人的邮件会混进新账号的界面,
@@ -48,8 +52,7 @@ const ACCOUNT_TABLES: [&str; 13] = [
 
 fn delete_settings(tx: &Transaction<'_>, keys: &[String]) -> StoreResult<()> {
     for k in keys {
-        tx.execute("DELETE FROM app_settings WHERE key = ?1", [k])
-            .map_err(StoreError::query)?;
+        delete_setting(tx, k)?;
     }
     Ok(())
 }
@@ -88,12 +91,7 @@ impl Store {
             }
             tx.execute("DELETE FROM accounts WHERE id = ?1", [account_id])
                 .map_err(StoreError::query)?;
-            tx.execute(
-                "DELETE FROM app_settings WHERE key = ?1",
-                [format!("reconciledAt:{account_id}")],
-            )
-            .map_err(StoreError::query)?;
-            Ok(())
+            delete_setting(tx, &format!("reconciledAt:{account_id}"))
         })
     }
 
@@ -145,13 +143,7 @@ impl Store {
                 params![count(len), p],
             )
             .map_err(StoreError::query)?;
-            let k = format!("reconciledAt:{p}");
-            tx.execute(
-                "DELETE FROM app_settings WHERE substr(key, 1, ?1) = ?2",
-                params![count(k.chars().count()), k],
-            )
-            .map_err(StoreError::query)?;
-            Ok(())
+            delete_prefixed_settings(tx, &format!("reconciledAt:{p}"))
         })
     }
 }

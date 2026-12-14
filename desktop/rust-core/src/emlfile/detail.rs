@@ -1,12 +1,13 @@
 //! 转成阅读栏用的邮件详情。
 //!
-//! 字段与 JSON 写法照 Go 的 `store.EmailDetail` (内嵌 `EmailSummary`)。缓存层的邮件类型还没移植,
-//! 先在这里定义同样形状的结构; 缓存层移植后应改为直接产出那边的类型。
+//! 字段与 JSON 写法照 Go 的 `store.EmailDetail` (内嵌 `EmailSummary`)。本模块的 [`Detail`] 与缓存层的
+//! [`store::EmailDetail`] 同形, 经 `From` 转过去后与服务器上的邮件走同一套界面接口 (Go 版直接产出 `store.EmailDetail`)。
 
 use jiff::Timestamp;
 use serde::Serialize;
 
 use super::{Address, Message, is_signature_part};
+use crate::store;
 
 /// 阅读视图的邮件, JSON 与 Go 的 `store.EmailDetail` 逐字段相同。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -133,6 +134,92 @@ impl Message {
     }
 }
 
+impl From<Address> for store::Address {
+    fn from(a: Address) -> Self {
+        Self {
+            name: a.name,
+            email: a.email,
+        }
+    }
+}
+
+impl From<Attachment> for store::Attachment {
+    fn from(a: Attachment) -> Self {
+        Self {
+            blob_id: a.blob_id,
+            part_id: a.part_id,
+            name: a.name,
+            kind: a.content_type,
+            size: a.size,
+            cid: a.cid,
+            inline: a.inline,
+        }
+    }
+}
+
+impl From<Unsubscribe> for store::Unsubscribe {
+    fn from(u: Unsubscribe) -> Self {
+        Self {
+            http: u.http,
+            mailto: u.mailto,
+            one_click: u.one_click,
+            receipt_to: u.receipt_to,
+        }
+    }
+}
+
+/// 转成缓存层的阅读视图。两处写法差别 (都是缓存层类型本身的约定):
+/// - 没有日期时是 Go 的零值时间, JSON 照样是 `0001-01-01T00:00:00Z`; 有日期时按本机时区输出,
+///   Go 版保留 Date 头里的偏移 (同一时刻, 写法不同)。
+/// - `labels` 为空时 JSON 是 `[]` (Go 版文件里的邮件是 `null`)。
+impl From<Detail> for store::EmailDetail {
+    fn from(d: Detail) -> Self {
+        let addrs = |list: Vec<Address>| list.into_iter().map(store::Address::from).collect();
+        Self {
+            summary: store::EmailSummary {
+                account_id: d.account_id,
+                id: d.id,
+                thread_id: d.thread_id,
+                subject: d.subject,
+                from: addrs(d.from),
+                to: addrs(d.to),
+                received_at: d.received_at.unwrap_or_else(crate::go_time::zero),
+                preview: d.preview,
+                has_attachment: d.has_attachment,
+                signed: d.signed,
+                attachment_names: d.attachment_names,
+                code: d.code,
+                size: d.size,
+                is_unread: d.is_unread,
+                is_flagged: d.is_flagged,
+                is_draft: d.is_draft,
+                is_pinned: d.is_pinned,
+                is_completed: d.is_completed,
+                labels: d.labels.unwrap_or_default(),
+                thread_count: d.thread_count,
+                draft_count: d.draft_count,
+                mailbox_ids: d.mailbox_ids,
+            },
+            cc: addrs(d.cc),
+            bcc: addrs(d.bcc),
+            reply_to: addrs(d.reply_to),
+            blob_id: d.blob_id,
+            message_id: d.message_id,
+            in_reply_to: d.in_reply_to,
+            attachments: d
+                .attachments
+                .into_iter()
+                .map(store::Attachment::from)
+                .collect(),
+            body_text: d.body_text,
+            body_html: d.body_html,
+            body_fetched: d.body_fetched,
+            unsubscribe: d.unsubscribe.map(store::Unsubscribe::from),
+            mdn_sent: d.mdn_sent,
+        }
+    }
+}
+
 /// 摘要: 空白合并成一个空格, 最多 200 个字符。
 fn preview(text: &str) -> String {
     let joined = text.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -175,6 +262,56 @@ mod tests {
         assert!(a.get("type").is_some() && a.get("partId").is_some());
         let addr = serde_json::to_value(Address::default()).expect("json");
         assert_eq!(addr, serde_json::json!({}));
+    }
+
+    /// 转成缓存层类型后字段一一对上, JSON 与直接序列化 [`Detail`] 只差时间写法与空标签。
+    #[test]
+    fn converts_to_store_detail() {
+        let d = Detail {
+            account_id: "acc".into(),
+            id: "eml:x".into(),
+            subject: "主题".into(),
+            from: vec![Address {
+                name: "张三".into(),
+                email: "zhang@example.com".into(),
+            }],
+            received_at: Some("2026-11-27T02:00:00Z".parse().unwrap()),
+            has_attachment: true,
+            attachment_names: vec!["a.pdf".into()],
+            attachments: vec![Attachment {
+                blob_id: "eml:x:0".into(),
+                name: "a.pdf".into(),
+                content_type: "application/pdf".into(),
+                size: 5,
+                ..Attachment::default()
+            }],
+            unsubscribe: Some(Unsubscribe {
+                http: "https://example.com/u".into(),
+                one_click: true,
+                ..Unsubscribe::default()
+            }),
+            body_fetched: true,
+            mdn_sent: true,
+            ..Detail::default()
+        };
+        let mut want = serde_json::to_value(&d).unwrap();
+        let got = serde_json::to_value(store::EmailDetail::from(d)).unwrap();
+        assert_eq!(
+            got["receivedAt"]
+                .as_str()
+                .unwrap()
+                .parse::<Timestamp>()
+                .unwrap(),
+            "2026-11-27T02:00:00Z".parse::<Timestamp>().unwrap()
+        );
+        want["receivedAt"] = got["receivedAt"].clone();
+        want["labels"] = serde_json::json!([]);
+        assert_eq!(got, want);
+
+        let none = store::EmailDetail::from(Detail::default());
+        let v = serde_json::to_value(&none).unwrap();
+        assert_eq!(v["receivedAt"], crate::go_time::ZERO);
+        assert!(v["unsubscribe"].is_null());
     }
 
     #[test]

@@ -49,6 +49,23 @@ pub fn put_timed_setting(tx: &Transaction<'_>, key: &str, v: &TimedSetting) -> S
     Ok(())
 }
 
+/// 删除一个设置; 没有这个键也算成功。
+pub(super) fn delete_setting(tx: &Transaction<'_>, key: &str) -> StoreResult<()> {
+    tx.execute("DELETE FROM app_settings WHERE key = ?", params![key])
+        .map_err(StoreError::query)?;
+    Ok(())
+}
+
+/// 在给定事务里删除键以 `prefix` 开头的全部设置。
+pub(super) fn delete_prefixed_settings(tx: &Transaction<'_>, prefix: &str) -> StoreResult<()> {
+    tx.execute(
+        "DELETE FROM app_settings WHERE substr(key, 1, ?) = ?",
+        params![prefix_len(prefix), prefix],
+    )
+    .map_err(StoreError::query)?;
+    Ok(())
+}
+
 impl Store {
     /// 读字符串设置, 不存在时返回 [`StoreError::NotFound`]。
     pub fn string_setting(&self, key: &str) -> StoreResult<String> {
@@ -147,14 +164,7 @@ impl Store {
 
     /// 删除键以 `prefix` 开头的全部设置。
     pub fn delete_settings_with_prefix(&self, prefix: &str) -> StoreResult<()> {
-        self.write(|tx| {
-            tx.execute(
-                "DELETE FROM app_settings WHERE substr(key, 1, ?) = ?",
-                params![prefix_len(prefix), prefix],
-            )
-            .map_err(StoreError::query)?;
-            Ok(())
-        })
+        self.write(|tx| delete_prefixed_settings(tx, prefix))
     }
 }
 

@@ -1,5 +1,7 @@
 //! 文件夹类别: 服务器给了 role 就用 role, 否则按整名识别常见命名。
 
+use crate::gostrings::to_lower;
+
 // 邮箱类别。与 JMAP 的 role 取值一致, 多出的 KIND_CUSTOM 表示用户自建文件夹。
 pub const KIND_INBOX: &str = "inbox";
 pub const KIND_DRAFTS: &str = "drafts";
@@ -76,10 +78,10 @@ const KIND_NAMES: [(&str, &[&str]); 7] = [
 /// 决定邮箱在界面上按哪一类处理。服务器给的 role 优先。
 pub fn infer_mailbox_kind(role: &str, name: &str) -> String {
     if !role.is_empty() {
-        return role.to_lowercase();
+        return to_lower(role);
     }
 
-    let lowered = name.trim().to_lowercase();
+    let lowered = to_lower(name.trim());
     let mut n = lowered.as_str();
     // 形如 "[Gmail]/Spam" 或 "INBOX.Trash" 的层级名只看最后一段。
     if let Some(i) = n.rfind(['/', '.'])

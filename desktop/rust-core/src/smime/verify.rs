@@ -293,7 +293,7 @@ fn verify_detached(
     }
     if !cert::emails(signer)
         .iter()
-        .any(|e| e.eq_ignore_ascii_case(from))
+        .any(|e| crate::gostrings::equal_fold(e, from))
     {
         return result.with(
             Status::Address,
