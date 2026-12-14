@@ -215,4 +215,36 @@ mod tests {
         let back: Entry = serde_json::from_str(&json).unwrap();
         assert_eq!(back, e);
     }
+
+    /// Go 版 `json.Marshal(Entry)` 写进 notes.db 的原文 (由 Go 实际输出): Rust 读进来再写回逐字节相同,
+    /// 幂等请求的摘要也与 Go 相同。
+    #[test]
+    fn records_round_trip_with_go() {
+        let go = r#"{"id":"e","vaultId":"v","parentId":"p","name":"a\u003cb\u003e.md","directory":false,"attachment":false,"content":"x \u0026 y","blobKey":"k","type":"t","size":1,"revision":2,"modified":3,"created":4,"status":"pending","remoteId":"n1","base":{"id":"n1","parentId":"root","name":"a\u003cb\u003e.md","directory":false,"blobId":"b","type":"text/markdown","size":3,"created":1,"modified":2},"baseHash":"h","remote":{"id":"n1","parentId":"root","name":"a\u003cb\u003e.md","directory":false,"blobId":"b","type":"text/markdown","size":3,"created":1,"modified":2},"remoteContent":"rc","deleted":true,"originalParent":"op","uncertain":true,"intent":{"id":"n1","parentId":"root","name":"a\u003cb\u003e.md","directory":false,"blobId":"b","type":"text/markdown","size":3,"created":1,"modified":2},"intentHash":"ih","syncError":"temporary","syncDetail":"d","syncAttempts":1,"syncRetryAt":5,"generated":true}"#;
+        let e: Entry = serde_json::from_str(go).unwrap();
+        assert_eq!(e.name, "a<b>.md");
+        assert_eq!(crate::notes::ids::go_json(&e).unwrap(), go);
+
+        #[derive(Serialize)]
+        struct CreateRequest<'a> {
+            #[serde(rename = "Edit")]
+            edit: &'a Edit,
+            #[serde(rename = "Directory")]
+            directory: bool,
+        }
+        let edit = Edit {
+            vault_id: "v".into(),
+            name: "n".into(),
+            content: "<c>".into(),
+            unique: true,
+            ..Edit::default()
+        };
+        assert_eq!(
+            crate::notes::ids::digest(&CreateRequest {
+                edit: &edit,
+                directory: true
+            }),
+            "ce83663a7eaeb83367042cb18ce1fe2eaf0be965c8e1bd556525d08660e39ecf"
+        );
+    }
 }

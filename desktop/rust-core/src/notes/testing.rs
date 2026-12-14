@@ -374,7 +374,7 @@ pub(super) async fn must_sync(s: &Service) {
 pub(super) async fn rounds(s: &Service, n: usize) -> NoteResult<()> {
     let mut last = Ok(());
     for _ in 0..n {
-        last = s.sync_round(false).await.map(|_| ());
+        last = s.sync_round(false).await.1;
     }
     last
 }

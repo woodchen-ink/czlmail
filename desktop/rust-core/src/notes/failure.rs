@@ -286,3 +286,625 @@ impl Service {
         self.lock().put("meta", "failureReset", tag)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::notes::{
+        Edit, Round,
+        testing::{
+            Device, FakeRemote, FlakyRemote, IncrementalRemote, must_create, must_read, must_sync,
+            must_update, rounds, vault_id,
+        },
+    };
+
+    fn rename(vault: &str, id: &str, revision: i64, name: &str) -> Edit {
+        Edit {
+            vault_id: vault.into(),
+            id: id.into(),
+            expected_revision: revision,
+            name: name.into(),
+            ..Edit::default()
+        }
+    }
+
+    /// 服务器拒绝的写入钉在那一条上: 库里其余的照常上传, 这条列为问题, 在有变化前不再重试。
+    #[tokio::test]
+    async fn rejected_entry_does_not_block_others() {
+        let (s, r, v) = Device::flaky().await;
+        r.knobs().reject_name = "bad.md".into();
+        let bad = must_create(&s, &v, "", "bad", "x", false);
+        let good = must_create(&s, &v, "", "good", "y", false);
+        rounds(&s, 4)
+            .await
+            .expect("a rejected entry failed the whole pass");
+        assert_eq!(
+            must_read(&s, &v, &good.id).status,
+            "synced",
+            "good note blocked"
+        );
+        let got = must_read(&s, &v, &bad.id);
+        assert!(
+            got.status == "pending"
+                && got.sync_error == FAIL_REJECTED
+                && got.sync_detail.contains("invalidProperties"),
+            "failure not recorded: {got:?}"
+        );
+        assert_eq!(
+            r.knobs().sets.get("bad.md"),
+            Some(&1),
+            "refused write retried"
+        );
+        let problems = s.problems(&v).unwrap();
+        assert!(
+            problems.len() == 1 && problems[0].id == bad.id && problems[0].kind == FAIL_REJECTED,
+            "problems: {problems:?}"
+        );
+        let vaults = s.vaults().unwrap();
+        assert!(
+            vaults[0].error.is_empty() && vaults[0].problems == 1,
+            "vault: {:?}",
+            vaults[0]
+        );
+        // 修改笔记或点重试会让它重新排队。
+        r.knobs().reject_name.clear();
+        s.retry(&v, &bad.id).unwrap();
+        let _ = rounds(&s, 2).await;
+        let got = must_read(&s, &v, &bad.id);
+        assert!(
+            got.status == "synced" && got.sync_error.is_empty(),
+            "retry did not recover: {got:?}"
+        );
+        let problems = s.problems(&v).unwrap();
+        assert!(problems.is_empty(), "stale problems: {problems:?}");
+    }
+
+    /// 响应丢失、其实没到服务器的新建, 就再发一次。
+    #[tokio::test]
+    async fn lost_create_not_applied() {
+        let (s, r, v) = Device::flaky().await;
+        // 两篇笔记的修改时间可能相同, 先推哪篇不固定: 把丢失的写入对准 "n"。
+        {
+            let mut k = r.knobs();
+            k.set_err = Some(NoteError::Uncertain);
+            k.set_err_name = "n.md".into();
+        }
+        let e = must_create(&s, &v, "", "n", "x", false);
+        let later = must_create(&s, &v, "", "later", "y", false);
+        let _ = rounds(&s, 1).await;
+        assert_eq!(
+            must_read(&s, &v, &later.id).status,
+            "synced",
+            "lost create blocked a later note"
+        );
+        let got = must_read(&s, &v, &e.id);
+        assert!(got.uncertain, "expected an unverified create: {got:?}");
+        s.retry_all().unwrap(); // 跳过退避
+        let _ = rounds(&s, 2).await;
+        let got = must_read(&s, &v, &e.id);
+        assert!(
+            got.status == "synced" && !got.uncertain && !got.remote_id.is_empty(),
+            "not recovered: {got:?}"
+        );
+        let names = r.fake.names();
+        assert_eq!(names.get("n.md"), Some(&1), "remote copies: {names:?}");
+    }
+
+    /// 生效了的新建按正文认领 (服务器换了 blob 名也一样), 之后输入的文字保留并上传, 不报冲突。
+    #[tokio::test]
+    async fn lost_create_applied() {
+        let (s, r, v) = Device::flaky().await;
+        {
+            let mut k = r.knobs();
+            k.set_err = Some(NoteError::Uncertain);
+            k.apply_lost = true;
+        }
+        let e = must_create(&s, &v, "", "n", "sent", false);
+        let _ = rounds(&s, 1).await;
+        assert!(
+            must_read(&s, &v, &e.id).uncertain,
+            "expected an unverified create"
+        );
+        must_update(&s, &v, &e.id, "typed later");
+        let _ = rounds(&s, 3).await;
+        let got = must_read(&s, &v, &e.id);
+        assert!(
+            got.status == "synced" && !got.uncertain && got.content == "typed later",
+            "not adopted: {got:?}"
+        );
+        let names = r.fake.names();
+        assert_eq!(names.get("n.md"), Some(&1), "duplicate created: {names:?}");
+    }
+
+    /// 更新也一样: 本机自己丢了响应的写入不是别人的改动。
+    #[tokio::test]
+    async fn lost_update_applied() {
+        let (s, r, v) = Device::flaky().await;
+        let e = must_create(&s, &v, "", "n", "one", false);
+        let _ = rounds(&s, 2).await;
+        let cur = must_update(&s, &v, &e.id, "two");
+        {
+            let mut k = r.knobs();
+            k.set_err = Some(NoteError::Uncertain);
+            k.apply_lost = true;
+        }
+        let _ = rounds(&s, 1).await;
+        s.update(Edit {
+            vault_id: v.clone(),
+            id: e.id.clone(),
+            expected_revision: cur.revision,
+            content: "three".into(),
+            ..Edit::default()
+        })
+        .unwrap();
+        let _ = rounds(&s, 3).await;
+        let got = must_read(&s, &v, &e.id);
+        assert!(
+            got.status == "synced" && got.content == "three",
+            "own write became {}: {got:?}",
+            got.status
+        );
+    }
+
+    /// 不会再上传的附件 (这里是远端已删) 不挡任何笔记。
+    #[tokio::test]
+    async fn stuck_attachment_does_not_block_notes() {
+        let (s, r, v) = Device::flaky().await;
+        let n = must_create(&s, &v, "", "n", "x", false);
+        let att = s
+            .add_attachment(&v, &n.id, n.revision, "a.png", b"img")
+            .unwrap();
+        let _ = rounds(&s, 4).await;
+        let a = must_read(&s, &v, &att.entry.id);
+        r.fake.destroy(&a.remote_id);
+        let _ = rounds(&s, 2).await;
+        let a = must_read(&s, &v, &att.entry.id);
+        assert_eq!(a.status, "remote_deleted", "attachment");
+        must_update(&s, &v, &n.id, "edited");
+        let (round, result) = s.sync_round(false).await;
+        assert!(
+            result.is_ok() && round.pushed == 1,
+            "round {round:?} {result:?}"
+        );
+        assert_eq!(
+            must_read(&s, &v, &n.id).status,
+            "synced",
+            "note still pending"
+        );
+    }
+
+    /// 读与写之间账号里别的文件变了, 在这一轮里重试。
+    #[tokio::test]
+    async fn state_race_is_not_a_conflict() {
+        let (s, r, v) = Device::flaky().await;
+        let e = must_create(&s, &v, "", "n", "x", false);
+        r.knobs().set_err = Some(NoteError::StateChanged);
+        rounds(&s, 1).await.unwrap();
+        let got = must_read(&s, &v, &e.id);
+        assert!(
+            got.status == "synced" && got.sync_error.is_empty(),
+            "race surfaced: {got:?}"
+        );
+        let vaults = s.vaults().unwrap();
+        assert!(
+            vaults[0].error.is_empty(),
+            "vault error {:?}",
+            vaults[0].error
+        );
+    }
+
+    /// 暂时性失败退避, 起初不进问题清单; 连续出现 (连接没了) 时结束这一轮, 不把其余的标成失败。
+    #[tokio::test]
+    async fn temporary_failure_backs_off() {
+        let (s, r, v) = Device::flaky().await;
+        let ids: Vec<String> = ["a", "b", "c"]
+            .iter()
+            .map(|name| must_create(&s, &v, "", name, "x", false).id)
+            .collect();
+        r.knobs().upload_err = Some(NoteError::Unavailable);
+        let (round, result) = s.sync_round(false).await;
+        assert_eq!(
+            result,
+            Err(NoteError::Unavailable),
+            "expected the pass to stop"
+        );
+        assert_ne!(round.retry_at, 0, "no retry scheduled");
+        let mut failed = 0;
+        for id in &ids {
+            let e = must_read(&s, &v, id);
+            if e.sync_error == FAIL_TEMPORARY {
+                failed += 1;
+                assert!(
+                    e.sync_attempts == 1 && e.sync_retry_at != 0,
+                    "backoff not recorded: {e:?}"
+                );
+            }
+        }
+        assert_eq!(
+            failed, 2,
+            "{failed} entries marked, want the two that were tried"
+        );
+        let problems = s.problems(&v).unwrap();
+        assert!(
+            problems.is_empty(),
+            "a first hiccup was reported: {problems:?}"
+        );
+        r.knobs().upload_err = None;
+        // 退避中的不动, 没试过的那条上传。
+        let _ = rounds(&s, 1).await;
+        let synced = ids
+            .iter()
+            .filter(|id| must_read(&s, &v, id).status == "synced")
+            .count();
+        assert_eq!(synced, 1, "{synced} synced before the backoff ended");
+        s.retry_all().unwrap();
+        let _ = rounds(&s, 1).await;
+        for id in &ids {
+            let e = must_read(&s, &v, id);
+            assert!(
+                e.status == "synced" && e.sync_error.is_empty(),
+                "not recovered: {e:?}"
+            );
+        }
+    }
+
+    /// 建不出来的目录下的子项默默等着, 不报问题; 没有进展的一轮不要求紧接着再跑。
+    #[tokio::test]
+    async fn children_wait_for_failed_folder() {
+        let (s, r, v) = Device::flaky().await;
+        r.knobs().reject_name = "box".into();
+        let folder = must_create(&s, &v, "", "box", "", true);
+        let child = must_create(&s, &v, &folder.id, "inside", "x", false);
+        let other = must_create(&s, &v, "", "other", "y", false);
+        let _ = rounds(&s, 2).await;
+        assert_eq!(
+            must_read(&s, &v, &other.id).status,
+            "synced",
+            "unrelated note blocked"
+        );
+        let got = must_read(&s, &v, &child.id);
+        assert!(
+            got.status == "pending" && got.sync_error.is_empty(),
+            "child: {got:?}"
+        );
+        let problems = s.problems(&v).unwrap();
+        assert!(
+            problems.len() == 1 && problems[0].id == folder.id,
+            "problems: {problems:?}"
+        );
+        let (round, result) = s.sync_round(false).await;
+        assert!(
+            result.is_ok() && !round.more && round.pushed == 0,
+            "idle pass asked for more: {round:?} {result:?}"
+        );
+    }
+
+    /// 上传之前就进回收站的笔记只留在本机; 恢复后上传。
+    #[tokio::test]
+    async fn trashed_before_upload_stays_local() {
+        let (s, r, v) = Device::flaky().await;
+        let e = must_create(&s, &v, "", "draft", "x", false);
+        s.trash(&v, &e.id, e.revision, false).unwrap();
+        let (round, result) = s.sync_round(false).await;
+        assert!(
+            result.is_ok() && round.pushed == 0 && !round.more,
+            "round {round:?} {result:?}"
+        );
+        let names = r.fake.names();
+        assert_eq!(names.len(), 1, "something was uploaded: {names:?}");
+        let trash = s.list(&v, "", "", true).unwrap();
+        assert_eq!(trash.len(), 1, "local trash: {trash:?}");
+        let cur = must_read(&s, &v, &e.id);
+        s.trash(&v, &e.id, cur.revision, true).unwrap();
+        let _ = rounds(&s, 1).await;
+        assert_eq!(must_read(&s, &v, &e.id).status, "synced", "restored note");
+    }
+
+    /// 内容没变的改名或进回收站不重新上传正文。
+    #[tokio::test]
+    async fn rename_keeps_remote_blob() {
+        let (s, r, v) = Device::flaky().await;
+        let e = must_create(&s, &v, "", "n", "body", false);
+        let _ = rounds(&s, 1).await;
+        let uploads = r.knobs().uploads;
+        let cur = must_read(&s, &v, &e.id);
+        let blob = cur
+            .base
+            .as_ref()
+            .map(|b| b.blob_id.clone())
+            .unwrap_or_default();
+        s.move_entry(rename(&v, &e.id, cur.revision, "renamed.md"))
+            .unwrap();
+        let _ = rounds(&s, 1).await;
+        let cur = must_read(&s, &v, &e.id);
+        assert!(
+            cur.status == "synced"
+                && r.knobs().uploads == uploads
+                && cur.base.as_ref().is_some_and(|b| b.blob_id == blob),
+            "rename re-uploaded: uploads {uploads}->{}, {:?}",
+            r.knobs().uploads,
+            cur.base
+        );
+        s.trash(&v, &e.id, cur.revision, false).unwrap();
+        let _ = rounds(&s, 2).await;
+        assert_eq!(r.knobs().uploads, uploads, "trash re-uploaded the text");
+        let names = r.fake.names();
+        assert_eq!(
+            names.get(&format!("{}--renamed.md", e.id)),
+            Some(&1),
+            "not in remote trash: {names:?}"
+        );
+    }
+
+    /// 一个下载不下来的远端文件被报出来; 其余的照样到达。
+    #[tokio::test]
+    async fn pull_failure_is_isolated() {
+        let r = FlakyRemote::new(FakeRemote::new());
+        let a = Device::bound(r.fake.clone()).await;
+        let av = vault_id(&a);
+        must_create(&a, &av, "", "broken", "cannot fetch", false);
+        must_create(&a, &av, "", "fine", "ok", false);
+        must_sync(&a).await;
+        let b = Device::bound(r.fake.clone()).await;
+        b.set_remote(Some(r.clone()));
+        let bv = vault_id(&b);
+        r.knobs().download_fail = "cannot fetch".into();
+        rounds(&b, 1)
+            .await
+            .expect("one bad download failed the pass");
+        let list = b.list(&bv, "", "", false).unwrap();
+        assert!(
+            list.len() == 1 && list[0].name == "fine.md",
+            "pulled: {list:?}"
+        );
+        b.retry_all().unwrap();
+        let _ = rounds(&b, 1).await;
+        r.knobs().download_fail.clear();
+        b.retry_all().unwrap();
+        let _ = rounds(&b, 1).await;
+        let list = b.list(&bv, "", "", false).unwrap();
+        assert_eq!(list.len(), 2, "after recovery: {list:?}");
+        let problems = b.problems(&bv).unwrap();
+        assert!(problems.is_empty(), "stale problems: {problems:?}");
+    }
+
+    /// 打在被拉取替换掉的版本上的文字变成两边都在的冲突。
+    #[tokio::test]
+    async fn stash_turns_stale_input_into_conflict() {
+        let r = FakeRemote::new();
+        let a = Device::bound(r.clone()).await;
+        let b = Device::bound(r.clone()).await;
+        let (av, bv) = (vault_id(&a), vault_id(&b));
+        let note = must_create(&a, &av, "", "n", "first", false);
+        must_sync(&a).await;
+        must_sync(&b).await;
+        let list = b.list(&bv, "", "", false).unwrap();
+        let stale = must_read(&b, &bv, &list[0].id);
+        must_update(&a, &av, &note.id, "from A");
+        must_sync(&a).await;
+        must_sync(&b).await;
+        let typed = Edit {
+            vault_id: bv.clone(),
+            id: stale.id.clone(),
+            expected_revision: stale.revision,
+            content: "typed on B".into(),
+            ..Edit::default()
+        };
+        assert_eq!(
+            b.update(typed.clone()),
+            Err(NoteError::Revision),
+            "stale save"
+        );
+        let got = b.stash(typed).unwrap();
+        assert!(
+            got.status == "conflict"
+                && got.content == "typed on B"
+                && got.remote_content == "from A",
+            "stash: {got:?}"
+        );
+        must_sync(&b).await;
+        let got = must_read(&b, &bv, &stale.id);
+        assert!(
+            got.status == "conflict" && got.content == "typed on B",
+            "sync disturbed the conflict: {got:?}"
+        );
+        let d = b.compare(&bv, &stale.id).await.unwrap();
+        b.resolve(&bv, &stale.id, got.revision, &d.remote_version, "local", "")
+            .await
+            .unwrap();
+        must_sync(&b).await;
+        must_sync(&a).await;
+        let an = must_read(&a, &av, &note.id);
+        assert_eq!(an.content, "typed on B", "resolution did not reach A");
+    }
+
+    /// 有 Changes 时账号只整表列一次; 之后只问变了什么, 别的设备的改动照样到达。
+    #[tokio::test]
+    async fn incremental_rounds() {
+        let base = FlakyRemote::new(FakeRemote::new());
+        let a = Device::bound(base.fake.clone()).await;
+        let av = vault_id(&a);
+        let b = Device::bound(base.fake.clone()).await;
+        b.set_remote(Some(Arc::new(IncrementalRemote(base.clone()))));
+        let bv = vault_id(&b);
+        let note = must_create(&a, &av, "", "n", "one", false);
+        must_sync(&a).await;
+        let _ = rounds(&b, 3).await;
+        assert_eq!(base.knobs().snapshots, 1, "full listings, want 1");
+        let list = b.list(&bv, "", "", false).unwrap();
+        assert_eq!(list.len(), 1, "initial pull: {list:?}");
+        must_update(&a, &av, &note.id, "two");
+        must_create(&a, &av, "", "second", "new", false);
+        must_sync(&a).await;
+        let _ = rounds(&b, 1).await;
+        assert_eq!(
+            must_read(&b, &bv, &list[0].id).content,
+            "two",
+            "update not pulled"
+        );
+        let now = b.list(&bv, "", "", false).unwrap();
+        assert_eq!(now.len(), 2, "new note not pulled: {now:?}");
+        // 本地的改动上传, 远端的删除也能发现, 仍不整表列出。
+        let mine = must_create(&b, &bv, "", "mine", "b", false);
+        let _ = rounds(&b, 1).await;
+        assert_eq!(must_read(&b, &bv, &mine.id).status, "synced", "upload");
+        let an = must_read(&a, &av, &note.id);
+        base.fake.destroy(&an.remote_id);
+        let _ = rounds(&b, 1).await;
+        let got = must_read(&b, &bv, &list[0].id);
+        assert!(got.deleted, "remote deletion missed: {got:?}");
+        assert_eq!(
+            base.knobs().snapshots,
+            1,
+            "full listings after incremental passes"
+        );
+    }
+
+    /// 按真实传输层的形态 (Inspect + 增量视图) 进回收站: 回收站目录按需新建, 条目在同一轮里放进去。
+    #[tokio::test]
+    async fn trash_with_inspector() {
+        let base = FlakyRemote::new(FakeRemote::new());
+        let s = Device::bound(base.fake.clone()).await;
+        s.set_remote(Some(Arc::new(IncrementalRemote(base.clone()))));
+        let v = vault_id(&s);
+        let e = must_create(&s, &v, "", "gone", "x", false);
+        let _ = rounds(&s, 1).await;
+        let cur = must_read(&s, &v, &e.id);
+        s.trash(&v, &e.id, cur.revision, false).unwrap();
+        rounds(&s, 1).await.unwrap();
+        let got = must_read(&s, &v, &e.id);
+        assert!(
+            got.status == "synced" && got.sync_error.is_empty(),
+            "trash not uploaded: {got:?}"
+        );
+        let names = base.fake.names();
+        assert!(
+            names.get(".czl-trash") == Some(&1)
+                && names.get(&format!("{}--gone.md", e.id)) == Some(&1),
+            "remote: {names:?}"
+        );
+        let _ = rounds(&s, 2).await;
+        let got = must_read(&s, &v, &e.id);
+        assert!(
+            got.deleted && got.status == "synced",
+            "later passes disturbed it: {got:?}"
+        );
+    }
+
+    /// 上传前就进回收站的笔记不能吞掉同名的活着的远端笔记: 远端那篇作为独立的条目到达, 名字还能再用。
+    #[tokio::test]
+    async fn local_trash_does_not_pair_with_remote() {
+        let r = FakeRemote::new();
+        let a = Device::bound(r.clone()).await;
+        let b = Device::bound(r.clone()).await;
+        let (av, bv) = (vault_id(&a), vault_id(&b));
+        let mine = must_create(&b, &bv, "", "day", "B draft", false);
+        b.trash(&bv, &mine.id, mine.revision, false).unwrap();
+        must_create(&a, &av, "", "day", "from A", false);
+        must_sync(&a).await;
+        must_sync(&b).await;
+        let list = b.list(&bv, "", "", false).unwrap();
+        assert!(
+            list.len() == 1 && list[0].id != mine.id && list[0].status == "synced",
+            "remote note hidden: {list:?}"
+        );
+        assert_eq!(must_read(&b, &bv, &list[0].id).content, "from A");
+        let got = must_read(&b, &bv, &mine.id);
+        assert!(
+            got.status != "conflict" && got.remote_id.is_empty() && got.content == "B draft",
+            "trashed draft was paired: {got:?}"
+        );
+        let problems = b.problems(&bv).unwrap();
+        assert!(problems.is_empty(), "problems: {problems:?}");
+    }
+
+    /// 下载失败的文件随后在远端被删: 忘掉它, 不留幽灵问题, 也不留过去的重试期限让调度器空转。
+    #[tokio::test]
+    async fn stale_pull_failure_is_dropped() {
+        let r = FlakyRemote::new(FakeRemote::new());
+        let a = Device::bound(r.fake.clone()).await;
+        let av = vault_id(&a);
+        let broken = must_create(&a, &av, "", "broken", "cannot fetch", false);
+        must_sync(&a).await;
+        let b = Device::bound(r.fake.clone()).await;
+        b.set_remote(Some(r.clone()));
+        r.knobs().download_fail = "cannot fetch".into();
+        let _ = rounds(&b, 1).await;
+        r.fake.destroy(&must_read(&a, &av, &broken.id).remote_id);
+        let (round, result) = b.sync_round(false).await;
+        assert!(
+            result.is_ok() && round.retry_at == 0,
+            "stale failure still schedules retries: {round:?} {result:?}"
+        );
+        let left = b.lock().remote_fail.len();
+        assert_eq!(left, 0, "stale failures kept");
+    }
+
+    /// 新笔记用了一个改名卡住的条目还占着的名字: 报出来, 不默默等; 库里其余的照常走。
+    #[tokio::test]
+    async fn name_held_by_stuck_entry_is_reported() {
+        let (s, r, v) = Device::flaky().await;
+        let old = must_create(&s, &v, "", "foo", "old", false);
+        let _ = rounds(&s, 1).await;
+        let cur = must_read(&s, &v, &old.id);
+        s.move_entry(rename(&v, &old.id, cur.revision, "bar.md"))
+            .unwrap();
+        r.knobs().reject_name = "bar.md".into();
+        let fresh = must_create(&s, &v, "", "foo", "new", false);
+        let other = must_create(&s, &v, "", "other", "x", false);
+        let _ = rounds(&s, 3).await;
+        assert_eq!(
+            must_read(&s, &v, &other.id).status,
+            "synced",
+            "unrelated note blocked"
+        );
+        let problems = s.problems(&v).unwrap();
+        let ids: Vec<&str> = problems.iter().map(|p| p.id.as_str()).collect();
+        assert!(
+            ids.contains(&old.id.as_str())
+                && ids.contains(&fresh.id.as_str())
+                && problems.len() == 2,
+            "problems: {problems:?}"
+        );
+        // 改名一旦传上去, 新笔记跟着上传。
+        r.knobs().reject_name.clear();
+        s.sync_now().await.unwrap();
+        let got = must_read(&s, &v, &fresh.id);
+        assert_eq!(got.status, "synced", "new note still pending: {got:?}");
+        let names = r.fake.names();
+        assert!(
+            names.get("foo.md") == Some(&1) && names.get("bar.md") == Some(&1),
+            "remote: {names:?}"
+        );
+    }
+
+    /// 手动同步重试失败的, 并把超过一轮的批量一直传完。
+    #[tokio::test]
+    async fn sync_now_finishes_the_queue() {
+        let (s, _r, v) = Device::flaky().await;
+        for i in 0..30 {
+            must_create(&s, &v, "", &format!("n{i:02}"), "x", false);
+        }
+        s.sync_now().await.unwrap();
+        for e in s.list(&v, "", "", false).unwrap() {
+            assert_eq!(e.status, "synced", "{} left {}", e.name, e.status);
+        }
+        // 后台一轮在导入之后也接着跑, 不等一分钟。
+        for i in 0..20 {
+            must_create(&s, &v, "", &format!("m{i:02}"), "x", false);
+        }
+        let (round, result) = s.sync_round(false).await;
+        assert!(
+            result.is_ok()
+                && round
+                    == Round {
+                        pushed: 12,
+                        more: true,
+                        retry_at: round.retry_at
+                    },
+            "round {round:?} {result:?}"
+        );
+    }
+}

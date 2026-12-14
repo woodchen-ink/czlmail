@@ -120,7 +120,7 @@ fn own_write(e: &Entry, n: &Node, is_text: bool, content: &str) -> bool {
 impl Service {
     /// 跑一轮, 已有一轮在跑时不跑。
     pub async fn sync(&self) -> NoteResult<()> {
-        self.sync_round(false).await.map(|_| ())
+        self.sync_round(false).await.1
     }
 
     /// 手动同步: 等正在跑的那一轮结束, 忘掉失败记录全部再试, 一直跑到没有进展。
@@ -129,39 +129,43 @@ impl Service {
         // 等那一轮结束后再清, 否则它刚记下的会漏掉。
         self.retry_all()?;
         for _ in 0..20 {
-            let round = self.sync_locked(&mut views).await?;
-            if round.pushed == 0 {
-                return Ok(());
+            let (round, result) = self.sync_locked(&mut views).await;
+            if result.is_err() || round.pushed == 0 {
+                return result;
             }
         }
         Ok(())
     }
 
     /// 先核对远端变化, 再上传排队的本地改动。`wait` 时先等正在跑的那一轮。
-    pub async fn sync_round(&self, wait: bool) -> NoteResult<Round> {
+    /// 出错时也返回这一轮的小结: 调度器照样按 `retry_at` 安排下一次。
+    pub async fn sync_round(&self, wait: bool) -> (Round, NoteResult<()>) {
         let mut views = if wait {
             self.sync.lock().await
         } else {
             match self.sync.try_lock() {
                 Ok(views) => views,
-                Err(_) => return Ok(Round::default()),
+                Err(_) => return (Round::default(), Ok(())),
             }
         };
         self.sync_locked(&mut views).await
     }
 
     /// 一轮; 调用方持有同步锁。
-    async fn sync_locked(&self, views: &mut HashMap<String, RemoteView>) -> NoteResult<Round> {
+    async fn sync_locked(
+        &self,
+        views: &mut HashMap<String, RemoteView>,
+    ) -> (Round, NoteResult<()>) {
         let (enabled, remote, vaults) = {
             let g = self.lock();
             let vaults: Vec<Vault> = g.vaults.values().cloned().collect();
             (g.config.enabled, g.remote.clone(), vaults)
         };
         if !enabled {
-            return Err(NoteError::Disabled);
+            return (Round::default(), Err(NoteError::Disabled));
         }
         let Some(r) = remote else {
-            return Err(NoteError::Unavailable);
+            return (Round::default(), Err(NoteError::Unavailable));
         };
         let mut total = Round::default();
         let mut first: Option<NoteError> = None;
@@ -201,8 +205,8 @@ impl Service {
             }
         }
         match first {
-            Some(err) => Err(err),
-            None => Ok(total),
+            Some(err) => (total, Err(err)),
+            None => (total, Ok(())),
         }
     }
 
