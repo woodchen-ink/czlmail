@@ -12,6 +12,7 @@
 /desktop/frontend/.next/
 /desktop/frontend/node_modules/
 /desktop/frontend/public/pdfjs/
+/desktop/frontend/public/csp-srcdoc.json
 
 # 本地数据与凭据
 *.db

@@ -1,12 +1,36 @@
 //! 桌面壳: 把内核装进 Tauri。只做组装, 业务都在 `czlmail-core`。
+//!
+//! - `bridge`: 界面调用内核与后端事件 (Wails 绑定的兼容层, 脚本在 boot.js)
+//! - `window` / `window_state`: 主窗口、关闭只隐藏、位置大小的保存与还原
+//! - `tray`: 托盘 / 菜单栏图标
+//! - `instance`: 启动参数、单实例、系统转来的链接与文件
+//! - `scheme`: 界面与本地路径所在的自定义协议
+//! - `drop`: 系统拖入的文件
+//! - `watchdog`: 主页面看门狗
+//! - `host`: 壳的共享状态与提供给内核的宿主能力
 
 mod bridge;
+mod drop;
+mod host;
+mod instance;
 mod logging;
+mod scheme;
+mod tray;
+mod unwired;
+mod watchdog;
+mod window;
+mod window_state;
 
 use std::sync::Arc;
 
-use czlmail_core::{App, AppOptions};
-use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+use czlmail_core::{App, AppOptions, local_http::LocalHttp, shell::ShellHooks};
+use tauri::{AppHandle, Manager, RunEvent, WindowEvent, Wry};
+
+use crate::{
+    host::{Shell, ShellParts},
+    watchdog::Watchdog,
+    window_state::WindowMemory,
+};
 
 /// 构建时由发版脚本注入 (git tag), 本地构建为 `dev`。
 const VERSION: &str = match option_env!("CZLMAIL_VERSION") {
@@ -15,33 +39,140 @@ const VERSION: &str = match option_env!("CZLMAIL_VERSION") {
 };
 
 pub fn run() {
+    logging::mark_process_start();
     logging::init();
-    let outcome = tauri::Builder::default()
+    if let Err(err) = run_app() {
+        tracing::error!(%err, "tauri runtime exited with an error");
+        std::process::exit(1);
+    }
+}
+
+fn run_app() -> tauri::Result<()> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let start_hidden = instance::start_hidden(&args);
+    let mut context = tauri::generate_context!();
+    // 单实例锁的标识跟随实例名 (`CZLMAIL_INSTANCE`): 开发实例可与正式版同时运行。
+    context.config_mut().identifier = czlmail_core::paths::instance_id();
+    tracing::info!(version = VERSION, instance = ?czlmail_core::paths::instance_name(), "starting");
+
+    let app = tauri::Builder::default()
+        // 必须最先注册: 已有实例时在这里把参数转过去后直接退出。
+        .plugin(tauri_plugin_single_instance::init(
+            instance::on_second_instance,
+        ))
+        .register_asynchronous_uri_scheme_protocol(window::SCHEME, scheme::handle)
         .invoke_handler(tauri::generate_handler![
             bridge::czl_call,
             bridge::czl_window,
-            bridge::czl_open_url
+            bridge::czl_open_url,
+            drop::czl_drop_file
         ])
-        .setup(|app| {
-            let data_dir = czlmail_core::paths::data_dir()?;
-            let core = App::new(AppOptions {
-                data_dir,
-                version: VERSION.to_owned(),
-                events: Arc::new(bridge::WebviewEvents::new(app.handle().clone())),
-            });
-            app.manage(core);
-            // 窗口在这里建而不写进配置: 绑定脚本要赶在页面脚本之前注入。
-            WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
-                .title("CZL Mail")
-                .inner_size(1280.0, 820.0)
-                .min_inner_size(380.0, 480.0)
-                .initialization_script(bridge::BOOT_SCRIPT)
-                .build()?;
+        .on_window_event(on_window_event)
+        .setup(move |app| {
+            setup(app.handle(), start_hidden, args)?;
             Ok(())
         })
-        .run(tauri::generate_context!());
-    if let Err(err) = outcome {
-        tracing::error!(%err, "tauri runtime exited with an error");
-        std::process::exit(1);
+        .build(context)?;
+    app.run(on_run_event);
+    Ok(())
+}
+
+fn setup(
+    handle: &AppHandle<Wry>,
+    start_hidden: bool,
+    args: Vec<String>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let data_dir = czlmail_core::paths::data_dir()?;
+    let core = App::new(AppOptions {
+        data_dir: data_dir.clone(),
+        version: VERSION.to_owned(),
+        events: Arc::new(bridge::WebviewEvents::new(handle.clone())),
+    });
+    handle.manage(core);
+
+    // 待接线: 内核实现 LocalHttp / ShellHooks 之后换成它 (见 unwired.rs)。
+    let unwired = Arc::new(unwired::Unwired);
+    let hooks: Arc<dyn ShellHooks> = unwired.clone();
+    let local: Arc<dyn LocalHttp> = unwired;
+
+    let memory = Arc::new(WindowMemory::load(Some(&data_dir)));
+    let reload_handle = handle.clone();
+    let drop_root = drop::root(&handle.path().cache_dir()?);
+    let shell = Shell::new(
+        handle.clone(),
+        ShellParts {
+            memory: Arc::clone(&memory),
+            watchdog: Watchdog::new(move || window::reload(&reload_handle)),
+            hooks,
+            local,
+            drop_root: drop_root.clone(),
+            start_hidden,
+        },
+    );
+    handle.manage(shell.clone());
+    std::thread::spawn(move || drop::clean_old(&drop_root));
+
+    if window::HIDE_ON_CLOSE {
+        shell.tray().install(handle)?;
+    }
+    window::build(handle, &memory)?;
+    memory.track(handle.clone());
+
+    // 从 mailto 链接、.eml / .ics 文件启动: 交给内核排进打开请求队列 (界面加载后取走)。
+    let launch: Vec<String> = args
+        .into_iter()
+        .filter(|arg| arg != instance::BACKGROUND_FLAG)
+        .collect();
+    if !launch.is_empty() {
+        shell.hooks().handle_args(&launch);
+    }
+    tracing::info!(since_start = ?logging::since_start(), start_hidden, "startup done");
+    Ok(())
+}
+
+fn on_window_event(window: &tauri::Window<Wry>, event: &WindowEvent) {
+    if window.label() != window::LABEL {
+        return;
+    }
+    if let WindowEvent::CloseRequested { api, .. } = event {
+        let shell = window.state::<Shell>();
+        if let Some(main) = window.get_webview_window(window::LABEL) {
+            shell.window_memory().save(&main);
+        }
+        // 关闭窗口时缩到托盘 (macOS 为菜单栏) 继续收信; 真正退出走托盘菜单 (macOS 另有 ⌘Q)。
+        if window::HIDE_ON_CLOSE {
+            api.prevent_close();
+            let _ = window.hide();
+        }
+    }
+}
+
+fn on_run_event(app: &AppHandle<Wry>, event: RunEvent) {
+    match event {
+        RunEvent::ExitRequested { .. } => {
+            // 退出前最后保存一次窗口状态。
+            if let Some(window) = app.get_webview_window(window::LABEL) {
+                app.state::<Shell>().window_memory().save(&window);
+            }
+        }
+        #[cfg(target_os = "macos")]
+        RunEvent::Reopen {
+            has_visible_windows,
+            ..
+        } => {
+            // 窗口隐藏后点 Dock 图标找回来。
+            if !has_visible_windows {
+                window::show(app);
+            }
+        }
+        #[cfg(target_os = "macos")]
+        RunEvent::Opened { urls } => {
+            // macOS 不经命令行传链接与文件, 而是发 Apple 事件给已运行 (或刚启动) 的实例。
+            let args = instance::opened_args(&urls);
+            if !app.state::<Shell>().hooks().handle_args(&args) {
+                window::show(app);
+            }
+        }
+        _ => {}
     }
 }
