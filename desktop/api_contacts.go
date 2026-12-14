@@ -43,6 +43,16 @@ func (a *App) ListContacts(accountID, bookID, query string) ([]store.ContactSumm
 	return st.Contacts(a.ctx, accountID, bookID, query, maxContacts)
 }
 
+// ContactsWithEmail 列出有这个邮箱地址的联系人 (不含只在信任发件人通讯录里的卡片),
+// 供邮件里点开发件人、收件人时判断是「添加到通讯录」还是「编辑联系人」。
+func (a *App) ContactsWithEmail(address string) ([]store.ContactSummary, error) {
+	st, err := a.currentStore()
+	if err != nil {
+		return nil, err
+	}
+	return st.ContactsWithEmail(a.ctx, address)
+}
+
 // SearchRecipients 为写信的收件人输入框提供补全: 先通讯录, 再最近往来的地址, 按地址去重。
 func (a *App) SearchRecipients(query string) ([]store.Recipient, error) {
 	st, err := a.currentStore()

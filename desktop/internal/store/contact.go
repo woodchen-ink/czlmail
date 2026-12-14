@@ -183,8 +183,37 @@ func (s *Store) Contacts(ctx context.Context, accountID, bookID, query string, l
 	if err != nil {
 		return nil, wrap(CodeQuery, "list contacts", err)
 	}
-	defer rows.Close()
+	return scanContactSummaries(rows)
+}
 
+// ContactsWithEmail 列出有这个邮箱地址的联系人 (任一邮箱相同, 不分大小写)。
+//
+// 只在信任发件人通讯录里的卡片不算: 那是放行远程图片时自动记下的地址, 不是联系人;
+// 邮件里点开地址问「这个人在不在通讯录」时, 不该把它当成已有的联系人去编辑。
+func (s *Store) ContactsWithEmail(ctx context.Context, address string) ([]ContactSummary, error) {
+	addr := NormalizeAddress(address)
+	if addr == "" {
+		return nil, nil
+	}
+	rows, err := s.rd.QueryContext(ctx, `
+		SELECT account_id, id, address_book_ids, display_name, organization, emails_json, phones_json,
+		       kind, keywords_json, has_photo
+		FROM contacts c
+		WHERE EXISTS (SELECT 1 FROM json_each(c.emails_json) e
+		              WHERE LOWER(TRIM(json_extract(e.value, '$.email'))) = ?)
+		  AND (json_array_length(c.address_book_ids) = 0 OR EXISTS (
+		        SELECT 1 FROM json_each(c.address_book_ids) j
+		        LEFT JOIN address_books b ON b.account_id = c.account_id AND b.id = j.value
+		        WHERE b.name IS NULL OR b.name != ?))
+		ORDER BY sort_name`, addr, TrustedSendersBook)
+	if err != nil {
+		return nil, wrap(CodeQuery, "contacts with email", err)
+	}
+	return scanContactSummaries(rows)
+}
+
+func scanContactSummaries(rows *sql.Rows) ([]ContactSummary, error) {
+	defer rows.Close()
 	var out []ContactSummary
 	for rows.Next() {
 		var c ContactSummary
