@@ -4,6 +4,7 @@
 use crate::native_calendar_clock::{is_task,occurrences};
 use rusqlite::{Connection,OptionalExtension,params,params_from_iter,types::Value as Sql};
 use serde_json::{Value,json};
+use std::sync::{Arc,atomic::{AtomicBool,Ordering}};
 
 const MAX_CONTACTS:i64=5000;
 const MAX_FILES:i64=20_000;
@@ -18,7 +19,7 @@ pub enum Read {
     Files{account:String,parent:String},
     File{account:String,id:String},
     FindFiles{account:String,query:String},
-    Path{account:String,node:String},
+    Path{account:String,node:String}, Favorites,
 }
 pub fn project(db:&Connection,query:Read)->rusqlite::Result<Value> {
     match query {
@@ -33,6 +34,7 @@ pub fn project(db:&Connection,query:Read)->rusqlite::Result<Value> {
         Read::File{account,id}=>files(db,&account,"",Some(&id),None),
         Read::FindFiles{account,query}=>files(db,&account,"",None,Some(&query)),
         Read::Path{account,node}=>path(db,&account,&node),
+        Read::Favorites=>favorites(db),
     }
 }
 fn as_null_if_empty(rows:Vec<Value>)->Value {if rows.is_empty(){Value::Null}else{Value::Array(rows)}}
@@ -111,14 +113,21 @@ fn tasks(db:&Connection)->rusqlite::Result<Value> {
         WHERE raw_json LIKE '%\"due\"%' OR raw_json LIKE '%\"progress\"%' OR raw_json LIKE '%\"Task\"%'")?;
     let mut rows=stmt.query([])?;
     let mut tasks=vec![];
+    let now=chrono::Utc::now();
     while let Some(row)=rows.next()? {
-        let mut task=decode_column(row,1)?;
+        let task=decode_column(row,1)?;
         if is_task(&task) {
-            task["accountId"]=json!(row.get::<_,String>(0)?);
-            tasks.push(task);
+            let account=row.get::<_,String>(0)?;
+            tasks.push(crate::native_calendar_clock::task_item(&account,&task,now));
             if tasks.len()>MAX_CONTACTS as usize {return Err(rusqlite::Error::InvalidQuery);}
         }
     }
+    tasks.sort_by(|a,b|{
+        let a_due=a["due"].as_str().unwrap_or("");
+        let b_due=b["due"].as_str().unwrap_or("");
+        a["completed"].as_bool().cmp(&b["completed"].as_bool())
+            .then_with(||a_due.is_empty().cmp(&b_due.is_empty())).then_with(||a_due.cmp(b_due))
+    });
     Ok(as_null_if_empty(tasks))
 }
 fn files(db:&Connection,account:&str,parent:&str,id:Option<&str>,keyword:Option<&str>)->rusqlite::Result<Value> {
@@ -156,4 +165,38 @@ fn path(db:&Connection,account:&str,id:&str)->rusqlite::Result<Value> {
     }
     ancestors.reverse();
     Ok(as_null_if_empty(ancestors))
+}
+
+fn favorite_keys(db:&Connection)->rusqlite::Result<Vec<String>> {
+    let value:Option<String>=db.query_row("SELECT value FROM app_settings WHERE key='fileFavorites'",
+        [],|row|row.get(0)).optional()?;
+    let list=value.and_then(|json|serde_json::from_str::<Option<Vec<String>>>(&json).ok().flatten()).unwrap_or_default();
+    if list.len()>20_000{return Err(rusqlite::Error::InvalidQuery);}
+    Ok(list)
+}
+fn favorites(db:&Connection)->rusqlite::Result<Value> {
+    let mut out=Vec::new();
+    for k in favorite_keys(db)? {
+        let Some((account,id))=k.split_once('/') else{continue;};
+        let found=files(db,account,"",Some(id),None)?;
+        if !found.is_null(){out.push(found);}
+    }
+    Ok(as_null_if_empty(out))
+}
+pub fn set_favorite(db:&mut Connection,account:&str,id:&str,flag:bool,time:i64,owner:Arc<AtomicBool>)->rusqlite::Result<()> {
+    if account.is_empty()||account.contains('/')||!czlmail_core::mail_store::jmap_id(id)||
+        !owner.load(Ordering::Acquire){return Err(rusqlite::Error::InvalidQuery);}
+    let tx=db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let key=format!("{account}/{id}");
+    let mut keys=favorite_keys(&tx)?;
+    keys.retain(|prior|prior!=&key);
+    if flag {
+        if files(&tx,account,"",Some(id),None)?.is_null(){return Err(rusqlite::Error::QueryReturnedNoRows);}
+        keys.push(key);
+    }
+    let value=if keys.is_empty(){Value::Null.to_string()}else{json!(keys).to_string()};
+    tx.execute("INSERT INTO app_settings(key,value,updated_at) VALUES('fileFavorites',?1,?2)
+        ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at",params![value,time])?;
+    if !owner.load(Ordering::Acquire){return Err(rusqlite::Error::InvalidQuery);}
+    tx.commit()
 }

@@ -3,7 +3,7 @@
 //! one-document top-frame lease before reading or mutating anything.
 use crate::{legacy_client::{LegacyRead,MutationRun},
     native_mail_worker::{MailEvent,MessageChange,NativeMailWorker,Task,TaskOutput},
-    native_pim_read::Read as PimRead};
+    native_pim_read::Read as PimRead,original_pim_edits::Action as PimEdit,native_notes::Action as Notes};
 use czlmail_core::mail_mutation::Placement;
 use serde::de::DeserializeOwned;
 use std::{collections::BTreeMap,sync::{Arc,atomic::AtomicBool}};
@@ -12,9 +12,9 @@ use serde_json::{Value,json};
 const MAX_REQUEST:usize=4<<20;
 const MAX_ARGUMENTS:usize=12;
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-pub enum BridgeError { Frame, Lease, Method, Args, Oversize, Owner, Unavailable, NoTrashMailbox, WriteUnconfirmed }
+pub enum BridgeError { Frame, Lease, Method, Args, Oversize, Owner, Unavailable, NoTrashMailbox, Note(crate::native_notes::Error), WriteUnconfirmed }
 
-pub enum CallClass { Read, MailMutation, Compose, Event }
+pub enum CallClass { Read, MailMutation, Compose, PimEdit, Notes, Event }
 pub struct OriginalCommand {
     pub task:Task,
     kind:ResultKind,
@@ -53,6 +53,9 @@ impl OriginalCommand {
         if a.len()>MAX_ARGUMENTS{return Err(BridgeError::Args);}
         let read=|task| Ok(Self{task,kind:ResultKind::Json,class:CallClass::Read});
         let write=|task| Ok(Self{task,kind:ResultKind::Void,class:CallClass::MailMutation});
+        let pim=|account,action| Ok(Self{task:Task::OriginalPimEdit{account,action},
+            kind:ResultKind::Json,class:CallClass::PimEdit});
+        let notes=|action| Ok(Self{task:Task::Notes(action),kind:ResultKind::Json,class:CallClass::Notes});
         match method {
             "GetSessionStatus"=>{count(&a,0)?;read(Task::Read(LegacyRead::GetSessionStatus([])))}
             "ListSignIns"=>{count(&a,0)?;read(Task::Read(LegacyRead::ListSignIns([])))}
@@ -124,9 +127,63 @@ impl OriginalCommand {
             "ListContacts"=>{count(&a,3)?;read(Task::PimRead(PimRead::Contacts{
                 account:account(&a,0)?,book:id(&a,1)?,query:string(&a,2,4096)?}))}
             "GetContact"=>{count(&a,2)?;read(Task::PimRead(PimRead::Contact{account:account(&a,0)?,id:id(&a,1)?}))}
+            "SaveCalendar"=>{count(&a,4)?;pim(account(&a,0)?,PimEdit::SaveCalendar{
+                id:id(&a,1)?,name:string(&a,2,1024)?,color:string(&a,3,128)?})}
+            "SetCalendarVisible"=>{count(&a,3)?;pim(account(&a,0)?,PimEdit::CalendarVisible{
+                id:id(&a,1)?,visible:argument(&a,2)?})}
+            "SaveAddressBook"=>{count(&a,3)?;pim(account(&a,0)?,PimEdit::SaveBook{id:id(&a,1)?,name:string(&a,2,1024)?})}
+            "SaveContact"=>{
+                count(&a,1)?;
+                let form:Value=argument(&a,0)?;
+                let id=form["accountId"].as_str().filter(|a|a.len()<=256&&!a.contains('\0'))
+                    .ok_or(BridgeError::Args)?.to_owned();
+                pim(id,PimEdit::SaveContact(form))
+            }
+            "MoveContacts"=>{count(&a,3)?;pim(account(&a,0)?,PimEdit::MoveContacts{ids:ids(&a,1)?,book:id(&a,2)?})}
+            "CreateFolder"=>{count(&a,3)?;pim(account(&a,0)?,PimEdit::CreateFolder{parent:id(&a,1)?,name:string(&a,2,1024)?})}
+            "RenameFile"=>{count(&a,3)?;pim(account(&a,0)?,PimEdit::RenameFile{id:id(&a,1)?,name:string(&a,2,1024)?})}
+            "MoveFiles"=>{count(&a,3)?;pim(account(&a,0)?,PimEdit::MoveFiles{ids:ids(&a,1)?,parent:id(&a,2)?})}
+            "SaveEvent"=>{
+                count(&a,1)?;
+                let form:crate::original_pim_edits::EventForm=argument(&a,0)?;
+                pim(form.account_id.clone(),PimEdit::SaveEvent(form))
+            }
+            "ListTasks"=>{count(&a,0)?;read(Task::PimRead(PimRead::Tasks))}
+            "SaveTask"=>{
+                count(&a,1)?;
+                let form:crate::original_pim_edits::TaskForm=argument(&a,0)?;
+                pim(form.account_id.clone(),PimEdit::SaveTask(form))
+            }
+            "SetTaskProgress"|"SetTaskCompleted"=>{
+                count(&a,3)?;
+                let progress=if method=="SetTaskCompleted" {(if argument::<bool>(&a,2)?{"completed"}else{"needs-action"}).to_owned()}
+                    else{string(&a,2,32)?};
+                pim(account(&a,0)?,PimEdit::TaskProgress{id:id(&a,1)?,progress})
+            }
+            "MoveEvent"=>{count(&a,4)?;pim(account(&a,0)?,PimEdit::MoveEvent{
+                id:id(&a,1)?,recurrence:string(&a,2,64)?,start:string(&a,3,64)?})}
+            "FileFavorites"=>{count(&a,0)?;read(Task::PimRead(PimRead::Favorites))}
+            "SetFileFavorite"=>{
+                count(&a,3)?;
+                Ok(Self{task:Task::FavoriteFile{account:account(&a,0)?,id:id(&a,1)?,flag:argument(&a,2)?},
+                    kind:ResultKind::Json,class:CallClass::PimEdit})
+            }
             "ListFiles"=>{count(&a,2)?;read(Task::PimRead(PimRead::Files{account:account(&a,0)?,parent:id(&a,1)?}))}
             "SearchFiles"=>{count(&a,2)?;read(Task::PimRead(PimRead::FindFiles{account:account(&a,0)?,query:string(&a,1,4096)?}))}
             "FilePath"=>{count(&a,2)?;read(Task::PimRead(PimRead::Path{account:account(&a,0)?,node:id(&a,1)?}))}
+            "GetNoteConfig"=>{count(&a,0)?;notes(Notes::Config)}
+            "ListNoteVaults"=>{count(&a,0)?;notes(Notes::Vaults)}
+            "ListNotes"=>{count(&a,4)?;notes(Notes::List{vault:id(&a,0)?,parent:id(&a,1)?,
+                query:string(&a,2,4096)?,trash:argument(&a,3)?})}
+            "ListNoteProblems"=>{count(&a,1)?;notes(Notes::Problems(id(&a,0)?))}
+            "CompareNote"=>{count(&a,2)?;notes(Notes::Compare{vault:id(&a,0)?,id:id(&a,1)?})}
+            "ReadNote"=>{count(&a,2)?;notes(Notes::Read{vault:id(&a,0)?,id:id(&a,1)?})}
+            "CreateNote"=>{count(&a,2)?;notes(Notes::Create{input:argument(&a,0)?,directory:argument(&a,1)?})}
+            "UpdateNote"=>{count(&a,1)?;notes(Notes::Update(argument(&a,0)?))}
+            "StashNote"=>{count(&a,1)?;notes(Notes::Stash(argument(&a,0)?))}
+            "MoveNote"=>{count(&a,1)?;notes(Notes::Move(argument(&a,0)?))}
+            "TrashNote"=>{count(&a,4)?;notes(Notes::Trash{vault:id(&a,0)?,id:id(&a,1)?,
+                revision:argument(&a,2)?,restore:argument(&a,3)?})}
             // Native credential input, file pickers, destructive bulk
             // commands and open-system/actions are deliberately not generic.
             _=>Err(BridgeError::Method),
@@ -137,6 +194,7 @@ impl OriginalCommand {
         let output=owner.post_document(self.task,document).map_err(|error| match error {
             crate::native_mail_worker::NativeClientError::WriteUnconfirmed=>BridgeError::WriteUnconfirmed,
             crate::native_mail_worker::NativeClientError::NoTrashMailbox=>BridgeError::NoTrashMailbox,
+            crate::native_mail_worker::NativeClientError::Note(cause)=>BridgeError::Note(cause),
             _=>BridgeError::Owner,
         })?;
         match (self.kind,output) {
@@ -156,6 +214,7 @@ fn event(event:MailEvent)->Option<Value> {
     match event {
         MailEvent::Changed{account}=>Some(json!({"name":"mail:changed","args":[account]})),
         MailEvent::PimChanged{account,kind}=>Some(json!({"name":"pim:changed","args":[{"accountId":account,"type":kind}]})),
+        MailEvent::NotesChanged=>Some(json!({"name":"notes:changed","args":[]})),
         MailEvent::AccountsChanged=>Some(json!({"name":"session:accounts-changed","args":[]})),
         // Desktop notifications and sign-in progress use their own old
         // native channels; do not leak raw message IDs to another frame.

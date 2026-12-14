@@ -121,6 +121,7 @@ fn attach<R:Runtime>(
             work.map_err(|error| match error {
                 BridgeError::WriteUnconfirmed=>"服务器未确认是否已完成，请勿重复提交",
                 BridgeError::NoTrashMailbox=>"account has no trash mailbox",
+                BridgeError::Note(cause)=>cause.wire(),
                 _=>"native method could not complete",
             })
         });

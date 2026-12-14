@@ -37,3 +37,9 @@ mod original_window;
 mod original_tauri;
 
 mod legacy_owner;
+
+mod original_pim_edits;
+
+mod native_notes;
+
+mod original_contact_edits;

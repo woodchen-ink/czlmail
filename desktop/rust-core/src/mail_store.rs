@@ -104,7 +104,7 @@ impl SessionWriteGate {
     }
 }
 
-pub(crate) fn jmap_id(id: &str) -> bool {
+pub fn jmap_id(id: &str) -> bool {
     !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-'|b'_'))
 }
 

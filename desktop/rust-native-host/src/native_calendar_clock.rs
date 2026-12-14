@@ -188,3 +188,30 @@ pub fn alert_minutes(row:&Value)->Option<Vec<i64>> {
     minutes.sort_unstable();
     Some(minutes)
 }
+
+pub fn task_item(account:&str,task:&Value,now:DateTime<Utc>)->Value {
+    let mine=iana_time_zone::get_timezone().ok().and_then(|name|name.parse::<Tz>().ok()).unwrap_or(chrono_tz::UTC);
+    let zone=tz(task);
+    let due=s(task,"due");
+    let recurring=!rules(task).is_empty()||task["recurrenceOverrides"].as_object().is_some_and(|v|!v.is_empty());
+    let mut display=local(due,zone).map(|v|v.with_timezone(&mine).format(LOCAL).to_string()).unwrap_or_default();
+    if recurring&&!due.is_empty(){
+        let day=now.with_timezone(&mine).date_naive();
+        if let (Some(start),Some(next))=(day.and_hms_opt(0,0,0).and_then(|d|mine.from_local_datetime(&d).earliest()),
+                day.succ_opt().and_then(|d|d.and_hms_opt(0,0,0)).and_then(|d|mine.from_local_datetime(&d).earliest())) {
+            let mut envelope=task.clone();
+            envelope["@type"]=json!("Event");envelope["start"]=json!(due);envelope["duration"]=json!("PT0S");
+            if let Some((at,_))=occurrences(account,&envelope,start.timestamp().saturating_sub(1),next.timestamp().saturating_add(1))
+                .into_iter().find(|(at,_)|*at>=start.timestamp()&&*at<=next.timestamp()){
+                if let Some(time)=mine.timestamp_opt(at,0).single(){display=time.format(LOCAL).to_string();}
+            }
+        }
+    }
+    let calendar=task["calendarIds"].as_object().and_then(|map|map.iter().find(|(_,value)|value.as_bool()==Some(true)))
+        .map(|(k,_)|k.as_str()).unwrap_or("");
+    let progress=s(task,"progress");
+    json!({"accountId":account,"id":s(task,"id"),"calendarId":calendar,"title":s(task,"title"),
+        "description":s(task,"description"),"due":display,"dueAllDay":task["showWithoutTime"].as_bool().unwrap_or(false),
+        "completed":matches!(progress,"completed"|"cancelled"),"progress":if progress.is_empty(){"needs-action"}else{progress},
+        "priority":task["priority"].as_i64().unwrap_or(0),"updated":s(task,"updated"),"recurring":recurring})
+}

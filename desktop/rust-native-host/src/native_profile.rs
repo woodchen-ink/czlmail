@@ -84,6 +84,78 @@ impl DesktopProfile {
         Cache::new(&db).map_err(|_| ProfileError::Decode)?;
         Ok(())
     }
+    pub(crate) fn notes_db(&self,partition:&str)->Result<Connection,ProfileError> {
+        if partition.len()!=64||!partition.bytes().all(|b|b.is_ascii_hexdigit()){
+            return Err(ProfileError::Ownership);
+        }
+        let root=self.directory.join("notes");
+        let profile=root.join(partition);
+        for directory in [&root,&profile] {
+            if !directory.exists(){
+                let mut dir=fs::DirBuilder::new();
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::DirBuilderExt;
+                    dir.mode(0o700);
+                }
+                dir.create(directory).map_err(|_|ProfileError::Ownership)?;
+            }
+            let info=fs::symlink_metadata(directory).map_err(|_|ProfileError::Ownership)?;
+            if !info.is_dir()||!safe_metadata(&info)||
+                fs::canonicalize(directory).map_err(|_|ProfileError::Ownership)?.as_path()!=directory.as_path() {
+                return Err(ProfileError::Ownership);
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                if info.mode()&0o077!=0{return Err(ProfileError::Ownership);}
+            }
+        }
+        for suffix in ["-wal","-shm","-journal"] {
+            match fs::symlink_metadata(profile.join(format!("notes.db{suffix}"))) {
+                Ok(info) if info.is_file()&&safe_metadata(&info)=>{},
+                Err(e) if e.kind()==std::io::ErrorKind::NotFound=>{},
+                _=>return Err(ProfileError::Ownership),
+            }
+        }
+        let path=profile.join("notes.db");
+        // Rust-held profile and original Wails instance lock are acquired
+        // before this. No renderer-supplied path enters this operation.
+        match fs::symlink_metadata(&path) {
+            Ok(info) if info.is_file()&&safe_metadata(&info)=>{
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::MetadataExt;
+                    let root=fs::metadata(&profile).map_err(|_|ProfileError::Ownership)?;
+                    // Go SQLite can use 0644 inside the 0700 partition.
+                    // No world writes, shared inode, or cross-user files.
+                    if info.nlink()!=1||info.uid()!=root.uid()||info.mode()&0o022!=0 {
+                        return Err(ProfileError::Ownership);
+                    }
+                }
+            }
+            Err(e) if e.kind()==std::io::ErrorKind::NotFound=>{
+                let mut new=OpenOptions::new();
+                new.write(true).create_new(true);
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::OpenOptionsExt;
+                    new.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+                }
+                drop(new.open(&path).map_err(|_|ProfileError::Ownership)?);
+            }
+            _=>return Err(ProfileError::Ownership),
+        }
+        let db=Connection::open_with_flags(&path,OpenFlags::SQLITE_OPEN_READ_WRITE |
+            OpenFlags::SQLITE_OPEN_FULL_MUTEX | OpenFlags::SQLITE_OPEN_NOFOLLOW).map_err(|_|ProfileError::Read)?;
+        db.busy_timeout(Duration::from_secs(5)).map_err(|_|ProfileError::Read)?;
+        db.pragma_update(None,"journal_mode","WAL").map_err(|_|ProfileError::Read)?;
+        db.pragma_update(None,"synchronous","FULL").map_err(|_|ProfileError::Read)?;
+        db.execute_batch("CREATE TABLE IF NOT EXISTS records (kind TEXT NOT NULL,id TEXT NOT NULL,value TEXT NOT NULL,PRIMARY KEY(kind,id));
+            CREATE TABLE IF NOT EXISTS requests (key TEXT PRIMARY KEY,digest TEXT NOT NULL,result TEXT NOT NULL);")
+            .map_err(|_|ProfileError::Write)?;
+        Ok(db)
+    }
     pub fn connect_existing_cache(&self)->Result<Connection,ProfileError> {
         let path=self.directory.join(DATABASE_FILENAME);
         let info=fs::symlink_metadata(&path).map_err(|_| ProfileError::Ownership)?;

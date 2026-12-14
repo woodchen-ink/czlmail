@@ -11,6 +11,8 @@ const MAX_PATCH:usize=2<<20;
 pub enum EditError { Route, Shape, UnsafeField, Decode, Scope }
 pub enum Edit {
     Create(Value),
+    CreateNamed {key:&'static str,props:Value,scheduling:Option<bool>},
+    PatchMany {rows:BTreeMap<String,Value>,scheduling:Option<bool>},
     Update{ id:String,changes:Value },
     MoveContact {id:String,book:String},
     MoveFile {id:String,parent:Option<String>},
@@ -34,6 +36,29 @@ impl Plan {
                 validate(kind,&props,false)?;
                 args["create"]=json!({"new":props});
                 (BTreeSet::from(["new".to_owned()]),Operation::Create)
+            }
+            Edit::CreateNamed{key,props,scheduling}=>{
+                if !jmap_id(key)||scheduling.is_some()&&kind!=Kind::Event{return Err(EditError::Shape);}
+                validate(kind,&props,false)?;
+                args["create"]=json!({(key):props});
+                if let Some(flag)=scheduling {args["sendSchedulingMessages"]=json!(flag);}
+                (BTreeSet::from([key.to_owned()]),Operation::Create)
+            }
+            Edit::PatchMany{rows,scheduling}=>{
+                if rows.is_empty()||rows.len()>MAX_EDITS||scheduling.is_some()&&kind!=Kind::Event {
+                    return Err(EditError::Shape);
+                }
+                let mut total=0usize;
+                for (id,changes) in &rows {
+                    if !jmap_id(id){return Err(EditError::Shape);}
+                    validate(kind,changes,true)?;
+                    total=total.checked_add(changes.to_string().len()).ok_or(EditError::Shape)?;
+                    if total>MAX_PATCH{return Err(EditError::Shape);}
+                }
+                let keys=rows.keys().cloned().collect();
+                args["update"]=json!(rows);
+                if let Some(flag)=scheduling {args["sendSchedulingMessages"]=json!(flag);}
+                (keys,Operation::Update)
             }
             Edit::Update{id,changes}=>{
                 if !jmap_id(&id){return Err(EditError::Shape);}
@@ -128,12 +153,12 @@ fn field(kind:Kind,key:&str)->bool {
             "defaultAlertsWithTime"|"defaultAlertsWithoutTime"),
         Kind::Book=>matches!(key,"name"|"description"|"sortOrder"|"isSubscribed"|"isDefault"),
         Kind::Event=>matches!(key,"@type"|"uid"|"calendarIds"|"title"|"description"|"descriptionContentType"|
-            "start"|"timeZone"|"duration"|"showWithoutTime"|"status"|"locations"|"links"|"participants"|"replyTo"|
+            "start"|"timeZone"|"duration"|"showWithoutTime"|"status"|"locations"|"virtualLocations"|"links"|"participants"|"replyTo"|"organizerCalendarAddress"|
             "recurrenceRule"|"recurrenceRules"|"recurrenceOverrides"|"alerts"|"useDefaultAlerts"|"due"|"progress"|
             "percentComplete"|"priority"|"freeBusyStatus"|"privacy"|"sequence"),
         Kind::Contact=>matches!(key,"@type"|"uid"|"kind"|"addressBookIds"|"name"|"nicknames"|"emails"|"phones"|
             "organizations"|"titles"|"addresses"|"onlineServices"|"notes"|"keywords"|"media"|"anniversaries"|
-            "members"|"links"|"preferredLanguages"),
+            "members"|"links"|"preferredLanguages"|"version"|"personalInfo"|"updated"),
         Kind::File=>matches!(key,"@type"|"nodeType"|"parentId"|"name"|"blobId"|"type"|"mediaType"|"created"|"modified"),
     }
 }

@@ -27,13 +27,13 @@ const SUBMISSION:&str="urn:ietf:params:jmap:submission";
 const MAX_EVENTS:usize=128;
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-pub enum NativeClientError {Profile(ProfileError),Unavailable,NotSignedIn,Scope,Provider,Rejected,NoTrashMailbox,WriteUnconfirmed}
+pub enum NativeClientError {Profile(ProfileError),Unavailable,NotSignedIn,Scope,Provider,Rejected,NoTrashMailbox,Note(crate::native_notes::Error),WriteUnconfirmed}
 pub enum MailEvent {
     NewMail {account:String,email_ids:Vec<String>},
     Changed {account:String},
     ReconcilePending {account:String},
     PimChanged {account:String,kind:&'static str},
-    AccountsChanged,
+    AccountsChanged, NotesChanged,
     SignInFinished {accepted:bool},
 }
 #[derive(Default)]
@@ -103,8 +103,10 @@ pub enum Task {
     DriveDownload {account:String,node:String},
     ImportRaw {account:String,mailbox:String,bytes:Vec<u8>},
     PimRead(crate::native_pim_read::Read),
+    OriginalPimEdit {account:String,action:crate::original_pim_edits::Action},
+    FavoriteFile {account:String,id:String,flag:bool},
     PimEdit {account:String,kind:czlmail_core::pim_store::Kind,edit:czlmail_core::pim_write::Edit},
-    Events, Stop,
+    Notes(crate::native_notes::Action), Events, Stop,
 }
 pub enum TaskOutput {
     Json(Value), RestorePending, Ready, Done, Mutation(MutationRun),
@@ -186,6 +188,7 @@ struct DesktopOwner {
     pending_login:Option<PendingLogin>,
     streams:BTreeMap<String,crate::native_sse::MailEventStream>,
     eml:crate::native_eml::EmlRegistry,
+    notes:Option<(String,Connection)>,
     // Drop profile locks last, after DB connections and native leases.
     profile:DesktopProfile,_legacy:LegacyOwner,
 }
@@ -203,7 +206,7 @@ impl DesktopOwner {
         let login=NativeLogin {factory:DesktopHttpFactory::new(pins),
             keyring_service:namespace.keyring_service().to_owned()};
         Ok(Self {namespace,profile,_legacy,keyring:DesktopKeyring,allowed,login,legacy,db,fill_db,reconcile_db,
-            sessions:BTreeMap::new(),events:Events::default(),clock:Instant::now(),pending_login:None,streams:BTreeMap::new(),eml:Default::default()})
+            sessions:BTreeMap::new(),events:Events::default(),clock:Instant::now(),pending_login:None,streams:BTreeMap::new(),eml:Default::default(),notes:None})
     }
     fn restore(&mut self,sign_in:String)->Result<TaskOutput,NativeClientError> {
         if !self._legacy.permits_provider(){return Err(NativeClientError::Scope);}
@@ -227,6 +230,7 @@ impl DesktopOwner {
             self.cancel_login();
         }
         self.streams.remove(sign_in);
+        if sign_in.is_empty(){self.notes=None;}
         if let Some(mut active)=self.sessions.remove(sign_in) {
             active.retire_state().map_err(|_| NativeClientError::Unavailable)?;
         }
@@ -292,9 +296,35 @@ impl DesktopOwner {
             Task::ImportRaw{account,mailbox,bytes}=>self.import(&account,&mailbox,bytes),
             Task::PimEdit{account,kind,edit}=>self.write_pim(&account,kind,edit),
             Task::PimRead(request)=>self.read_pim(request),
+            Task::OriginalPimEdit{account,action}=>self.original_pim_edit(&account,action),
+            Task::FavoriteFile{account,id,flag}=>{
+                if !self._legacy.alive(){return Err(NativeClientError::Scope);}
+                crate::native_pim_read::set_favorite(&mut self.db,&account,&id,flag,unix_now(),self._legacy.lease())
+                    .map_err(|_|NativeClientError::Rejected)?;
+                Ok(TaskOutput::Json(Value::Null))
+            }
+
+            Task::Notes(action)=>self.notes(action),
             Task::Events=>Ok(TaskOutput::Events(self.events.0.drain(..).collect())),
             Task::Stop=>Ok(TaskOutput::Done),
         }
+    }
+    fn notes(&mut self,action:crate::native_notes::Action)->Result<TaskOutput,NativeClientError>{
+        use crate::native_notes::{self,Error};
+        if !self._legacy.alive(){return Err(NativeClientError::Note(Error::Unavailable));}
+        let primary=&self.legacy.sessions().config_for_persistence().primary;
+        if !primary.configured()||primary.signed_out{self.notes=None;return Err(NativeClientError::Note(Error::Unavailable));}
+        let partition=native_notes::partition(&primary.session_endpoint,&primary.username);
+        if self.notes.as_ref().is_none_or(|(existing,_)|existing!=&partition){
+            self.notes=None;
+            let db=self.profile.notes_db(&partition).map_err(|_|NativeClientError::Note(Error::Storage))?;
+            self.notes=Some((partition,db));
+        }
+        let (_,db)=self.notes.as_mut().ok_or(NativeClientError::Note(Error::Unavailable))?;
+        let time=i64::try_from(jiff::Timestamp::now().as_millisecond()).map_err(|_|NativeClientError::Note(Error::Storage))?;
+        let result=native_notes::dispatch(db,action,time,&self._legacy.lease()).map_err(NativeClientError::Note)?;
+        if result.changed {self.events.push(MailEvent::NotesChanged);}
+        Ok(TaskOutput::Json(result.data))
     }
     fn mailbox(&mut self,account:&str,mailbox:&str,limit:i64,offset:i64)->Result<TaskOutput,NativeClientError> {
         let Ok((prefix,_))=self.route(account) else {
@@ -996,6 +1026,24 @@ impl DesktopOwner {
 
 pub struct PimWriteResult {pub receipt:czlmail_core::pim_write::Receipt,pub refresh_pending:bool}
 impl DesktopOwner {
+    fn original_pim_edit(&mut self,account:&str,action:crate::original_pim_edits::Action)
+        ->Result<TaskOutput,NativeClientError> {
+        self.route(account)?;
+        let draft=crate::original_pim_edits::project(&self.db,account,action)
+            .map_err(|_|NativeClientError::Rejected)?;
+        let Some(request)=draft.request else{return Ok(TaskOutput::Json(Value::Null));};
+        let TaskOutput::PimEdited(result)=self.write_pim(account,draft.kind,request)? else {
+            return Err(NativeClientError::Unavailable);
+        };
+        if !result.receipt.rejected.is_empty(){
+            return Err(if result.receipt.accepted.is_empty(){NativeClientError::Rejected}
+                else{NativeClientError::WriteUnconfirmed});
+        }
+        if draft.returns_id{
+            let id=result.receipt.accepted.into_iter().next().ok_or(NativeClientError::WriteUnconfirmed)?;
+            Ok(TaskOutput::Json(serde_json::json!(id)))
+        } else {Ok(TaskOutput::Json(Value::Null))}
+    }
     fn write_pim(
         &mut self,account:&str,kind:czlmail_core::pim_store::Kind,edit:czlmail_core::pim_write::Edit,
     )->Result<TaskOutput,NativeClientError> {
