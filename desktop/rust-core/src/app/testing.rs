@@ -84,6 +84,11 @@ pub(crate) struct TestApp {
 impl TestApp {
     /// 空数据目录, 走一遍启动 (读配置、开库), 主登录没有配置。
     pub(crate) fn new() -> Self {
+        Self::with_locales(Arc::new(SourceLocale))
+    }
+
+    /// 同上, 换一个词典 (要看译文的测试用随程序编进来的那个)。
+    pub(crate) fn with_locales(locales: Arc<dyn super::LocaleCatalog>) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let events = Arc::new(Recorder::default());
         let keychain = Keychain::new(unique_service());
@@ -93,7 +98,7 @@ impl TestApp {
             version: "v2026.12.0".to_owned(),
             events: events.clone(),
             keychain,
-            locales: Arc::new(SourceLocale),
+            locales,
         });
         let restore = app.startup();
         assert!(restore.is_empty());

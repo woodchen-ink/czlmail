@@ -87,6 +87,9 @@ fn boot(bridge: &'static Bridge) -> Result<Kernel, BootError> {
     // Go 版 `CzlStart` 里同步跑完 `startup`: 读配置、开缓存库; 之后会话在后台恢复。
     let restore = app.startup();
     runtime.block_on(async {
+        // 提醒登记、推送、界面语言、安装更新的宿主请求; 要在恢复会话之前接上 (会话连上时就要对齐推送)。
+        // 同时启动日程提醒轮询 (Go `startup` 里的 `go a.runReminders`)。
+        app.attach_mobile(Arc::new(host::NativeRequests::new(bridge)));
         app.restore_sign_ins(restore);
         // 未读角标、在线更新检查 (Android; iOS 由内核跳过)、按设置启动 MCP (手机上内核静默不启动)。
         app.attach_desktop(desktop).await;
@@ -122,11 +125,9 @@ impl Kernel {
     }
 
     /// 程序回到前台 (Go 版 `CzlResume`: 续期推送订阅、笔记立刻同步一轮、重新登记日程提醒)。
-    ///
-    /// 内核还没有对外的入口 (`wake_push` / `wake_notes` / `plan_reminders_soon` 都是 crate 内可见),
-    /// 这里只记一笔, 见 `IOS.md`「内核需要配合」。
     pub(crate) fn resume(&self) {
-        tracing::info!("app resumed; core has no public resume entry yet");
+        let _guard = self.runtime.enter();
+        self.app.resume();
     }
 
     /// 用户点开了本程序发出的通知 (Go 版 `CzlNotificationActivated`)。

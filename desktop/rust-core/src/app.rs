@@ -85,6 +85,7 @@ mod mcp_tools_organize;
 mod mcp_tools_schema;
 mod mcp_tools_smart;
 mod message_tags;
+mod mobile;
 mod notes_api;
 mod notes_files;
 mod notes_journal;
@@ -153,6 +154,7 @@ use crate::{
 
 pub(crate) use args::Args;
 pub use hooks::{LocaleCatalog, SOURCE_LOCALE};
+pub use mobile::NativeHost;
 pub(crate) use state::State;
 
 pub struct AppOptions {
@@ -212,6 +214,8 @@ pub struct App {
     pub(crate) desktop: tray::Desktop,
     pub(crate) integration_state: integration::IntegrationState,
     pub(crate) push: push_relay::PushState,
+    /// 移动端原生壳的宿主请求通道, 见 `mobile`。
+    pub(crate) mobile: mobile::Mobile,
     /// 领域之间的接线 (提醒循环、正文预取), 见 `wiring`。
     pub(crate) wiring: wiring::Wiring,
 }
@@ -241,6 +245,7 @@ impl App {
             desktop: tray::Desktop::default(),
             integration_state: integration::IntegrationState::default(),
             push: push_relay::PushState::default(),
+            mobile: mobile::Mobile::default(),
             wiring: wiring::Wiring::default(),
             hooks: hooks::Hooks::new(this.clone()),
         });
