@@ -9,8 +9,9 @@ use super::{Store, StoreError, StoreResult, sql_util::placeholders};
 
 /// 一封邮件在移动类操作(删除、移动、归档、垃圾邮件)之前所在的位置,
 /// 界面「撤销」时据此把它放回去。
+/// 读界面传回的 JSON 时缺字段或 `null` 按零值 (同 Go)。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase")]
 pub struct EmailPlacement {
     pub id: String,
     pub mailbox_ids: Vec<String>,

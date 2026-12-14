@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use rusqlite::{Transaction, params, params_from_iter, types::Value};
 use serde::{Deserialize, Serialize};
 
+use crate::gojson;
 use crate::gostrings::to_lower;
 
 use super::{
@@ -136,10 +137,11 @@ pub fn upsert_contacts(
         )
         .map_err(StoreError::query)?;
     for c in list {
-        let books = serde_json::to_string(&c.address_book_ids).map_err(StoreError::Encode)?;
-        let emails = serde_json::to_string(&c.emails).map_err(StoreError::Encode)?;
-        let phones = serde_json::to_string(&c.phones).map_err(StoreError::Encode)?;
-        let keywords = serde_json::to_string(&c.keywords).map_err(StoreError::Encode)?;
+        // 与 Go json.Marshal 逐字节相同, 两个版本写的行对同一个 LIKE 条件结果一致。
+        let books = gojson::to_string(&c.address_book_ids).map_err(StoreError::Encode)?;
+        let emails = gojson::to_string(&c.emails).map_err(StoreError::Encode)?;
+        let phones = gojson::to_string(&c.phones).map_err(StoreError::Encode)?;
+        let keywords = gojson::to_string(&c.keywords).map_err(StoreError::Encode)?;
 
         let search: Vec<&str> = [c.display_name.as_str(), c.organization.as_str()]
             .into_iter()

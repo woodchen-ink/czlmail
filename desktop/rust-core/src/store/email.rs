@@ -283,7 +283,9 @@ pub fn set_email_unsubscribe(
 
 /// 按 from/to/cc/bcc/replyTo 的固定顺序序列化地址列表。
 fn encode_address_lists(e: &Email) -> StoreResult<[String; 5]> {
-    let encode = |list: &[Address]| serde_json::to_string(list).map_err(StoreError::Encode);
+    // 与 Go json.Marshal 逐字节相同 (`<` `>` `&` 写成 \u 转义): 发件人筛选直接对这几列做 LIKE,
+    // 两个版本写的行要能被同一个条件匹配。
+    let encode = |list: &[Address]| crate::gojson::to_string(list).map_err(StoreError::Encode);
     Ok([
         encode(&e.from)?,
         encode(&e.to)?,
@@ -474,5 +476,23 @@ mod tests {
         s.set_attachment_names("acc", &missing, &names).unwrap();
         let still = s.emails_missing_attachment_names("acc", 10).unwrap();
         assert!(still.is_empty(), "still missing {still:?}");
+    }
+
+    /// 地址列与 Go json.Marshal 逐字节相同: 发件人筛选对这几列做 LIKE, 两个版本写的行要一样。
+    #[test]
+    fn address_lists_encode_like_go() {
+        let e = Email {
+            from: vec![Address {
+                name: "AT&T <billing>".into(),
+                email: "a@b.c".into(),
+            }],
+            ..Email::default()
+        };
+        let [from, to, ..] = super::encode_address_lists(&e).unwrap();
+        assert_eq!(
+            from,
+            r#"[{"name":"AT\u0026T \u003cbilling\u003e","email":"a@b.c"}]"#
+        );
+        assert_eq!(to, "[]");
     }
 }

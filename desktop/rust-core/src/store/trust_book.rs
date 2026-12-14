@@ -5,6 +5,8 @@
 
 use rusqlite::{params_from_iter, types::Value};
 
+use crate::gostrings::equal_fold;
+
 use super::{AddressBook, Store, StoreError, StoreResult, normalize_address};
 
 /// Bulwark 存放信任发件人的通讯录名。
@@ -75,13 +77,6 @@ impl Store {
             .find(|b| b.account_id == account_id && equal_fold(&b.name, name))
             .ok_or(StoreError::NotFound)
     }
-}
-
-/// 不分大小写比较 (对应 Go 的 `strings.EqualFold`)。
-fn equal_fold(a: &str, b: &str) -> bool {
-    a.chars()
-        .flat_map(char::to_lowercase)
-        .eq(b.chars().flat_map(char::to_lowercase))
 }
 
 #[cfg(test)]

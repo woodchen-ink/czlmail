@@ -1,6 +1,11 @@
 //! 导出整个笔记库到一个新目录。
 
-use std::{collections::HashMap, fs::OpenOptions, io::Write, path::Path};
+use std::{
+    collections::HashMap,
+    fs::{DirBuilder, OpenOptions},
+    io::Write,
+    path::Path,
+};
 
 use super::{
     Entry, NoteError, NoteResult, Service,
@@ -28,7 +33,7 @@ impl Service {
                 .collect();
             (v.account_id.clone(), g.remote.clone(), entries)
         };
-        std::fs::create_dir(target).map_err(storage)?;
+        private_dir().create(target).map_err(storage)?;
         for e in entries.values() {
             let mut parts = vec![e.name.as_str()];
             let mut parent = e.parent_id.as_str();
@@ -56,11 +61,14 @@ impl Service {
                 return Err(NoteError::Invalid);
             }
             if e.directory {
-                std::fs::create_dir_all(&destination).map_err(storage)?;
+                private_dir()
+                    .recursive(true)
+                    .create(&destination)
+                    .map_err(storage)?;
                 continue;
             }
             if let Some(dir) = destination.parent() {
-                std::fs::create_dir_all(dir).map_err(storage)?;
+                private_dir().recursive(true).create(dir).map_err(storage)?;
             }
             let data = if !e.attachment {
                 e.content.as_bytes().to_vec()
@@ -71,7 +79,7 @@ impl Service {
             } else {
                 return Err(NoteError::Unavailable);
             };
-            OpenOptions::new()
+            private_file()
                 .write(true)
                 .create_new(true)
                 .open(&destination)
@@ -80,6 +88,30 @@ impl Service {
         }
         Ok(())
     }
+}
+
+/// 导出的目录只有本人可读 (同 Go 的 0700): 笔记可能含私密内容。Windows 上沿用默认权限。
+fn private_dir() -> DirBuilder {
+    let b = DirBuilder::new();
+    #[cfg(unix)]
+    let b = {
+        let mut b = b;
+        std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+        b
+    };
+    b
+}
+
+/// 导出的文件只有本人可读写 (同 Go 的 0600)。
+fn private_file() -> OpenOptions {
+    let o = OpenOptions::new();
+    #[cfg(unix)]
+    let o = {
+        let mut o = o;
+        std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+        o
+    };
+    o
 }
 
 #[cfg(test)]

@@ -6,6 +6,7 @@
 //! 前缀按 `lastSignIn` 递增分配, 删掉的登录不归还前缀: 受信发件人、译文、设置都按账号 id 记在本机,
 //! 前缀复用会让新登录继承上一个登录留下的这些数据。
 
+use crate::gostrings::equal_fold;
 use serde::{Deserialize, Serialize};
 
 use super::{Config, ConfigError};
@@ -140,13 +141,6 @@ impl File {
             .find(|s| same(&s.config))
             .map(|s| s.id.as_str())
     }
-}
-
-/// 忽略大小写比较 (对应 Go 的 `strings.EqualFold`, 按逐字符转小写比较)。
-fn equal_fold(a: &str, b: &str) -> bool {
-    a.chars()
-        .flat_map(char::to_lowercase)
-        .eq(b.chars().flat_map(char::to_lowercase))
 }
 
 /// 前缀里的序号; 与 Go 的 `strconv.Atoi` 一样接受正负号。

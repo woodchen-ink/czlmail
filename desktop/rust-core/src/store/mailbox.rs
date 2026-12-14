@@ -14,7 +14,7 @@ use super::{
 
 /// 邮箱(文件夹)行。`role` 为 JMAP 语义角色, 可能为空(用户自建文件夹)。
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase")]
 pub struct Mailbox {
     pub id: String,
     pub parent_id: String,
