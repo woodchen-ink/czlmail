@@ -67,6 +67,39 @@ pub fn run_purge(args: &[String], notify: &dyn NotificationRegistration) -> i32 
     i32::from(!errors.is_empty())
 }
 
+/// WebView 的数据 (界面偏好的 localStorage、WebView 缓存), 只算本实例自己的:
+///
+/// - Windows: WebView2 用户数据目录 `%APPDATA%\<目录名>.exe` (壳与 Wails 同用, 开发实例是 `czlmail-<实例>.exe`)。
+/// - macOS: WKWebView 默认数据存储按 bundle id 放在 `~/Library/WebKit/<id>`, 另有 `~/Library/Caches/<id>`
+///   与 `~/Library/HTTPStorages/<id>` (实测 Go 版留下的是前两个)。开发实例的 id 是 `net.czl.mail.<实例>`,
+///   只有用这个 id 打包的才有自己的目录; 用正式版 bundle 跑的开发实例数据在正式版目录里, 不删。
+fn webview_dirs(
+    dir_name: &str,
+    instance_id: &str,
+    appdata: Option<&std::path::Path>,
+    home: Option<&std::path::Path>,
+) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if cfg!(windows)
+        && let Some(base) = appdata
+    {
+        dirs.push(base.join(format!("{dir_name}.exe")));
+    }
+    if cfg!(target_os = "macos")
+        && let Some(home) = home
+    {
+        let lib = home.join("Library");
+        dirs.push(lib.join("WebKit").join(instance_id));
+        dirs.push(lib.join("Caches").join(instance_id));
+        dirs.push(lib.join("HTTPStorages").join(instance_id));
+        dirs.push(
+            lib.join("HTTPStorages")
+                .join(format!("{instance_id}.binarycookies")),
+        );
+    }
+    dirs
+}
+
 /// 要删除的东西。程序里用 [`Targets::app`], 测试全部换成临时目录与测试用的钥匙串服务名。
 struct Targets {
     /// 开发实例与正式版共用开机自启与协议登记, 只删它自己的目录 (与通知登记)。
@@ -92,6 +125,12 @@ impl Targets {
             dirs.push(platform::attachments_dir(&install));
             dirs.push(platform::files_dir(&install));
         }
+        dirs.extend(webview_dirs(
+            &dir_name,
+            &crate::paths::instance_id(),
+            std::env::var_os("APPDATA").map(PathBuf::from).as_deref(),
+            dirs::home_dir().as_deref(),
+        ));
         Self {
             // Go 版只看 CZLMAIL_INSTANCE; 这里也算上构建注入的默认实例: 测试构建与正式版共用
             // HKCU 的开机自启与协议登记, 不能替正式版删掉它们。
@@ -230,6 +269,46 @@ mod tests {
         for d in &dirs {
             assert!(!d.exists(), "{} not removed", d.display());
         }
+    }
+
+    /// WebView 数据目录按本实例算: 正式版与开发实例各删各的, 开发实例不会算到正式版的目录。
+    #[test]
+    fn webview_dirs_are_per_instance() {
+        let root = tempfile::tempdir().unwrap();
+        let (appdata, home) = (root.path().join("AppData"), root.path().join("home"));
+        let prod = webview_dirs("czlmail", "net.czl.mail", Some(&appdata), Some(&home));
+        let dev = webview_dirs(
+            "czlmail-dev",
+            "net.czl.mail.dev",
+            Some(&appdata),
+            Some(&home),
+        );
+        if cfg!(windows) {
+            assert_eq!(prod, vec![appdata.join("czlmail.exe")]);
+            assert_eq!(dev, vec![appdata.join("czlmail-dev.exe")]);
+        } else if cfg!(target_os = "macos") {
+            assert!(prod.contains(&home.join("Library/WebKit/net.czl.mail")));
+            assert!(dev.contains(&home.join("Library/WebKit/net.czl.mail.dev")));
+        }
+        for d in &dev {
+            assert!(!prod.contains(d), "{} shared with production", d.display());
+        }
+
+        // 开发实例的清理删掉自己的 WebView 目录, 正式版的留着。
+        for d in prod.iter().chain(&dev) {
+            std::fs::create_dir_all(d.join("EBWebView").join("Default")).unwrap();
+        }
+        let targets = Targets {
+            dev_instance: true,
+            instance_id: "net.czl.mail.dev".to_owned(),
+            config: None,
+            keychain: Keychain::new(process_service("purge-webview")),
+            integration: None,
+            dirs: dev.clone(),
+        };
+        assert!(targets.purge(&RecordingNotify::default()).is_empty());
+        assert!(dev.iter().all(|d| !d.exists()));
+        assert!(prod.iter().all(|d| d.exists()));
     }
 
     /// 正式实例: 删掉每个登录的凭据、AI 密钥、同步口令密钥、开机自启与协议登记, 再删目录。
