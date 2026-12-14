@@ -35,9 +35,18 @@
 mod account_looks;
 mod account_order;
 mod args;
+mod attachment;
+mod attachment_local;
+mod compose;
+mod compose_identities;
+#[cfg(test)]
+mod compose_testing;
+mod compose_transfer;
 mod eml;
 mod filters;
 pub mod hooks;
+mod image_cache;
+mod local_paths;
 mod mail_local;
 mod message_tags;
 mod pim_local;
@@ -47,6 +56,7 @@ mod session;
 mod settings;
 mod signature_library;
 mod smart_folders;
+mod smime_api;
 mod state;
 mod system;
 mod templates;
@@ -121,6 +131,8 @@ pub struct App {
     pub(crate) emls: eml::Registry,
     pub(crate) unread: unread::Badge,
     pub(crate) hooks: hooks::Hooks,
+    /// 写信、附件、本地路径共用的进程内状态 (宿主、图片缓存、头像、证书)。
+    pub(crate) compose: compose::ComposeState,
 }
 
 impl App {
@@ -139,6 +151,7 @@ impl App {
             emls: eml::Registry::default(),
             unread: unread::Badge::default(),
             hooks: hooks::Hooks::default(),
+            compose: compose::ComposeState::default(),
         })
     }
 
@@ -168,6 +181,9 @@ impl App {
             return Some(result);
         }
         if let Some(result) = unified::dispatch(self, method, args).await {
+            return Some(result);
+        }
+        if let Some(result) = compose::dispatch(self, method, args).await {
             return Some(result);
         }
         search_scope::dispatch(self, method, args).await
@@ -241,6 +257,7 @@ fn local_method(name: &str) -> Option<LocalMethod> {
         .or_else(|| eml::method(name))
         .or_else(|| unread::method(name))
         .or_else(|| pim_local::method(name))
+        .or_else(|| compose::method(name))
 }
 
 /// 已经接入的全部方法名 (测试列出 Go 方法的覆盖情况用)。
@@ -251,4 +268,5 @@ pub(crate) fn implemented(name: &str) -> bool {
         || mail_local::ASYNC_METHODS.contains(&name)
         || unified::ASYNC_METHODS.contains(&name)
         || search_scope::ASYNC_METHODS.contains(&name)
+        || compose::is_async(name)
 }
