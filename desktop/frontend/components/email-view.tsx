@@ -540,9 +540,17 @@ export function EmailView({
 
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-baseline gap-x-2">
-                <span className="text-sm font-medium">
-                  {displayAddress(sender)}
-                </span>
+                {sender?.email ? (
+                  <AddressChip
+                    address={sender}
+                    own={own.has(sender.email.toLowerCase())}
+                    accountId={accountId}
+                    label={displayAddress(sender)}
+                    className="text-foreground text-left text-sm font-medium"
+                  />
+                ) : (
+                  <span className="text-sm font-medium">{displayAddress(sender)}</span>
+                )}
                 <span className="inline-flex min-w-0 items-center gap-1.5 self-center">
                   {sender?.email && sender.name && (
                     <span className="text-muted-foreground min-w-0 text-xs break-all">
@@ -554,7 +562,7 @@ export function EmailView({
               </div>
               <div className="text-muted-foreground mt-0.5 flex flex-wrap items-center gap-x-1 text-xs">
                 <span>{t("收件人：")}</span>
-                <AddressLine list={email.to} own={own} />
+                <AddressLine list={email.to} own={own} accountId={accountId} />
                 <button
                   type="button"
                   className="hover:text-foreground ml-1.5 flex items-center gap-0.5"
@@ -568,7 +576,7 @@ export function EmailView({
               {email.cc && email.cc.length > 0 && (
                 <div className="text-muted-foreground flex flex-wrap items-center gap-x-1 text-xs">
                   <span>{t("抄送：")}</span>
-                  <AddressLine list={email.cc} own={own} />
+                  <AddressLine list={email.cc} own={own} accountId={accountId} />
                 </div>
               )}
             </div>
@@ -791,12 +799,12 @@ function FileHeader({ name, onClose, actions }: { name: string; onClose: () => v
  * 收件人一栏：每个地址可点开看完整邮箱，自己的显示「我」。
  * 自己有不止一个地址 (多个账号、别名) 时「我」后面带上地址, 否则看不出信是发到哪个邮箱的。
  */
-function AddressLine({ list, own }: { list: Address[] | undefined; own: Set<string> }) {
+function AddressLine({ list, own, accountId }: { list: Address[] | undefined; own: Set<string>; accountId: string }) {
   useI18n();
   if (!list || list.length === 0) return <span>{t("(未列出)")}</span>;
   return list.map((a, i) => (
     <span key={i}>
-      <AddressChip address={a} own={own.has((a.email ?? "").toLowerCase())} showOwnAddress={own.size > 1} />
+      <AddressChip address={a} own={own.has((a.email ?? "").toLowerCase())} showOwnAddress={own.size > 1} accountId={accountId} />
       {i < list.length - 1 && "、"}
     </span>
   ));
