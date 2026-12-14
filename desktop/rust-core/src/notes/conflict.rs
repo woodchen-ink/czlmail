@@ -45,7 +45,7 @@ impl Service {
                 && !d.local.attachment
             {
                 let data = r.download(&account, &remote.blob_id, MAX_TEXT).await?;
-                d.remote_content = String::from_utf8_lossy(&data).into_owned();
+                d.remote_content = super::ids::go_string(&data);
             }
         }
         d.remote_version = digest(&d.remote);

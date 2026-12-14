@@ -135,11 +135,32 @@ impl Inner {
 impl Service {
     /// 把原始字节复制进私有的库; 原样重试不会重复文件。
     pub fn import(&self, vault: &str, files: &[ImportedFile]) -> NoteResult<ImportResult> {
-        let mut g = self.lock();
+        let (result, outcome) = self.import_counted(vault, files);
+        outcome.map(|()| result)
+    }
+
+    /// 同 [`Service::import`], 中途失败时也给出已经导入与跳过的数目 (Go 版 `Import` 出错时照样返回计数,
+    /// 导入整个文件夹时据此累计)。
+    pub fn import_counted(
+        &self,
+        vault: &str,
+        files: &[ImportedFile],
+    ) -> (ImportResult, NoteResult<()>) {
         let mut result = ImportResult {
             saved_locally: true,
             ..ImportResult::default()
         };
+        let outcome = self.import_into(vault, files, &mut result);
+        (result, outcome)
+    }
+
+    fn import_into(
+        &self,
+        vault: &str,
+        files: &[ImportedFile],
+        result: &mut ImportResult,
+    ) -> NoteResult<()> {
+        let mut g = self.lock();
         if !g.config.enabled {
             return Err(NoteError::Disabled);
         }
@@ -211,7 +232,7 @@ impl Service {
             g.commit(e, "", "")?;
             result.imported += 1;
         }
-        Ok(result)
+        Ok(())
     }
 
     /// 新建一个不重名的附件, 不悄悄插进正在编辑的缓冲。

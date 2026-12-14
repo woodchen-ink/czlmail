@@ -1,4 +1,4 @@
-use crate::AppError;
+use crate::{AppError, capability::UnsupportedError};
 
 pub type NoteResult<T> = Result<T, NoteError>;
 
@@ -34,6 +34,10 @@ pub enum NoteError {
     Quota,
     #[error("2211 note_too_large")]
     TooLarge,
+    /// 笔记库所在账号的服务器明确没有文件存储 (2280, 与 `capability::UnsupportedError` 相同):
+    /// 笔记库显示「服务器不支持」而不是「离线」。文字同 Go 版 `err.Error()`。
+    #[error("2280 {0}")]
+    Unsupported(UnsupportedError),
     /// 读与写之间账号级的 FileNode state 变了 (别的文件变了)。在本轮内重试, 从不显示成笔记冲突。
     #[error("note_state_changed")]
     StateChanged,
@@ -63,6 +67,7 @@ impl NoteError {
             Self::Rejected(_) => 2209,
             Self::Quota => 2210,
             Self::TooLarge => 2211,
+            Self::Unsupported(err) => err.code(),
         }
     }
 
@@ -82,6 +87,8 @@ impl NoteError {
             Self::Quota => "note_over_quota",
             Self::TooLarge => "note_too_large",
             Self::StateChanged => "note_state_changed",
+            // 带功能名的文字由 From 给出, 这里不会用到。
+            Self::Unsupported(_) => "unsupported",
         }
     }
 
@@ -99,6 +106,9 @@ pub(super) fn storage(err: impl std::fmt::Display) -> NoteError {
 
 impl From<NoteError> for AppError {
     fn from(err: NoteError) -> Self {
+        if let NoteError::Unsupported(inner) = err {
+            return AppError::from(inner);
+        }
         if let NoteError::Rejected(detail) = &err
             && !detail.is_empty()
         {
@@ -129,5 +139,20 @@ mod tests {
         );
         let app = AppError::from(NoteError::TooLarge);
         assert_eq!((app.code, app.message.as_str()), (2211, "note_too_large"));
+        let unsupported = NoteError::Unsupported(crate::capability::UnsupportedError::new(
+            crate::capability::FEATURE_FILES,
+        ));
+        assert_eq!(
+            unsupported.to_string(),
+            "2280 the mail server of this account does not support file storage"
+        );
+        let app = AppError::from(unsupported);
+        assert_eq!(
+            (app.code, app.message.as_str()),
+            (
+                2280,
+                "the mail server of this account does not support file storage"
+            )
+        );
     }
 }

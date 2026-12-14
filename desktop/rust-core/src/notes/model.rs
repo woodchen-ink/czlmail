@@ -16,12 +16,51 @@ fn is_false(b: &bool) -> bool {
 }
 
 /// 只存本机; 开启笔记不会顺带开启 MCP。
+///
+/// 界面传来的 `null` 与缺键都按零值 (同 Go 的 `encoding/json`); 读 notes.db 里的记录时
+/// 缺键保持默认的开启, 见 [`Config::from_record`]。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Config {
+    #[serde(deserialize_with = "crate::gojson::null_default")]
     pub enabled: bool,
+    #[serde(deserialize_with = "crate::gojson::null_default")]
     pub allow_read: bool,
+    #[serde(deserialize_with = "crate::gojson::null_default")]
     pub allow_write: bool,
+}
+
+impl Config {
+    /// 读 notes.db 里存的设置。Go 版把记录解进默认值 (开启、允许读) 上: 缺的键与 `null` 保持默认,
+    /// 而 serde 的 `default` 会给 false, 早期版本存下的记录少了键时笔记会被当成关闭。
+    pub(super) fn from_record(value: &str) -> serde_json::Result<Self> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Record {
+            #[serde(default)]
+            enabled: Option<bool>,
+            #[serde(default)]
+            allow_read: Option<bool>,
+            #[serde(default)]
+            allow_write: Option<bool>,
+        }
+        let r: Record = serde_json::from_str(value)?;
+        let base = Self::initial();
+        Ok(Self {
+            enabled: r.enabled.unwrap_or(base.enabled),
+            allow_read: r.allow_read.unwrap_or(base.allow_read),
+            allow_write: r.allow_write.unwrap_or(base.allow_write),
+        })
+    }
+
+    /// 还没存过设置时的值: 开启笔记、MCP 只读。
+    pub(super) fn initial() -> Self {
+        Self {
+            enabled: true,
+            allow_read: true,
+            allow_write: false,
+        }
+    }
 }
 
 /// 一个个人账号与远端一个已有目录的绑定。
@@ -138,15 +177,25 @@ pub struct Diff {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Edit {
+    #[serde(deserialize_with = "crate::gojson::null_default")]
     pub vault_id: String,
+    #[serde(deserialize_with = "crate::gojson::null_default")]
     pub id: String,
+    #[serde(deserialize_with = "crate::gojson::null_default")]
     pub parent_id: String,
+    #[serde(deserialize_with = "crate::gojson::null_default")]
     pub name: String,
+    #[serde(deserialize_with = "crate::gojson::null_default")]
     pub content: String,
+    #[serde(deserialize_with = "crate::gojson::null_default")]
     pub expected_revision: i64,
+    #[serde(deserialize_with = "crate::gojson::null_default")]
     pub idempotency_key: String,
     /// 名字被占用时 `create` 依次改用 " 2"、" 3"…, 而不是拒绝。
-    #[serde(skip_serializing_if = "is_false")]
+    #[serde(
+        skip_serializing_if = "is_false",
+        deserialize_with = "crate::gojson::null_default"
+    )]
     pub unique: bool,
 }
 
@@ -198,6 +247,48 @@ mod tests {
             assert!(!valid_name(bad), "{bad:?}");
         }
         assert!(!valid_name(&"x".repeat(241)));
+    }
+
+    /// Go 把记录解进默认值上: 缺的键保持开启; 界面传 null 按零值。
+    #[test]
+    fn config_record_keeps_defaults_like_go() {
+        assert_eq!(Config::from_record("{}").unwrap(), Config::initial());
+        assert_eq!(
+            Config::from_record(r#"{"enabled":false}"#).unwrap(),
+            Config {
+                enabled: false,
+                allow_read: true,
+                allow_write: false
+            }
+        );
+        assert_eq!(
+            Config::from_record(r#"{"allowWrite":true,"allowRead":null}"#).unwrap(),
+            Config {
+                enabled: true,
+                allow_read: true,
+                allow_write: true
+            }
+        );
+        let from_ui: Config = serde_json::from_str(r#"{"enabled":true,"allowRead":null}"#).unwrap();
+        assert_eq!(
+            from_ui,
+            Config {
+                enabled: true,
+                allow_read: false,
+                allow_write: false
+            }
+        );
+        let edit: Edit = serde_json::from_str(
+            r#"{"vaultId":"v","id":null,"content":null,"expectedRevision":null,"unique":null}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            edit,
+            Edit {
+                vault_id: "v".into(),
+                ..Edit::default()
+            }
+        );
     }
 
     #[test]

@@ -40,6 +40,9 @@ mod filters;
 pub mod hooks;
 mod mail_local;
 mod message_tags;
+mod notes_api;
+mod notes_files;
+mod notes_journal;
 mod pim_local;
 mod reminders;
 mod search_scope;
@@ -121,6 +124,8 @@ pub struct App {
     pub(crate) emls: eml::Registry,
     pub(crate) unread: unread::Badge,
     pub(crate) hooks: hooks::Hooks,
+    /// 笔记库与笔记同步的调度 (Go 的 `noteState`)。
+    pub(crate) notes: notes_api::NoteState,
 }
 
 impl App {
@@ -139,6 +144,7 @@ impl App {
             emls: eml::Registry::default(),
             unread: unread::Badge::default(),
             hooks: hooks::Hooks::default(),
+            notes: notes_api::NoteState::default(),
         })
     }
 
@@ -168,6 +174,12 @@ impl App {
             return Some(result);
         }
         if let Some(result) = unified::dispatch(self, method, args).await {
+            return Some(result);
+        }
+        if let Some(result) = notes_api::dispatch(self, method, args).await {
+            return Some(result);
+        }
+        if let Some(result) = notes_files::dispatch(self, method, args).await {
             return Some(result);
         }
         search_scope::dispatch(self, method, args).await
@@ -241,6 +253,9 @@ fn local_method(name: &str) -> Option<LocalMethod> {
         .or_else(|| eml::method(name))
         .or_else(|| unread::method(name))
         .or_else(|| pim_local::method(name))
+        .or_else(|| notes_api::method(name))
+        .or_else(|| notes_journal::method(name))
+        .or_else(|| notes_files::method(name))
 }
 
 /// 已经接入的全部方法名 (测试列出 Go 方法的覆盖情况用)。
@@ -251,4 +266,6 @@ pub(crate) fn implemented(name: &str) -> bool {
         || mail_local::ASYNC_METHODS.contains(&name)
         || unified::ASYNC_METHODS.contains(&name)
         || search_scope::ASYNC_METHODS.contains(&name)
+        || notes_api::ASYNC_METHODS.contains(&name)
+        || notes_files::ASYNC_METHODS.contains(&name)
 }

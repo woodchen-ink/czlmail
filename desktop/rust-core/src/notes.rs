@@ -31,6 +31,12 @@ mod trash;
 #[cfg(test)]
 mod testing;
 
+/// 测试用的内存远端 (有一个 id 为 `root` 的目录), 给 App 层的测试绑定笔记库用。
+#[cfg(test)]
+pub(crate) fn testing_remote() -> Arc<dyn Remote> {
+    testing::FakeRemote::new()
+}
+
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -106,11 +112,7 @@ impl Service {
             "CREATE TABLE IF NOT EXISTS records (kind TEXT NOT NULL,id TEXT NOT NULL,value TEXT NOT NULL,PRIMARY KEY(kind,id)); CREATE TABLE IF NOT EXISTS requests (key TEXT PRIMARY KEY, digest TEXT NOT NULL, result TEXT NOT NULL);",
         )
         .map_err(storage)?;
-        let mut config = Config {
-            enabled: true,
-            allow_read: true,
-            allow_write: false,
-        };
+        let mut config = Config::initial();
         let mut vaults = HashMap::new();
         let mut entries = HashMap::new();
         {
@@ -123,7 +125,7 @@ impl Service {
                 let id: String = row.get(1).map_err(storage)?;
                 let value: String = row.get(2).map_err(storage)?;
                 match kind.as_str() {
-                    "config" => config = serde_json::from_str(&value).map_err(storage)?,
+                    "config" => config = Config::from_record(&value).map_err(storage)?,
                     "vault" => {
                         vaults.insert(id, serde_json::from_str(&value).map_err(storage)?);
                     }
