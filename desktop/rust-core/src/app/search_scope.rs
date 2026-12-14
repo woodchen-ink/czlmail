@@ -17,7 +17,7 @@ use serde_json::Value;
 use super::{
     App, Args,
     args::reply,
-    mail_local::{FILL_PAGE_TIMEOUT, with_codes},
+    mail_local::FILL_PAGE_TIMEOUT,
     smart_folders::{SMART_VIEW_PREFIX, smart_folder_query},
     state::ServerQuery,
     unified::{UNIFIED_UNREAD, split_view_account},
@@ -272,7 +272,7 @@ impl App {
         results.sort_by_key(|(i, _)| *i);
         let mut merged: Vec<EmailSummary> = results.into_iter().flat_map(|(_, l)| l).collect();
         newest_first(&mut merged, limit);
-        Ok(Some(with_codes(merged)))
+        Ok(Some(merged))
     }
 
     /// 检索一个账号里的范围; `server` 为真时合并服务端的结果。

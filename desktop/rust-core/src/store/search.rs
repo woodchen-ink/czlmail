@@ -4,7 +4,7 @@ use rusqlite::{params, params_from_iter, types::Value};
 
 use super::{
     Store, StoreError, StoreResult,
-    query::{EmailSummary, list_columns, query_summaries},
+    query::{EmailSummary, list_columns, paged_list_sql, query_summaries},
     sql_util::{count, escape_like, placeholders, text},
     unified::{EmailFilter, MailboxRef, filter_conds, filter_where},
 };
@@ -50,14 +50,12 @@ impl Store {
         if too_short_for_fts(query) {
             return self.search_by_prefix(account_id, query, limit);
         }
-        let sql = format!(
-            "SELECT {}
-             FROM emails_fts f
+        let sql = paged_list_sql(
+            "FROM emails_fts f
              JOIN emails e ON e.rowid = f.rowid
-             WHERE emails_fts MATCH ?1 AND e.account_id = ?2
-             ORDER BY e.received_at DESC
-             LIMIT ?3",
-            list_columns()
+             WHERE emails_fts MATCH ?1 AND e.account_id = ?2",
+            false,
+            "LIMIT ?3",
         );
         self.read(|db| {
             query_summaries(
@@ -76,14 +74,12 @@ impl Store {
         limit: usize,
     ) -> StoreResult<Vec<EmailSummary>> {
         let pattern = like_pattern(query);
-        let sql = format!(
-            r"SELECT {}
-             FROM emails e
+        let sql = paged_list_sql(
+            r"FROM emails e
              WHERE e.account_id = ?1
-               AND (e.subject LIKE ?2 ESCAPE '\' OR e.from_json LIKE ?2 ESCAPE '\')
-             ORDER BY e.received_at DESC
-             LIMIT ?3",
-            list_columns()
+               AND (e.subject LIKE ?2 ESCAPE '\' OR e.from_json LIKE ?2 ESCAPE '\')",
+            false,
+            "LIMIT ?3",
         );
         self.read(|db| query_summaries(db, &sql, params![account_id, pattern, count(limit)]))
     }
@@ -137,14 +133,10 @@ impl Store {
             args.insert(0, text(&matches.join(" AND ")));
         }
         args.push(count(limit));
-        let sql = format!(
-            "SELECT {}
-             {from}
-             WHERE {}
-             ORDER BY e.received_at DESC
-             LIMIT ?",
-            list_columns(),
-            wheres.join("\n\t\t  AND ")
+        let sql = paged_list_sql(
+            &format!("{from}\n WHERE {}", wheres.join("\n\t\t  AND ")),
+            false,
+            "LIMIT ?",
         );
         self.read(|db| query_summaries(db, &sql, params_from_iter(args)))
     }

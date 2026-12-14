@@ -98,10 +98,7 @@ impl App {
         if let Some(id) = base.strip_prefix(SMART_VIEW_PREFIX) {
             let id = id.to_owned();
             return self
-                .blocking(move |a| {
-                    a.list_smart_folder(&id, &only, limit, offset)
-                        .map(super::mail_local::with_codes)
-                })
+                .blocking(move |a| a.list_smart_folder(&id, &only, limit, offset))
                 .await;
         }
         let view_kind = base.clone();
@@ -138,10 +135,8 @@ impl App {
         }
         fills.join_all().await;
         self.blocking(move |a| {
-            let list = a
-                .store()?
-                .emails_in_mailboxes(&boxes, unread, limit, offset)?;
-            Ok(super::mail_local::with_codes(list))
+            Ok(a.store()?
+                .emails_in_mailboxes(&boxes, unread, limit, offset)?)
         })
         .await
     }

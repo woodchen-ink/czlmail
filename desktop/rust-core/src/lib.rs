@@ -23,6 +23,7 @@ pub mod jmap;
 #[cfg(any(test, feature = "test-support"))]
 pub mod jmaptest;
 pub mod keychain;
+pub mod launch;
 pub mod local_http;
 pub mod mcpbridge;
 pub mod notes;

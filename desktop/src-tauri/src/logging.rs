@@ -6,8 +6,8 @@ use std::{
     fs::{File, OpenOptions},
     io::{self, Write},
     path::Path,
-    sync::{Mutex, MutexGuard, OnceLock},
-    time::{Duration, Instant},
+    sync::{Mutex, MutexGuard},
+    time::Duration,
 };
 
 use tracing_subscriber::fmt::MakeWriter;
@@ -15,18 +15,14 @@ use tracing_subscriber::fmt::MakeWriter;
 /// 超过后启动时把日志轮转为 `.old`, 只保留一份旧日志。
 const MAX_LOG_BYTES: u64 = 5 << 20;
 
-/// 进程启动时刻。启动各阶段的日志带上距此的耗时, 白屏时据此区分程序慢还是系统慢。
-static PROCESS_START: OnceLock<Instant> = OnceLock::new();
-
 /// 记下进程启动时刻; 在 `run` 的第一行调用。
 pub(crate) fn mark_process_start() {
-    PROCESS_START.get_or_init(Instant::now);
+    czlmail_core::launch::mark_process_start();
 }
 
 /// 距进程启动的耗时, 精确到毫秒。
 pub(crate) fn since_start() -> Duration {
-    let elapsed = PROCESS_START.get_or_init(Instant::now).elapsed();
-    Duration::from_millis(u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX))
+    czlmail_core::launch::since_start()
 }
 
 pub(crate) fn init() {

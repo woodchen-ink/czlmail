@@ -14,7 +14,7 @@ use tokio::task::JoinSet;
 use super::{
     App, Args,
     args::reply,
-    mail_local::{FILL_PAGE_TIMEOUT, with_codes},
+    mail_local::FILL_PAGE_TIMEOUT,
     mailbox_admin::EVENT_MAIL_CHANGED,
     smart_folders::{SmartFolder, smart_folder_query},
     unified::page_bounds,
@@ -258,7 +258,7 @@ impl App {
             .blocking(move |a| Ok(a.store()?.emails_with(&addresses, dir, limit, offset)?))
             .await?;
         Ok(CorrespondencePage {
-            emails: with_codes(list),
+            emails: list,
             total: server_total
                 .map(|n| i64::try_from(n).unwrap_or(i64::MAX))
                 .unwrap_or(local_total),

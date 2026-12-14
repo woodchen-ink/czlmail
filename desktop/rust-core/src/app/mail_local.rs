@@ -10,7 +10,7 @@ use serde_json::Value;
 use super::{App, Args, LocalMethod, args::reply, eml, unified::page_bounds};
 use crate::{
     AppResult,
-    store::{EmailDetail, EmailSummary, KIND_JUNK, KIND_TRASH, MailboxRef, StoreError},
+    store::{EmailSummary, KIND_JUNK, KIND_TRASH, MailboxRef, StoreError},
 };
 
 /// 限制翻页时向服务端补取的等待。超时就先显示本地已有的, 列表不能因为网络慢而卡在加载态。
@@ -85,19 +85,6 @@ pub(super) async fn dispatch(
     })
 }
 
-/// 给列表行填上验证码 (Go 的缓存层读出时就按主题与摘要认)。
-pub(super) fn with_codes(mut list: Vec<EmailSummary>) -> Vec<EmailSummary> {
-    for e in &mut list {
-        e.fill_code(&crate::otp::extract);
-    }
-    list
-}
-
-fn with_code(mut d: EmailDetail) -> EmailDetail {
-    d.fill_code(&crate::otp::extract);
-    d
-}
-
 /// 按收件时间倒序分页取邮件; 本地缓存不完整时先让服务端补齐这一页。
 async fn list_emails(app: &Arc<App>, args: &Args) -> AppResult<Value> {
     let account: String = args.get(0)?;
@@ -112,7 +99,7 @@ async fn list_emails(app: &Arc<App>, args: &Args) -> AppResult<Value> {
                 .emails_by_mailbox(&account, &mailbox, limit, offset)?)
         })
         .await?;
-    reply(with_codes(list))
+    reply(list)
 }
 
 /// 读单封邮件。`bodyFetched` 为 false 时正文尚未缓存, 前端应接着调用 FetchBody。
@@ -132,9 +119,8 @@ pub(super) async fn get_email_json(
     if eml::is_eml_id(&id) {
         return app.eml_detail(&id);
     }
-    let read = |account: String, id: String| {
-        app.blocking(move |a| Ok(a.store()?.email(&account, &id).map(with_code)))
-    };
+    let read =
+        |account: String, id: String| app.blocking(move |a| Ok(a.store()?.email(&account, &id)));
     match read(account.clone(), id.clone()).await? {
         Err(StoreError::NotFound) if app.ensure_email(&account, &id).await => {
             reply(read(account, id).await??)
@@ -226,7 +212,7 @@ fn thread_emails(
     if email_id.is_empty() {
         return Ok(None);
     }
-    let mut list = with_codes(store.thread_emails(account_id, email_id, 200)?);
+    let mut list = store.thread_emails(account_id, email_id, 200)?;
     store.fill_mailbox_ids(account_id, &mut list)?;
     Ok(Some(list))
 }
@@ -256,9 +242,7 @@ fn list_todo_emails(a: &App) -> AppResult<Vec<EmailSummary>> {
             }
         }
     }
-    Ok(with_codes(
-        store.flagged_in_mailboxes(&boxes, TODO_EMAIL_LIMIT)?,
-    ))
+    Ok(store.flagged_in_mailboxes(&boxes, TODO_EMAIL_LIMIT)?)
 }
 
 #[cfg(test)]

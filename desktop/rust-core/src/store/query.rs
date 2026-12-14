@@ -205,6 +205,33 @@ pub(super) fn list_columns() -> String {
     format!("{}{}", *SUMMARY_COLUMNS, *THREAD_COUNT_COLUMN)
 }
 
+/// 按收件时间分页的列表查询: 先只排出这一页的键, 再回表算摘要列。
+///
+/// SQLite 把结果列算好才放进排序器: 一步写成 `SELECT 摘要列 … ORDER BY … LIMIT` 时, 每封符合条件的邮件
+/// (统一收件箱、整库搜索是上万封) 都要算一遍关键字与会话计数的子查询, 排完再丢掉页外的。
+/// `source` 是 `FROM … WHERE …` (邮件表别名 e), `tie` 为真时同一时刻的按账号、id 排 (与一步写法的
+/// `ORDER BY e.received_at DESC, e.account_id, e.id` 相同), 否则只按时间; `page` 是 LIMIT / OFFSET 子句。
+pub(super) fn paged_list_sql(source: &str, tie: bool, page: &str) -> String {
+    let (inner, outer) = if tie {
+        (
+            "e.received_at DESC, e.account_id, e.id",
+            "page.page_at DESC, page.page_account, page.page_id",
+        )
+    } else {
+        ("e.received_at DESC", "page.page_at DESC")
+    };
+    format!(
+        "SELECT {}
+         FROM (SELECT e.account_id AS page_account, e.id AS page_id, e.received_at AS page_at
+               {source}
+               ORDER BY {inner}
+               {page}) AS page
+         CROSS JOIN emails e ON e.account_id = page.page_account AND e.id = page.page_id
+         ORDER BY {outer}",
+        list_columns()
+    )
+}
+
 /// 拆开 group_concat 拼起来的标签并排序。
 fn split_labels(v: Option<String>) -> Vec<String> {
     let mut out: Vec<String> = match v {
@@ -428,25 +455,28 @@ impl Store {
 }
 
 /// 置顶的邮件, 按收件时间倒序。
+///
+/// CROSS JOIN 固定从关键字索引出发: 库里没有 ANALYZE 统计, 写成普通 JOIN 时查询规划器为省掉排序
+/// 改为按 idx_emails_received 逐封扫整个账号再回查关键字, 万封的收件箱里没有置顶邮件也要几十毫秒。
 fn pinned_in_mailbox(
     db: &Connection,
     account_id: &str,
     mailbox_id: &str,
 ) -> StoreResult<Vec<EmailSummary>> {
-    query_summaries(
-        db,
-        &format!(
-            "SELECT {}
-             FROM email_keywords p
-             JOIN email_mailboxes m
-               ON m.account_id = p.account_id AND m.email_id = p.email_id
-             JOIN emails e
-               ON e.account_id = p.account_id AND e.id = p.email_id
-             WHERE p.account_id = ?1 AND p.keyword = '$pinned' AND m.mailbox_id = ?2
-             ORDER BY e.received_at DESC",
-            list_columns()
-        ),
-        params![account_id, mailbox_id],
+    query_summaries(db, &pinned_sql(), params![account_id, mailbox_id])
+}
+
+fn pinned_sql() -> String {
+    format!(
+        "SELECT {}
+         FROM email_keywords p
+         CROSS JOIN email_mailboxes m
+           ON m.account_id = p.account_id AND m.email_id = p.email_id
+         CROSS JOIN emails e
+           ON e.account_id = p.account_id AND e.id = p.email_id
+         WHERE p.account_id = ?1 AND p.keyword = '$pinned' AND m.mailbox_id = ?2
+         ORDER BY e.received_at DESC",
+        list_columns()
     )
 }
 
@@ -572,6 +602,36 @@ mod tests {
             }
         }
         assert_eq!(got.join(" "), "c e a b d");
+    }
+
+    /// 找置顶邮件从关键字索引出发, 不按时间扫整个账号 (没有 ANALYZE 统计时规划器曾这样选)。
+    #[test]
+    fn pinned_lookup_starts_from_keyword_index() {
+        let (s, _dir) = testing::open();
+        let plan: Vec<String> = s
+            .read(|db| {
+                let sql = format!(
+                    "EXPLAIN QUERY PLAN {}",
+                    super::pinned_sql()
+                        .replace("?1", "'acc'")
+                        .replace("?2", "'inbox'")
+                );
+                let mut stmt = db.prepare(&sql).unwrap();
+                let rows = stmt
+                    .query_map([], |r| r.get::<_, String>(3))
+                    .unwrap()
+                    .collect::<Result<Vec<_>, _>>()
+                    .unwrap();
+                Ok(rows)
+            })
+            .unwrap();
+        let first = plan
+            .iter()
+            .find(|l| l.starts_with("SEARCH") || l.starts_with("SCAN"));
+        assert!(
+            first.is_some_and(|l| l.contains("idx_email_keywords_kw")),
+            "{plan:?}"
+        );
     }
 
     /// 收件箱里的会话不列出、不计入已删到回收站的往来; 从回收站里看时全部列出。
