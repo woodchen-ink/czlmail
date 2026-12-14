@@ -20,9 +20,11 @@ pub(crate) struct FilterState {
     pub(crate) script: String,
 }
 
-/// 服务器上的脚本 (没有脚本时为空串) 转成界面的数据。
-///
-/// 元数据块损坏时 Go 版把解析错误原样交给界面 (不带码); 这里报 2180 (读过滤器失败)。
+/// 规则编辑器写的元数据块读不懂。Go 版把解析错误原样交给界面 (不带码), 这里新编 2199;
+/// 不能用 2180: 那是 Go 版的「SieveScript/get 响应异常」, 界面按码显示说明会说错。
+pub(crate) const CODE_BAD_METADATA: u16 = 2199;
+
+/// 服务器上的脚本 (没有脚本时为空串) 转成界面的数据; 元数据块损坏时报 [`CODE_BAD_METADATA`]。
 pub(crate) fn filter_state(script: String) -> AppResult<FilterState> {
     match sieve::parse(&script) {
         Ok(rules) => Ok(FilterState {
@@ -38,7 +40,7 @@ pub(crate) fn filter_state(script: String) -> AppResult<FilterState> {
         Err(err) => {
             tracing::warn!(error = %err, "read filter rules");
             Err(AppError::new(
-                2180,
+                CODE_BAD_METADATA,
                 "filter rules in the script cannot be read",
             ))
         }
@@ -72,6 +74,11 @@ mod tests {
 
         // 空脚本没有规则; 别的客户端写的脚本只能用原始编辑器。
         assert_eq!(filter_state(String::new()).unwrap().rules, Some(Vec::new()));
+        // 元数据块损坏: 2199, 不与 SieveScript/get 响应异常的 2180 混用。
+        let broken = script.replacen("\"r1\"", "r1", 1);
+        assert_ne!(broken, script);
+        assert_eq!(filter_state(broken).unwrap_err().code, CODE_BAD_METADATA);
+        assert_ne!(CODE_BAD_METADATA, 2180);
         let raw = filter_state("require \"fileinto\";\nfileinto \"x\";".into()).unwrap();
         assert_eq!(
             serde_json::to_value(&raw).unwrap(),

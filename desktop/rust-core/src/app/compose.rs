@@ -411,7 +411,8 @@ impl App {
         // 草稿没建出来, 或建好后的同步失败: 都报错 (同 Go, 界面下一次保存再试)。
         let (saved, synced) = s.save_draft(&d, &drafts).await;
         synced?;
-        let saved = saved.ok_or_else(|| AppError::new(2996, "draft not saved"))?;
+        // 同 Go 同步器的 `draft not created` (1104 响应形状不对); 2996 是「内部任务失败」。
+        let saved = saved.ok_or_else(|| AppError::new(1104, "draft not created"))?;
         if other {
             self.replace_draft_elsewhere(&req).await;
         }
