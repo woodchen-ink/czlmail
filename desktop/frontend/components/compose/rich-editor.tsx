@@ -3,13 +3,14 @@
 import { t } from "@/lib/i18n";
 import { useI18n } from "@/components/locale-provider";
 
-import { useEffect, useRef, type RefObject } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { EditorContent, useEditor, useEditorState, type Editor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import { Color, TextStyle } from "@tiptap/extension-text-style";
 import TextAlign from "@tiptap/extension-text-align";
 import { Table, TableCell, TableHeader, TableRow } from "@tiptap/extension-table";
-import Image from "@tiptap/extension-image";
+import { insertImageFiles, pastedImageFiles, ResizableImage } from "@/components/compose/resizable-image";
+import { EditorContextMenu, isPasteKey, pasteFromClipboard, type EditorMenuRequest } from "@/components/compose/editor-clipboard";
 import Placeholder from "@tiptap/extension-placeholder";
 import { SpellLanguage } from "@/components/compose/spellcheck-plugin";
 import {
@@ -53,6 +54,8 @@ interface Props {
    * 光标滚动定位时让出工具条的高度, 免得当前行被它挡住。
    */
   stickyToolbar?: boolean;
+  /** 正文图片显示用的地址 (内嵌图片的 cid: 换成本地地址), 见 ResizableImage。 */
+  resolveImageSrc?: (src: string) => string;
 }
 
 /**
@@ -63,9 +66,15 @@ interface Props {
  */
 const TEXT_COLORS = ["#000000", "#444444", "#C0392B", "#D35400", "#B7950B", "#1E8449", "#1F618D", "#7D3C98"];
 
-export function RichEditor({ content, placeholder, onChange, onReady, className, toolbarExtra, autoFocus, stickyToolbar }: Props) {
+export function RichEditor({ content, placeholder, onChange, onReady, className, toolbarExtra, autoFocus, stickyToolbar, resolveImageSrc }: Props) {
   useI18n();
   const toolbarRef = useRef<HTMLDivElement>(null);
+  const [menu, setMenu] = useState<EditorMenuRequest | null>(null);
+  // 扩展只在创建编辑器时配置一次, 地址转换经 ref 读最新的。
+  const resolveRef = useRef(resolveImageSrc);
+  useEffect(() => {
+    resolveRef.current = resolveImageSrc;
+  }, [resolveImageSrc]);
   const editor = useEditor({
     immediatelyRender: false,
     extensions: [
@@ -79,7 +88,9 @@ export function RichEditor({ content, placeholder, onChange, onReady, className,
       TableRow,
       TableHeader,
       TableCell,
-      Image.configure({ inline: true, allowBase64: true }),
+      // 节点视图在编辑器里调用它, 不在渲染时读 ref。
+      // eslint-disable-next-line react-hooks/refs
+      ResizableImage.configure({ resolveSrc: (src) => resolveRef.current?.(src) ?? src }),
       Placeholder.configure({ placeholder: placeholder ?? "" }),
       SpellLanguage,
     ],
@@ -112,12 +123,28 @@ export function RichEditor({ content, placeholder, onChange, onReady, className,
           }
         : undefined,
       // Alt+F10 跳到格式工具条, 与 Word、TinyMCE、CKEditor 相同; 工具条里按 Esc 回到正文。
-      handleKeyDown: (_view, event) => {
+      handleKeyDown: (view, event) => {
+        // Shift+Insert 自己从剪贴板读, 与 Ctrl+V 结果相同 (含只有截图的剪贴板)。
+        if (isPasteKey(event)) {
+          event.preventDefault();
+          void pasteFromClipboard(view, !!resolveRef.current);
+          return true;
+        }
         if (event.key !== "F10" || !event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return false;
         const target = toolbarRef.current && currentToolbarItem(toolbarRef.current);
         if (!target) return false;
         event.preventDefault();
         target.focus();
+        return true;
+      },
+      // 粘贴截图 (Win+Shift+S、Print Screen) 或复制的图片: 剪贴板里只有图片文件, 默认什么也不插入。
+      // 只在能把图片转成内嵌部件的地方 (写信面板, 传了 resolveImageSrc) 接管, 签名编辑器里照旧。
+      handlePaste: (view, event) => {
+        if (!resolveRef.current) return false;
+        const files = pastedImageFiles(event.clipboardData);
+        if (files.length === 0) return false;
+        event.preventDefault();
+        void insertImageFiles({ view }, files);
         return true;
       },
     },
@@ -134,7 +161,19 @@ export function RichEditor({ content, placeholder, onChange, onReady, className,
   // 正文里按 Tab 才到工具条。工具条整体只占一个 Tab 停靠点, 里面用方向键移动 (WAI-ARIA toolbar)。
   return (
     <div className={cn("flex min-h-0 flex-col", className)}>
-      <EditorContent editor={editor} className="czl-scroll min-h-0 flex-1 overflow-y-auto" />
+      <EditorContent
+        editor={editor}
+        className="czl-scroll min-h-0 flex-1 overflow-y-auto"
+        onContextMenu={(e) => {
+          // 拼错的词由拼写菜单处理 (spellcheck-plugin 已 preventDefault)。
+          if (e.defaultPrevented || !editor) return;
+          e.preventDefault();
+          setMenu({ x: e.clientX, y: e.clientY });
+        }}
+      />
+      {editor && menu && (
+        <EditorContextMenu editor={editor} request={menu} images={!!resolveImageSrc} onClose={() => setMenu(null)} />
+      )}
       {editor && <Toolbar editor={editor} extra={toolbarExtra} containerRef={toolbarRef} sticky={stickyToolbar} />}
     </div>
   );
