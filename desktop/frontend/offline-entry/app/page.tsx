@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   createOfflineReader, PAGE, UNIFIED_VIEWS, unifiedLabel,
-  type Account, type Detail, type Header, type Invoke, type MailboxRow, type Destination,
+  type Account, type Detail, type Header, type Invoke, type MailboxRow, type Destination, type SavedFolder,
 } from "@/lib/offline/reader";
 
 type Reader = ReturnType<typeof createOfflineReader>;
@@ -22,6 +22,7 @@ function injectedTransport() {
 export default function OfflinePage() {
   const [reader, setReader] = useState<Reader | null>(null);
   const [groups, setGroups] = useState<Group[]>([]);
+  const [saved, setSaved] = useState<SavedFolder[] | null>([]);
   const [startup, setStartup] = useState("正在检查离线示例…");
   useEffect(() => {
     let stale = false;
@@ -36,6 +37,7 @@ export default function OfflinePage() {
       next.close();
       setReader(null);
       setGroups([]);
+      setSaved([]);
       setStartup("离线窗口已关闭。请重新打开离线示例。");
     };
     // Also discard a renderer restored from history; cached JS state is not
@@ -46,11 +48,15 @@ export default function OfflinePage() {
     void (async () => {
       await next.ready();
       const accounts = await next.accounts();
-      const result = await Promise.all(accounts.map(async (account) => ({
-        account, folders: await next.mailboxes(account.id),
-      })));
+      const [result, savedFolders] = await Promise.all([
+        Promise.all(accounts.map(async (account) => ({
+          account, folders: await next.mailboxes(account.id),
+        }))),
+        next.savedFolders().catch(() => null),
+      ]);
       if (stale) return;
       setGroups(result);
+      setSaved(savedFolders);
       setReader(next);
     })().catch(() => {
       if (!stale) {
@@ -72,12 +78,14 @@ export default function OfflinePage() {
         <h1 className="font-semibold">CZL Mail · 只读离线示例</h1>
         <p className="text-sm text-muted-foreground">仅显示虚构邮件，不会登录、同步或修改邮件。</p>
       </header>
-      {reader ? <OfflineMailbox reader={reader} groups={groups} /> : <p role="status" className="p-4">{startup}</p>}
+      {reader ? <OfflineMailbox reader={reader} groups={groups} saved={saved} /> : <p role="status" className="p-4">{startup}</p>}
     </main>
   );
 }
 
-function OfflineMailbox({ reader, groups }: { reader: Reader; groups: Group[] }) {
+function OfflineMailbox({ reader, groups, saved }: {
+  reader: Reader; groups: Group[]; saved: SavedFolder[] | null;
+}) {
   const [position, setPosition] = useState<{ destination: Destination; offset: number; query: string; revision: number }>({
     destination: { type: "unified", view: "inbox" }, offset: 0, query: "", revision: 0,
   });
@@ -101,6 +109,17 @@ function OfflineMailbox({ reader, groups }: { reader: Reader; groups: Group[] })
             </Button>
           </li>)}</ul>
         </section>
+        {saved === null && <p role="status" className="px-2 text-sm">无法读取本地筛选文件夹。</p>}
+        {saved && saved.length > 0 && <section aria-label="本地筛选文件夹" className="py-2">
+          <h2 className="px-2 text-sm font-medium">筛选文件夹</h2>
+          <ul>{saved.map((item) => <li key={item.id}>
+            <Button aria-pressed={destination.type === "saved" && destination.saved.id === item.id}
+              variant="ghost" className="max-w-full"
+              onClick={() => navigate({type:"saved",saved:item},0)}>
+              <span className="truncate">{item.name}</span>
+            </Button>
+          </li>)}</ul>
+        </section>}
         {groups.map(({ account, folders }) => <section key={account.id} className="py-2">
           <h2 className="px-2 text-sm font-medium">{account.name}</h2>
           <ul>{folders.map((item) => <li key={item.id}>
@@ -140,17 +159,22 @@ function OfflinePageSelection({ reader, destination, offset, query, submitQuery,
   }
   const folder = destination.type === "folder" ? destination.folder : null;
   const view = destination.type === "unified" ? destination.view : "inbox";
+  const savedId = destination.type === "saved" ? destination.saved.id : null;
+  const scopeLabel = destination.type === "saved" ? destination.saved.name :
+    folder ? "当前文件夹" : unifiedLabel(view);
   useEffect(() => {
     let stale = false;
-    const load = query
-      ? reader.search(folder, query, view).then((result) => ({ ...result, more: false }))
-      : reader.page(folder, offset, view);
+    const load = savedId
+      ? reader.savedMessages(savedId, query).then((result) => ({ ...result, more: false }))
+      : query
+        ? reader.search(folder, query, view).then((result) => ({ ...result, more: false }))
+        : reader.page(folder, offset, view);
     void load.then(
       (next) => { if (!stale) setPage(next); },
       () => { if (!stale) setFailed(true); },
     );
     return () => { stale = true; };
-  }, [reader, folder, offset, query, view]);
+  }, [reader, folder, offset, query, view, savedId]);
 
   return <>
     <section aria-label={query ? "本地搜索结果" : "邮件列表"}>
@@ -160,8 +184,8 @@ function OfflinePageSelection({ reader, destination, offset, query, submitQuery,
         if (text && [...text].length <= 128) submitQuery(text);
       }}>
         <input className="min-w-0 flex-1 rounded border px-2"
-          aria-label={"搜索" + (folder ? "当前文件夹" : unifiedLabel(view)) + "缓存"}
-          placeholder={"搜索" + (folder ? "当前文件夹" : unifiedLabel(view)) + "缓存"}
+          aria-label={"搜索" + scopeLabel + "缓存"}
+          placeholder={"搜索" + scopeLabel + "缓存"}
           value={input} maxLength={256} onChange={(event) => setInput(event.target.value)} />
         <Button type="submit" variant="outline"
           disabled={!input.trim() || [...input.trim()].length > 128}>搜索</Button>
@@ -183,7 +207,7 @@ function OfflinePageSelection({ reader, destination, offset, query, submitQuery,
             </Button>
           </li>)}
         </ol>}
-      {page?.limited && <p role="status">仅显示前 {PAGE} 封匹配邮件，请缩小搜索范围。</p>}
+      {page?.limited && <p role="status">仅显示前 {PAGE} 封匹配邮件，请缩小查询条件。</p>}
       {!query && page && (offset > 0 || page.more) && <div className="flex gap-2 py-2">
         <Button variant="outline" disabled={offset === 0} onClick={() => navigate(offset - PAGE)}>上一页</Button>
         <Button variant="outline" disabled={!page.more} onClick={() => navigate(offset + PAGE)}>下一页</Button>

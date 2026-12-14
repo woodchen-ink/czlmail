@@ -18,6 +18,8 @@ enum OfflineRequest {
     OfflineFixtureStatus([(); 0]),
     ListAccounts([(); 0]),
     ListMailboxes((String,)),
+    ListOfflineSavedFolders([(); 0]),
+    ListOfflineSavedMessages((String,)),
     ListUnified(UnifiedView, i64, i64),
     ListEmails(String, String, i64, i64),
     GetOfflineEmail(String, String),
@@ -65,6 +67,7 @@ struct OfflineSearch {
 enum SearchTarget {
     Inbox,
     Unified { view: UnifiedView },
+    Saved { id: String },
     Folder {
         #[serde(rename = "accountId")]
         account_id: String,
@@ -189,6 +192,13 @@ impl FixtureHost {
             _ if !self.ready => return Err(DENIED.into()),
             OfflineRequest::ListAccounts(args) => Request::ListAccounts(args),
             OfflineRequest::ListMailboxes(args) => Request::ListMailboxes(args),
+            OfflineRequest::ListOfflineSavedFolders([]) => {
+                return crate::scoped::offline_saved_folders(&self.preview.0)
+                    .map_err(|e| e.to_string());
+            }
+            OfflineRequest::ListOfflineSavedMessages((id,)) => {
+                return self.saved_messages(&id, "");
+            }
             OfflineRequest::ListUnified(view, limit, offset) if safe_page(limit, offset) => {
                 Request::ListUnified(view.name().to_owned(), limit, offset)
             }
@@ -198,11 +208,23 @@ impl FixtureHost {
                 Request::ListEmails(account, mailbox, limit, offset)
             }
             OfflineRequest::GetOfflineEmail(account, id) => Request::GetOfflineEmail(account, id),
+            OfflineRequest::SearchCurrent(OfflineSearch { target: SearchTarget::Saved { id }, query }) => {
+                if query.trim().is_empty() || query.trim().chars().count() > 128 {
+                    return Err(DENIED.into());
+                }
+                return self.saved_messages(&id, query.trim());
+            }
             OfflineRequest::SearchCurrent(search) => search.into_core()?,
             OfflineRequest::ThreadEmails(account, id) => Request::ThreadEmails(account, id),
             _ => return Err(DENIED.into()),
         };
         self.preview.dispatch(core).map_err(|e: Error| e.to_string())
+    }
+
+    fn saved_messages(&self, id: &str, query: &str) -> Result<Value, String> {
+        let sign_ins = crate::startup::SIGN_INS.map(|s| (s.endpoint, s.prefix));
+        crate::scoped::offline_saved_messages(&self.preview.0, id, query, &sign_ins)
+            .map_err(|e| e.to_string())
     }
 }
 
@@ -341,4 +363,51 @@ fn bounded_built_in_views_reuse_the_actual_local_dispatcher() {
         });
         assert!(host.handle(WINDOW, HOME, &query.to_string()).is_err());
     }
+}
+
+#[test]
+fn saved_offline_views_project_only_descriptors_and_do_not_broaden_accounts() {
+    let mut host = FixtureHost::for_contract_test(Some([1; 32]), [1; 32]).unwrap();
+    // Only this test's in-memory database is seeded. The host is read-only
+    // again before invoking the same gated requests a renderer would use.
+    host.preview.0.pragma_update(None, "query_only", false).unwrap();
+    for (id, value) in [
+        ("0123456789abcdef", r#"{"name":"Later","created":5,"scope":"inbox"}"#),
+        ("1111111111111111", r#"{"name":" Today  First ","position":1,"scope":"inbox","accounts":["https://missing.example.invalid/jmap#c"]}"#),
+        ("2222222222222222", r#"{"name":"","position":2}"#),
+    ] {
+        host.preview.0.execute(
+            "INSERT INTO app_settings(key,value) VALUES(?1,?2)",
+            [format!("smartFolder:{id}"), value.to_owned()],
+        ).unwrap();
+    }
+    host.preview.0.pragma_update(None, "query_only", true).unwrap();
+    let list = r#"{"method":"ListOfflineSavedFolders","args":[]}"#;
+    let init = r#"{"method":"OfflineFixtureStatus","args":[]}"#;
+    assert!(host.handle(WINDOW, HOME, list).is_err());
+    host.handle(WINDOW, HOME, init).unwrap();
+    assert_eq!(host.handle(WINDOW, HOME, list).unwrap(), serde_json::json!([
+        {"id":"1111111111111111","name":"Today First"},
+        {"id":"0123456789abcdef","name":"Later"},
+    ]));
+    let open = r#"{"method":"ListOfflineSavedMessages","args":["0123456789abcdef"]}"#;
+    let expected = host.handle(WINDOW, HOME, r#"{"method":"ListUnified","args":["inbox",26,0]}"#).unwrap();
+    let opened = host.handle(WINDOW, HOME, open).unwrap();
+    let pairs = |value: &Value| -> std::collections::BTreeSet<(String, String)> {
+        value.as_array().unwrap().iter().map(|row| {
+            (row["accountId"].as_str().unwrap().to_owned(), row["id"].as_str().unwrap().to_owned())
+        }).collect()
+    };
+    assert_eq!(pairs(&opened), pairs(&expected));
+    let unavailable = r#"{"method":"ListOfflineSavedMessages","args":["1111111111111111"]}"#;
+    assert_eq!(host.handle(WINDOW, HOME, unavailable).unwrap(), Value::Null);
+    for denied in [
+        r#"{"method":"ListOfflineSavedMessages","args":["0123456789abcdef@c"]}"#,
+        r#"{"method":"ListOfflineSavedMessages","args":["2222222222222222"]}"#,
+        r#"{"method":"SearchCurrent","args":{"target":{"kind":"saved","id":"0123456789abcdef","view":"inbox"},"query":"a"}}"#,
+    ] {
+        assert!(host.handle(WINDOW, HOME, denied).is_err());
+    }
+    host.invalidate();
+    assert!(host.handle(WINDOW, HOME, open).is_err());
 }

@@ -163,3 +163,23 @@ test("built-in local views keep the same scope when switching from list to searc
   await reader.page(folder,0);
   assert.deepEqual(seen.at(-1),{method:"ListEmails",args:["c","in",26,0]});
 });
+
+test("saved folder browsing and search stay bounded, projected, and local", async () => {
+  const id = "0123456789abcdef";
+  const calls = [];
+  const reader = createOfflineReader(async (_, {request}) => {
+    calls.push(request);
+    if (request.method === "OfflineFixtureStatus") return {mode:"synthetic-read-only"};
+    if (request.method === "ListOfflineSavedFolders") return [{id,name:"工作",private:"discard"}];
+    return Array.from({length:26}, () => ({id:"same-id",accountId:"c"}));
+  });
+  await reader.ready();
+  assert.deepEqual(await reader.savedFolders(),[{id,name:"工作"}]);
+  assert.equal((await reader.savedMessages(id,"")).rows.length,25);
+  assert.deepEqual(calls.at(-1),{method:"ListOfflineSavedMessages",args:[id]});
+  assert.equal((await reader.savedMessages(id,"   a   ")).limited,true);
+  assert.deepEqual(calls.at(-1),{method:"SearchCurrent",args:{target:{kind:"saved",id},query:"a"}});
+  await assert.rejects(reader.savedMessages(id+"@c","a"),/1003/);
+  reader.close();
+  await assert.rejects(reader.savedFolders(),/1001/);
+});

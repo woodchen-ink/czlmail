@@ -40,6 +40,8 @@ struct Smart {
     attachment: bool,
     tags: Vec<String>,
     accounts: Vec<String>,
+    created: i64,
+    position: i64,
 }
 
 #[derive(Default)]
@@ -246,6 +248,7 @@ fn terms(s: &str, body: bool, matchers: &mut Vec<String>) -> Option<String> {
     None
 }
 
+#[derive(Default)]
 struct Conditions {
     text: Option<String>,
     body: Option<String>,
@@ -382,6 +385,69 @@ pub fn local(
         50
     };
     let plan = targets(db, scope, sign_ins)?;
+    read_plan(db, scope, &cond, plan, limit)
+}
+
+// No account rules, sign-in strings, or raw settings values cross this bridge.
+// Go generates 16 lower-case hex digits for its local saved-folder identifiers.
+fn saved_id(id: &str) -> bool {
+    id.len() == 16 && id.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+}
+
+pub(crate) fn offline_saved_folders(db: &Connection) -> Result<Value, Error> {
+    let mut stmt = db.prepare_cached(
+        "SELECT substr(key, length(?1)+1), value FROM app_settings
+         WHERE substr(key, 1, length(?1))=?1 ORDER BY key LIMIT 513",
+    )?;
+    let mut rows = stmt.query(["smartFolder:"])?;
+    let mut result = vec![];
+    let mut count = 0;
+    while let Some(row) = rows.next()? {
+        count += 1;
+        if count > 512 {
+            return Err(Error::Query);
+        }
+        let id: String = row.get(0)?;
+        if !saved_id(&id) {
+            continue;
+        }
+        let Ok(item) = serde_json::from_str::<Smart>(&row.get::<_, String>(1)?) else {
+            continue;
+        };
+        let name: String = item.name.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(64).collect();
+        if name.is_empty() {
+            continue; // Go tombstone
+        }
+        let rank = if item.position > 0 { item.position } else { i64::MAX };
+        result.push((rank, item.created, id, name));
+    }
+    result.sort_unstable_by(|a, b| (&a.0, &a.1, &a.2).cmp(&(&b.0, &b.1, &b.2)));
+    Ok(Value::Array(result.into_iter().map(|(_, _, id, name)| serde_json::json!({
+        "id": id, "name": name,
+    })).collect()))
+}
+
+pub(crate) fn offline_saved_messages(
+    db: &Connection, id: &str, query: &str, sign_ins: &[(&str, &str)],
+) -> Result<Value, Error> {
+    if !saved_id(id) {
+        return Err(Error::NotFound);
+    }
+    let scope = SearchScope {
+        kind: "folder".to_owned(),
+        view: format!("smart:{id}"),
+        ..SearchScope::default()
+    };
+    // Empty query means only the saved filters. Keep the legacy generic search
+    // API unchanged (empty search without explicit filters returns no rows).
+    let cond = Conditions::parse(&scope, query)?.unwrap_or_default();
+    let plan = targets(db, &scope, sign_ins)?;
+    read_plan(db, &scope, &cond, plan, 26)
+}
+
+fn read_plan(
+    db: &Connection, scope: &SearchScope, cond: &Conditions, plan: Plan, limit: i64,
+) -> Result<Value, Error> {
     let mut merged = vec![];
     for (account, boxes) in plan.groups {
         // Match Go: target enumeration errors propagate; a broken individual
@@ -391,7 +457,7 @@ pub fn local(
             &account,
             boxes.as_deref(),
             scope,
-            &cond,
+            cond,
             &plan.smart,
             limit,
         ) {

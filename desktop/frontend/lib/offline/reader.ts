@@ -1,7 +1,8 @@
 // Closed local reading surface. It never installs window.go or window.runtime.
 type Method = "OfflineFixtureStatus" | "ListAccounts" | "ListMailboxes" |
-  "ListUnified" | "ListEmails" | "GetOfflineEmail" | "ThreadEmails" | "SearchCurrent";
-type SearchTarget = { kind: "inbox" } | { kind: "unified"; view: UnifiedView } |
+  "ListUnified" | "ListEmails" | "GetOfflineEmail" | "ThreadEmails" | "SearchCurrent" |
+  "ListOfflineSavedFolders" | "ListOfflineSavedMessages";
+type SearchTarget = { kind: "inbox" } | { kind: "unified"; view: UnifiedView } | {kind: "saved"; id: string } |
   { kind: "folder"; accountId: string; mailboxId: string };
 type SearchArgs = { target: SearchTarget; query: string };
 export type Invoke = (command: "mail_preview", envelope: {
@@ -84,7 +85,11 @@ export type UnifiedView = (typeof UNIFIED_VIEWS)[number];
 export function unifiedLabel(view: UnifiedView): string {
   return view === "unread" ? "未读" : LABELS[ROLES.findIndex(role => role === view)] ?? view;
 }
-export type Destination = { type: "folder"; folder: Folder } | { type: "unified"; view: UnifiedView };
+export type SavedFolder = { id: string; name: string };
+export type Destination = { type: "folder"; folder: Folder } | { type: "unified"; view: UnifiedView } |
+  { type: "saved"; saved: SavedFolder };
+
+const savedId = /^[0-9a-f]{16}$/;
 
 export const PAGE = 25;
 const MAX_OFFSET = 10_000;
@@ -161,6 +166,30 @@ export function createOfflineReader(invoke: Invoke) {
         throw new Error("1003 mismatched mailbox account");
       }
       return { rows: rows.slice(0, PAGE), limited: rows.length > PAGE };
+    },
+    async savedFolders() {
+      const rows = list<unknown>(await call("ListOfflineSavedFolders"));
+      if (rows.length > 512) throw new Error("1003 invalid saved folder list");
+      const ids = new Set<string>();
+      return rows.map((row) => {
+        if (!row || typeof row !== "object") throw new Error("1003 invalid saved folder");
+        const {id, name} = row as Partial<SavedFolder>;
+        if (typeof id !== "string" || !savedId.test(id) || ids.has(id) ||
+            typeof name !== "string" || !name || [...name].length > 64) {
+          throw new Error("1003 invalid saved folder");
+        }
+        ids.add(id);
+        return {id, name};
+      });
+    },
+    async savedMessages(id: string, query: string) {
+      if (!savedId.test(id)) throw new Error("1003 invalid saved folder");
+      const text = query.trim();
+      if ([...text].length > 128) throw new Error("1003 invalid search");
+      const rows = list<Header>(await (text
+        ? send("SearchCurrent", {target:{kind:"saved",id},query:text})
+        : call("ListOfflineSavedMessages", id)));
+      return {rows: rows.slice(0, PAGE), limited: rows.length > PAGE};
     },
     async detail(key: Header) {
       const value = await call("GetOfflineEmail", key.accountId, key.id) as Detail | null;
