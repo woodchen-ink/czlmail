@@ -7,9 +7,9 @@ use std::{collections::HashMap, sync::Arc};
 
 use async_trait::async_trait;
 
-use super::{state::ServerQuery, state::Session, testing::TestApp};
+use super::testing::TestApp;
 use crate::{
-    AppResult, accountid,
+    accountid,
     jmap::{Client, capability},
     jmaptest::{self, BasicAuth},
     store::{AccountRow, upsert_accounts},
@@ -17,40 +17,6 @@ use crate::{
 };
 
 pub(super) const PASSWORD: &str = "pw";
-
-/// 带真实同步器的会话。
-pub(super) struct Live(pub(super) Arc<Syncer>);
-
-#[async_trait]
-impl Session for Live {
-    fn stop(&self) {}
-
-    fn syncer(&self) -> Option<Arc<Syncer>> {
-        Some(Arc::clone(&self.0))
-    }
-
-    async fn fill_mailbox_page(&self, _: &str, _: &str, _: usize, _: usize) -> AppResult<()> {
-        Ok(())
-    }
-
-    async fn fill_unread_page(&self, _: &str, _: &[String], _: usize, _: usize) -> AppResult<()> {
-        Ok(())
-    }
-
-    async fn ensure_email(&self, _: &str, _: &str) -> AppResult<bool> {
-        Ok(false)
-    }
-
-    async fn search_server(
-        &self,
-        _: &str,
-        _: &[ServerQuery],
-        _: &[String],
-        _: usize,
-    ) -> AppResult<Vec<String>> {
-        Ok(Vec::new())
-    }
-}
 
 /// 两台服务器 (账号 id 都是 a): 一号 alice@one.test, 二号 carol@two.test。
 pub(super) struct Servers {
@@ -105,7 +71,10 @@ pub(super) async fn attach(t: &TestApp, prefix: &str, srv: &jmaptest::Server, us
         .unwrap();
     let syncer = Arc::new(Syncer::new(client, Arc::clone(&store)).with_sign_in(prefix));
     t.app
-        .attach_session(prefix, Arc::new(Live(Arc::clone(&syncer))))
+        .attach_session(
+            prefix,
+            Arc::new(super::signin_connect::LiveSession::new(Arc::clone(&syncer))),
+        )
         .unwrap();
     for row in &rows {
         syncer.sync_mail(&row.id).await.unwrap();

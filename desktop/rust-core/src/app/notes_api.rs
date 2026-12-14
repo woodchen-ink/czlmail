@@ -7,7 +7,7 @@
 
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
 
@@ -23,7 +23,6 @@ use super::{App, Args, LocalMethod, args::reply};
 use crate::{
     AppResult,
     notes::{self, Config, Edit, ImportedFile, NoteError, Service},
-    shell::DesktopHost,
     syncer::Syncer,
 };
 
@@ -49,9 +48,6 @@ const STOP_POLL: Duration = Duration::from_millis(500);
 #[derive(Default)]
 pub(crate) struct NoteState {
     inner: Mutex<NoteInner>,
-    /// 文件对话框 (导入、导出笔记库)。
-    // 待接: App 级的宿主能力 (DesktopHost) 还没有统一的挂载点, 先由装载内核的一方经 `set_note_host` 挂上。
-    host: RwLock<Option<Arc<dyn DesktopHost>>>,
 }
 
 #[derive(Default)]
@@ -74,13 +70,6 @@ struct Wakers {
 impl NoteState {
     fn lock(&self) -> MutexGuard<'_, NoteInner> {
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    pub(super) fn host(&self) -> Option<Arc<dyn DesktopHost>> {
-        self.host
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
     }
 }
 
@@ -225,15 +214,6 @@ impl App {
         let service = Arc::new(Service::open(&root, Some(changed))?);
         g.services.insert(key, Arc::clone(&service));
         Ok(service)
-    }
-
-    /// 挂上文件对话框等宿主能力 (导入、导出笔记库用)。
-    pub(crate) fn set_note_host(&self, host: Arc<dyn DesktopHost>) {
-        *self
-            .notes
-            .host
-            .write()
-            .unwrap_or_else(PoisonError::into_inner) = Some(host);
     }
 
     /// 让调度循环尽快同步一轮 (Go 的 `wakeNotes`)。编辑 (`urgent` 为假) 等输入停下, 免得边写边传;
@@ -410,7 +390,14 @@ async fn set_note_config(app: &Arc<App>, args: &Args) -> AppResult<Value> {
         vec![serde_json::to_value(config).unwrap_or(Value::Null)],
     );
     app.wake_notes(true);
-    // 待接: mcp.restart — Go 在这里 stopMCP, 开着 MCP (`mcpEnabled`) 时再 startMCP, 让笔记工具按新权限出现或消失。
+    // 笔记工具按新权限出现或消失: 停掉 MCP 端点, 开着 MCP 时按新开关重新启动。
+    app.stop_mcp().await;
+    if app
+        .blocking(|a| Ok(a.setting_on(crate::store::SETTING_MCP_ENABLED, false)))
+        .await?
+    {
+        app.start_mcp().await?;
+    }
     Ok(Value::Null)
 }
 

@@ -473,7 +473,7 @@ impl App {
         }
 
         let (mut org_name, mut org_email) = (String::new(), String::new());
-        if let Ok(ids) = self.pim_identities(account_id).await
+        if let Ok(ids) = self.list_identities(account_id).await
             && let Some(first) = ids.first()
         {
             org_name.clone_from(&first.name);

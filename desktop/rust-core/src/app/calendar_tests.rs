@@ -3,48 +3,14 @@
 
 use std::sync::Arc;
 
-use async_trait::async_trait;
 use serde_json::{Value, json};
 
-use super::{
-    state::{ServerQuery, Session},
-    testing::TestApp,
-};
+use super::testing::TestApp;
 use crate::{
-    AppResult,
     jmap::Client,
     jmaptest::{ALL_CAPS, Account, BasicAuth, Server},
     syncer::Syncer,
 };
-
-/// 只带同步器的会话 (会话任务的真实实现在别处)。
-struct SyncerSession(Arc<Syncer>);
-
-#[async_trait]
-impl Session for SyncerSession {
-    fn stop(&self) {}
-    fn syncer(&self) -> Option<Arc<Syncer>> {
-        Some(Arc::clone(&self.0))
-    }
-    async fn fill_mailbox_page(&self, _: &str, _: &str, _: usize, _: usize) -> AppResult<()> {
-        Ok(())
-    }
-    async fn fill_unread_page(&self, _: &str, _: &[String], _: usize, _: usize) -> AppResult<()> {
-        Ok(())
-    }
-    async fn ensure_email(&self, _: &str, _: &str) -> AppResult<bool> {
-        Ok(false)
-    }
-    async fn search_server(
-        &self,
-        _: &str,
-        _: &[ServerQuery],
-        _: &[String],
-        _: usize,
-    ) -> AppResult<Vec<String>> {
-        Ok(Vec::new())
-    }
-}
 
 struct Env {
     t: TestApp,
@@ -68,7 +34,10 @@ async fn env() -> Env {
     let syncer = Arc::new(Syncer::new(client, t.store()));
     syncer.sync_account("a").await.unwrap();
     t.app
-        .attach_session("", Arc::new(SyncerSession(Arc::clone(&syncer))))
+        .attach_session(
+            "",
+            Arc::new(super::signin_connect::LiveSession::new(Arc::clone(&syncer))),
+        )
         .unwrap();
     Env {
         t,

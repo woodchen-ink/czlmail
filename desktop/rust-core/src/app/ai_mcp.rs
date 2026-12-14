@@ -88,7 +88,9 @@ async fn set_mcp(app: &Arc<App>, args: &Args) -> AppResult<Value> {
     } else {
         app.stop_mcp().await;
     }
-    // 待接: ai_settings_sync.syncAISettingsSoon (MCP 开关随 ai-settings.json 同步)。
+    // MCP 开关随 ai-settings.json 同步。
+    app.hooks
+        .drive_file_changed(super::hooks::DriveFile::AiSettings);
     reply(app.mcp_status().await?)
 }
 

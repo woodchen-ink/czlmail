@@ -49,7 +49,7 @@ impl LocalHttp for App {
             BLOB_PATH => app.serve_blob(&query).await,
             REMOTE_IMAGE_PATH => app.serve_remote_image(&query).await,
             CONTACT_PHOTO_PATH => app.serve_contact_photo(&query).await,
-            NOTE_RESOURCE_PATH => serve_note_resource(&request),
+            NOTE_RESOURCE_PATH => app.serve_note_resource(&request).await,
             _ => not_found(),
         }
     }
@@ -117,40 +117,16 @@ fn image_response(kind: &str, csp: &str, data: Vec<u8>) -> LocalResponse {
     )
 }
 
-/// 笔记附件。
-// 待接: notes.note_service —— 笔记领域在 App 上提供笔记服务后, 按 vault / note / path 取附件,
-// 用 `notes::preview_type` 只放行位图与 PDF, 超过 `notes::MAX_ATTACHMENT` 回 413,
-// 头为 Content-Disposition: inline、nosniff、no-store、CSP default-src 'none'。现在同 Go 在笔记服务不可用时回 503。
-fn serve_note_resource(request: &LocalRequest) -> LocalResponse {
-    if request.method != "GET" {
-        return LocalResponse::empty(405);
-    }
-    error_text(503, "unavailable")
-}
-
-/// 联系人卡片里第一张照片: data URI 或服务器 blob (同 Go `contactFormFrom` 取照片的规则: 按 media 的 key 排序)。
-// 待接: contacts.contact_form —— 通讯录领域的表单解析接入后可改为调它。
+/// 联系人卡片里的照片: 与通讯录编辑表单取照片的规则相同 (Go `contactFormFrom`)。
 fn contact_photo(raw: &str) -> Option<Photo> {
-    let card: serde_json::Value = serde_json::from_str(raw).ok()?;
-    let media = card.get("media")?.as_object()?;
-    let mut keys: Vec<&String> = media.keys().collect();
-    keys.sort();
-    for k in keys {
-        let m = &media[k.as_str()];
-        if m.get("kind").and_then(|v| v.as_str()) != Some("photo") {
-            continue;
-        }
-        let uri = m.get("uri").and_then(|v| v.as_str()).unwrap_or_default();
-        let blob = m.get("blobId").and_then(|v| v.as_str()).unwrap_or_default();
-        if uri.starts_with("data:") {
-            return Some(Photo::Data(uri.to_owned()));
-        }
-        if !blob.is_empty() {
-            return Some(Photo::Blob(blob.to_owned()));
-        }
-        return None;
+    let form = super::contacts_form::contact_form_from(raw);
+    if !form.photo.is_empty() {
+        return Some(Photo::Data(form.photo));
     }
-    None
+    form.photo_url
+        .strip_prefix("blob:")
+        .filter(|b| !b.is_empty())
+        .map(|b| Photo::Blob(b.to_owned()))
 }
 
 enum Photo {
@@ -449,7 +425,7 @@ mod tests {
         assert_eq!(t.app.serve(get("/czl-blob?account=acc")).await.status, 404);
         assert_eq!(t.app.serve(get("/czl-unknown")).await.status, 404);
 
-        let raw = t.app.raw_message_of("acc", id).await.unwrap();
+        let raw = t.app.raw_message("acc", id).await.unwrap();
         assert_eq!(raw, EML_SAMPLE);
     }
 

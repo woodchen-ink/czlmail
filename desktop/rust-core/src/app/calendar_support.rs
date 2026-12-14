@@ -10,9 +10,8 @@ use serde_json::{Map, Value};
 use super::{App, Args};
 use crate::{
     AppError, AppResult, gostrings,
-    jmap::{Identity, Request, Response},
+    jmap::{Request, Response},
     pim::{self, datetime::parse_local_in},
-    shell::DesktopHost,
     store::Store,
     syncer::Syncer,
 };
@@ -207,13 +206,6 @@ impl App {
             .is_ok()
     }
 
-    /// 某账号可用的发件身份 (Go 的 `ListIdentities`); 没有会话时报错。
-    pub(super) async fn pim_identities(&self, account_id: &str) -> AppResult<Vec<Identity>> {
-        // 待接: compose.ListIdentities (那边还会做身份缓存), 这里直接问同步器。
-        let s = self.pim_syncer(account_id).await?;
-        Ok(s.identities(account_id).await?)
-    }
-
     /// 当前用户在该账号下的地址 (小写): 登录名与全部发件身份, 用于认出"我"是组织者还是受邀者。
     pub(super) async fn my_addresses(&self, account_id: &str) -> HashSet<String> {
         let mut out = HashSet::new();
@@ -221,16 +213,10 @@ impl App {
         if !user.is_empty() {
             out.insert(user);
         }
-        if let Ok(ids) = self.pim_identities(account_id).await {
+        if let Ok(ids) = self.list_identities(account_id).await {
             out.extend(ids.iter().map(|id| gostrings::to_lower(&id.email)));
         }
         out
-    }
-
-    /// 宿主的文件对话框与打开链接 (Go 的 `openFileDialog` / `openURL` 等)。
-    /// 待接: shell 把 [`DesktopHost`] 挂到 App 上 (目前内核还拿不到宿主), 没有时按对话框打不开处理。
-    pub(super) fn pim_desktop(&self) -> Option<Arc<dyn DesktopHost>> {
-        None
     }
 }
 

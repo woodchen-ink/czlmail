@@ -123,10 +123,7 @@ fn compose_identity_accounts(
 
 impl App {
     /// 该账号可用的发件身份。
-    pub(super) async fn list_identities(
-        self: &Arc<Self>,
-        account_id: &str,
-    ) -> AppResult<Vec<Identity>> {
+    pub(super) async fn list_identities(&self, account_id: &str) -> AppResult<Vec<Identity>> {
         let s = self.route(account_id).await?.syncer()?;
         Ok(s.identities(account_id)
             .await?

@@ -4,7 +4,7 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    sync::{Arc, Mutex, PoisonError, RwLock, atomic::Ordering},
+    sync::{Arc, Mutex, atomic::Ordering},
     time::Instant,
 };
 
@@ -12,7 +12,6 @@ use super::{App, state::ROUTE_WAIT};
 use crate::{
     AppError, AppResult,
     jmap::{Request, Response},
-    shell::DesktopHost,
     store::Store,
     syncer::Syncer,
 };
@@ -25,9 +24,6 @@ pub(super) fn no_trash_mailbox() -> AppError {
 /// 邮件领域在进程内的小状态, 各有自己的锁 (不经 App 的状态锁)。
 #[derive(Default)]
 pub(crate) struct MailState {
-    /// 桌面壳提供的宿主能力 (文件对话框、用系统浏览器打开链接), 壳启动后经 [`App::set_desktop_host`] 挂上。
-    /// 移动端与测试里没有, 要用的方法报 2993 (对话框打不开)。
-    desktop: RwLock<Option<Arc<dyn DesktopHost>>>,
     /// 正在整夹拉取的「账号/文件夹」, 见 `mailbox_admin`。
     pub(super) pulls: Mutex<HashSet<String>>,
     /// 各登录的同邮局目录, 见 `mail_directory`。
@@ -35,23 +31,6 @@ pub(crate) struct MailState {
 }
 
 impl App {
-    /// 挂上桌面壳的宿主能力。
-    pub(crate) fn set_mail_host(&self, host: Arc<dyn DesktopHost>) {
-        *self
-            .mail
-            .desktop
-            .write()
-            .unwrap_or_else(PoisonError::into_inner) = Some(host);
-    }
-
-    pub(crate) fn desktop_host(&self) -> Option<Arc<dyn DesktopHost>> {
-        self.mail
-            .desktop
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-    }
-
     /// 某账号所属会话的同步器 (Go 的 `syncerFor`)。
     pub(super) async fn mail_syncer(&self, account_id: &str) -> AppResult<Arc<Syncer>> {
         self.route(account_id).await?.syncer()

@@ -21,7 +21,7 @@ use super::{
 use crate::{
     AppError, AppResult,
     gojson::null_default,
-    shell::{DesktopHost, DialogError, FileDialog},
+    shell::{DialogError, FileDialog},
     store::{Address, Store},
     syncer::{Attachment, Draft},
 };
@@ -32,8 +32,6 @@ const MAX_SEPARATE_RECIPIENTS: usize = 100;
 /// 写信、附件、本地路径共用的进程内状态。
 #[derive(Default)]
 pub(crate) struct ComposeState {
-    /// 桌面壳提供的宿主能力 (文件对话框); 没挂上时对话框按打不开处理。
-    desktop: RwLock<Option<Arc<dyn DesktopHost>>>,
     /// 本机目录的根 (附件落地、图片缓存): 测试与移动端换成自己的目录, 为空时按平台规则定位。
     local_base: RwLock<Option<PathBuf>>,
     pub(super) images: OnceLock<image_cache::Images>,
@@ -43,13 +41,6 @@ pub(crate) struct ComposeState {
 }
 
 impl ComposeState {
-    pub(super) fn desktop(&self) -> Option<Arc<dyn DesktopHost>> {
-        self.desktop
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-    }
-
     pub(super) fn local_base(&self) -> Option<PathBuf> {
         self.local_base
             .read()
@@ -59,24 +50,12 @@ impl ComposeState {
 }
 
 impl App {
-    /// 挂上桌面壳的宿主能力 (文件对话框等)。壳在创建 App 后调用一次。
-    pub fn set_desktop_host(&self, host: Arc<dyn DesktopHost>) {
-        // 待统一: 各领域各有一个宿主槽, 接线时并成一个。
-        self.set_mail_host(host.clone());
-        self.set_session_host(host.clone());
-        *self
-            .compose
-            .desktop
-            .write()
-            .unwrap_or_else(PoisonError::into_inner) = Some(host);
-    }
-
     /// 保存对话框; 没有宿主或对话框打不开时报错, 用户取消为 `None`。
     pub(super) async fn save_file_dialog(
         &self,
         dialog: FileDialog,
     ) -> Result<Option<PathBuf>, DialogError> {
-        let host = self.compose.desktop().ok_or(DialogError)?;
+        let host = self.desktop_host().ok_or(DialogError)?;
         host.save_file_dialog(dialog).await
     }
 
@@ -84,7 +63,7 @@ impl App {
         &self,
         dialog: FileDialog,
     ) -> Result<Option<PathBuf>, DialogError> {
-        let host = self.compose.desktop().ok_or(DialogError)?;
+        let host = self.desktop_host().ok_or(DialogError)?;
         host.open_file_dialog(dialog).await
     }
 
@@ -92,7 +71,7 @@ impl App {
         &self,
         dialog: FileDialog,
     ) -> Result<Vec<PathBuf>, DialogError> {
-        let host = self.compose.desktop().ok_or(DialogError)?;
+        let host = self.desktop_host().ok_or(DialogError)?;
         host.open_files_dialog(dialog).await
     }
 
@@ -452,14 +431,6 @@ impl App {
             draft_id: saved.id,
             attachments,
         })
-    }
-
-    /// 彻底删除邮件 (Go 的 `DeleteEmails`, 写信这里只用来删草稿)。
-    // 待接: mail_actions.delete_emails —— 那个领域接入后可改为调它。
-    async fn destroy_emails(self: &Arc<Self>, account_id: &str, ids: &[String]) -> AppResult<()> {
-        let s = self.route(account_id).await?.syncer()?;
-        s.delete(account_id, ids).await?;
-        Ok(())
     }
 
     /// 删除草稿 (Go 的 `DiscardDraft`); 没有草稿 id 时什么也不做。

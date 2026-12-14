@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     App,
+    ai::{AI_KEYRING_KEY, SETTING_AI_KEY_UPDATED_AT},
     drive_sync::{
         DRIVE_SYNC_FOLDER, DRIVE_SYNC_TIMEOUT, TimedMerge, go_json_indent, iso_time, merge_timed,
         now_iso, parse_iso, retry_drive_sync, with_timeout,
@@ -35,16 +36,12 @@ const AI_SETTINGS_FILE_NAME: &str = "ai-settings.json";
 const AI_SETTINGS_FILE_TYPE: &str = "czlmail-ai-settings";
 /// API Key 在同步文件里的键名, 不对应 app_settings 的行。
 const AI_SYNC_API_KEY: &str = "aiApiKey";
-/// 本地 API Key 的修改时间 (行的 updated_at)。
-const SETTING_AI_KEY_UPDATED_AT: &str = "aiApiKeyUpdatedAt";
-/// API Key 在系统密钥库里的条目名 (同 Go `api_ai.go` 的 `aiKeyringKey`)。
-const AI_KEYRING_KEY: &str = "ai:apikey";
 
 /// AI 或 MCP 设置被同步改动, 界面应重新读取。
 pub(super) const EVENT_AI_SETTINGS_CHANGED: &str = "ai-settings:changed";
 
 /// 参与同步的 app_settings 键 (日记的三项同 Go `api_notes_journal.go`)。
-const AI_SYNCED_SETTINGS: [&str; 12] = [
+pub(super) const AI_SYNCED_SETTINGS: [&str; 12] = [
     "aiEnabled",
     "aiBaseUrl",
     "aiModel",
@@ -133,16 +130,20 @@ impl App {
                     );
                 }
             }
-            let merge = self
+            let (merge, mcp_changed) = self
                 .blocking(move |a| {
                     let local = a.local_ai_settings()?;
                     let merge = merge_settings(&local, &remote);
-                    if !merge.changes.is_empty() {
-                        a.apply_ai_settings(&merge.changes)?;
-                    }
-                    Ok(merge)
+                    let mcp_changed =
+                        !merge.changes.is_empty() && a.apply_ai_settings(&merge.changes)?;
+                    Ok((merge, mcp_changed))
                 })
                 .await?;
+            if mcp_changed {
+                // 别的设备改了 MCP 开关: 按新开关启停本机的端点 (Go 的 restartMCPFromSettings)。
+                // 权限在每次调用工具时读取, 不必为它重启。
+                self.restart_mcp_from_settings().await;
+            }
             if !merge.remote_changed && file.exists() {
                 return Ok(());
             }
@@ -197,8 +198,8 @@ impl App {
         Ok(local)
     }
 
-    /// 把远端较新的设置写回本地, 并让 MCP 端点跟上新的开关。在阻塞线程上调用。
-    fn apply_ai_settings(&self, changes: &BTreeMap<String, TimedSetting>) -> AppResult<()> {
+    /// 把远端较新的设置写回本地。返回 MCP 的设置是否变了 (调用方据此启停端点)。在阻塞线程上调用。
+    fn apply_ai_settings(&self, changes: &BTreeMap<String, TimedSetting>) -> AppResult<bool> {
         let store = self.store()?;
         if let Some(v) = changes.get(AI_SYNC_API_KEY) {
             let keychain = self.credentials.keychain();
@@ -226,12 +227,12 @@ impl App {
             }
             Ok(())
         })?;
-        if AI_MCP_SETTINGS.iter().any(|k| changes.contains_key(*k)) {
-            // 待接: mcp.restart_from_settings (按 mcpEnabled 启停本地 MCP 端点, Go 的 restartMCPFromSettings)。
+        let mcp_changed = AI_MCP_SETTINGS.iter().any(|k| changes.contains_key(*k));
+        if mcp_changed {
             tracing::info!("mcp settings changed on another device");
         }
         self.emit(EVENT_AI_SETTINGS_CHANGED, Vec::new());
-        Ok(())
+        Ok(mcp_changed)
     }
 }
 

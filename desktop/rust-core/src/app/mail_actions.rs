@@ -126,8 +126,15 @@ async fn trash_emails(app: &Arc<App>, args: &Args) -> AppResult<()> {
 /// 彻底销毁邮件, 不可撤销。
 async fn delete_emails(app: &Arc<App>, args: &Args) -> AppResult<()> {
     let (account, ids): (String, _) = (args.get(0)?, id_list(args, 1)?);
-    let s = app.mail_syncer(&account).await?;
-    Ok(s.delete(&account, &ids).await?)
+    app.destroy_emails(&account, &ids).await
+}
+
+impl App {
+    /// 彻底销毁邮件 (Go 的 `DeleteEmails`; 写信也用它删草稿)。
+    pub(super) async fn destroy_emails(&self, account_id: &str, ids: &[String]) -> AppResult<()> {
+        let s = self.mail_syncer(account_id).await?;
+        Ok(s.delete(account_id, ids).await?)
+    }
 }
 
 /// 移入归档邮箱。

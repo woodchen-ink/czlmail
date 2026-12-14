@@ -294,7 +294,7 @@ impl App {
         email_id: &str,
     ) -> AppResult<Option<smime::Verification>> {
         let view = self.attachment_view(account_id, email_id).await?;
-        let raw = self.raw_message_of(account_id, email_id).await?;
+        let raw = self.raw_message(account_id, email_id).await?;
         let from = match view.from.as_slice() {
             [only] => only.email.clone(),
             _ => String::new(),

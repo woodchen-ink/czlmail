@@ -17,7 +17,6 @@ use crate::{
     AppError, AppResult, gostrings,
     shell::FileDialog,
     store::{Address, Attachment},
-    syncer::SyncError,
 };
 
 #[cfg(test)]
@@ -136,7 +135,7 @@ pub(super) fn file_ext(name: &str) -> &str {
 
 /// 附件类型优先按扩展名定。服务器通常只能回 application/octet-stream,
 /// 收件人的客户端据此无法预览, 甚至不知道该用什么程序打开。
-fn attachment_type(path: &str, server_type: &str) -> String {
+pub(super) fn attachment_type(path: &str, server_type: &str) -> String {
     let ext = gostrings::to_lower(file_ext(path));
     if let Some(t) = ext
         .strip_prefix('.')
@@ -230,27 +229,24 @@ impl App {
     }
 
     /// 把 blob 写进 `path`: 先写 `.part` 再改名, 中途失败不会留下一个看起来完整、实际被截断的文件。
-    /// 打不开 blob 的错误原样返回, 下载中途出错报 2072, 写文件出错报 2071。
+    /// 打不开 blob 的错误原样返回, 下载中途出错报 2072, 写文件出错报 2071。服务器上的 blob 边下边写, 不整个读进内存。
     pub(super) async fn write_blob_to(
         self: &Arc<Self>,
         account_id: &str,
         blob_id: &str,
         path: &Path,
     ) -> AppResult<()> {
-        let data = match self.read_blob(account_id, blob_id, None).await {
-            Ok(data) => data,
-            Err(BlobError::Open(err)) => return Err(err),
-            Err(BlobError::Read(err)) => {
-                tracing::warn!(error = %err, "download attachment");
-                return Err(AppError::new(2072, "download attachment"));
-            }
-        };
-        let path = path.to_path_buf();
-        self.blocking(move |_| write_via_part(&path, &data)).await
+        if is_eml_id(blob_id) {
+            let data = self.eml_blob(blob_id)?;
+            let path = path.to_path_buf();
+            return self.blocking(move |_| write_via_part(&path, &data)).await;
+        }
+        let s = self.route(account_id).await?.syncer()?;
+        stream_blob_to(&s, account_id, blob_id, path).await
     }
 
-    /// 把附件保存到用户选择的位置。返回保存路径, 用户取消时返回空串。
-    async fn save_attachment(
+    /// 把附件保存到用户选择的位置。返回保存路径, 用户取消时返回空串 (网盘文件另存也走这里)。
+    pub(super) async fn save_attachment(
         self: &Arc<Self>,
         account_id: &str,
         blob_id: &str,
@@ -351,26 +347,54 @@ impl App {
         }
         Ok(out)
     }
+}
 
-    /// 邮件原文 (Go 的 `rawMessage`): .eml 从内存取, 其余按缓存里的 blob id 从服务器下载。
-    // 待接: mail_actions.raw_message —— 导出领域接入后可改为调它。
-    pub(super) async fn raw_message_of(
-        self: &Arc<Self>,
-        account_id: &str,
-        email_id: &str,
-    ) -> AppResult<Vec<u8>> {
-        if is_eml_id(email_id) {
-            return self.eml_blob(email_id);
+/// 下载 blob 到 `path` (先写 .part 再改名)。
+async fn stream_blob_to(
+    s: &crate::syncer::Syncer,
+    account_id: &str,
+    blob_id: &str,
+    path: &Path,
+) -> AppResult<()> {
+    use tokio::io::AsyncWriteExt;
+
+    let mut dl = s.download_blob(account_id, blob_id).await?;
+    let mut tmp_name = path.as_os_str().to_owned();
+    tmp_name.push(".part");
+    let tmp = PathBuf::from(tmp_name);
+    let create_err = |err: std::io::Error| {
+        tracing::warn!(%err, "write download");
+        AppError::new(2071, "create file")
+    };
+    let mut f = tokio::fs::File::create(&tmp).await.map_err(create_err)?;
+    loop {
+        match dl.chunk().await {
+            Ok(Some(chunk)) => {
+                if let Err(err) = f.write_all(&chunk).await {
+                    drop(f);
+                    let _ = tokio::fs::remove_file(&tmp).await;
+                    return Err(create_err(err));
+                }
+            }
+            Ok(None) => break,
+            Err(err) => {
+                tracing::warn!(%err, "download blob");
+                drop(f);
+                let _ = tokio::fs::remove_file(&tmp).await;
+                return Err(AppError::new(2072, "download attachment"));
+            }
         }
-        let s = self.route(account_id).await?.syncer()?;
-        let (account, email) = (account_id.to_owned(), email_id.to_owned());
-        let blob = self
-            .blocking(move |a| Ok(a.store()?.email(&account, &email)?.blob_id))
-            .await?;
-        s.raw_message(account_id, &blob)
-            .await
-            .map_err(|e: SyncError| e.into())
     }
+    if let Err(err) = f.flush().await {
+        let _ = tokio::fs::remove_file(&tmp).await;
+        return Err(create_err(err));
+    }
+    drop(f);
+    if let Err(err) = tokio::fs::rename(&tmp, path).await {
+        let _ = tokio::fs::remove_file(&tmp).await;
+        return Err(create_err(err));
+    }
+    Ok(())
 }
 
 /// 写 `.part` 再改名。

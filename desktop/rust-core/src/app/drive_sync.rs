@@ -433,10 +433,9 @@ impl App {
         Ok(count)
     }
 
-    /// 选一个文件。待接: 宿主.open_file_dialog (`shell::DesktopHost` 还没挂到 App 上); 挂上之前报 2993。
+    /// 选一个文件; 没有宿主 (移动端、测试) 或对话框打不开时报 2993。
     async fn pick_file(&self, dialog: FileDialog) -> AppResult<Option<PathBuf>> {
-        tracing::warn!(title = %dialog.title, "file dialog is not wired to the core yet");
-        Err(crate::shell::DialogError.into())
+        Ok(self.open_file_dialog(dialog).await?)
     }
 }
 
@@ -537,14 +536,10 @@ pub(super) fn merge_timed(
 
 #[cfg(test)]
 pub(super) mod tests {
-    use async_trait::async_trait;
 
     use super::*;
     use crate::{
-        app::{
-            state::{ServerQuery, Session},
-            testing::TestApp,
-        },
+        app::testing::TestApp,
         jmap::Client,
         jmaptest::{self, BasicAuth, Server},
     };
@@ -553,41 +548,6 @@ pub(super) mod tests {
         TimedSetting {
             value: value.to_owned(),
             updated_at: at,
-        }
-    }
-
-    /// 挂着真实同步器的会话 (会话的真实实现由接会话的一方提供)。
-    struct LiveSession(Arc<Syncer>);
-
-    #[async_trait]
-    impl Session for LiveSession {
-        fn stop(&self) {}
-        fn syncer(&self) -> Option<Arc<Syncer>> {
-            Some(Arc::clone(&self.0))
-        }
-        async fn fill_mailbox_page(&self, _: &str, _: &str, _: usize, _: usize) -> AppResult<()> {
-            Ok(())
-        }
-        async fn fill_unread_page(
-            &self,
-            _: &str,
-            _: &[String],
-            _: usize,
-            _: usize,
-        ) -> AppResult<()> {
-            Ok(())
-        }
-        async fn ensure_email(&self, _: &str, _: &str) -> AppResult<bool> {
-            Ok(false)
-        }
-        async fn search_server(
-            &self,
-            _: &str,
-            _: &[ServerQuery],
-            _: &[String],
-            _: usize,
-        ) -> AppResult<Vec<String>> {
-            Ok(Vec::new())
         }
     }
 
@@ -647,7 +607,10 @@ pub(super) mod tests {
             .unwrap();
         let syncer = Arc::new(Syncer::new(client, t.store()));
         t.app
-            .attach_session("", Arc::new(LiveSession(syncer)))
+            .attach_session(
+                "",
+                Arc::new(crate::app::signin_connect::LiveSession::new(syncer)),
+            )
             .unwrap();
         t
     }

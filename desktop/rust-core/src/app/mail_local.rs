@@ -120,6 +120,15 @@ async fn list_emails(app: &Arc<App>, args: &Args) -> AppResult<Value> {
 async fn get_email(app: &Arc<App>, args: &Args) -> AppResult<Value> {
     let account: String = args.get(0)?;
     let id: String = args.get(1)?;
+    get_email_json(app, account, id).await
+}
+
+/// `GetEmail`: 本机缓存的一封邮件, 本机没有时先向服务器按 id 取元数据 (AI 取邮件也走这里)。
+pub(super) async fn get_email_json(
+    app: &Arc<App>,
+    account: String,
+    id: String,
+) -> AppResult<Value> {
     if eml::is_eml_id(&id) {
         return app.eml_detail(&id);
     }

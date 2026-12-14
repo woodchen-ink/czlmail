@@ -47,8 +47,6 @@ pub(crate) struct UpdateInfo {
 type ReleaseFuture = Pin<Box<dyn Future<Output = Result<Release, UpdateError>> + Send>>;
 /// 取最新发布的入口: 程序里是 GitHub Releases, 测试里换成假的 (测试不联网)。
 type ReleaseSource = Arc<dyn Fn() -> ReleaseFuture + Send + Sync>;
-/// 弹系统通知的出口。
-pub(crate) type Notifier = Arc<dyn Fn(Notification) + Send + Sync>;
 
 pub(crate) struct UpdateState {
     /// 同一时刻只有一次安装。
@@ -56,8 +54,6 @@ pub(crate) struct UpdateState {
     /// 最近一次检查发现的新版本。界面启动较晚或错过事件时由 GetPendingUpdate 取回。
     pending: Mutex<Option<UpdateInfo>>,
     source: RwLock<ReleaseSource>,
-    /// 待接: 通知领域把 App 的系统通知出口挂上来 (Go 的 `a.notifier`); 没挂时不弹也不记已通知。
-    notifier: RwLock<Option<Notifier>>,
 }
 
 impl Default for UpdateState {
@@ -66,7 +62,6 @@ impl Default for UpdateState {
             installing: tokio::sync::Mutex::new(()),
             pending: Mutex::new(None),
             source: RwLock::new(default_source()),
-            notifier: RwLock::new(None),
         }
     }
 }
@@ -113,15 +108,6 @@ pub(super) async fn dispatch(
 }
 
 impl App {
-    /// 挂上弹系统通知的出口 (新版本通知用)。
-    pub(crate) fn set_update_notifier(&self, notifier: Notifier) {
-        *self
-            .update
-            .notifier
-            .write()
-            .unwrap_or_else(PoisonError::into_inner) = Some(notifier);
-    }
-
     #[cfg(test)]
     fn set_release_source(&self, source: ReleaseSource) {
         *self
@@ -216,16 +202,11 @@ impl App {
         {
             return;
         }
-        let notifier = self
-            .update
-            .notifier
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
-        let Some(notifier) = notifier else {
+        // App 的系统通知出口 (Go 的 `a.notifier`, 点击经 `update:` 回到界面); 没有时不弹也不记已通知。
+        let Some(notifier) = self.sessions.notifier() else {
             return;
         };
-        notifier(Notification {
+        notifier.notify(&Notification {
             title: self.t("CZL Mail {0} 已发布", &[rel.version.as_str()]),
             body: self.t("打开「设置 → 关于与更新」一键更新", &[]),
             action_id: UPDATE_ACTION.to_owned(),
@@ -269,7 +250,7 @@ async fn install_update(app: &Arc<App>) -> AppResult<Value> {
     let quitting = Arc::clone(app);
     tokio::spawn(async move {
         tokio::time::sleep(QUIT_DELAY).await;
-        match quitting.desktop.host() {
+        match quitting.desktop_host() {
             Some(host) => host.quit(),
             None => tracing::warn!("update installed but there is no host to quit"),
         }

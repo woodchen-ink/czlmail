@@ -112,7 +112,7 @@ impl App {
 
     /// 用系统浏览器 / 邮件程序打开已校验过的地址; 没有宿主 (测试、移动端) 时只记日志。
     pub(crate) fn open_url(&self, url: &str) {
-        match self.desktop.host() {
+        match self.desktop_host() {
             Some(host) => host.open_url(url),
             None => tracing::warn!("open url: no host"),
         }
@@ -121,7 +121,7 @@ impl App {
 
 /// 打开日程里的会议链接用: 在 [`external_url`] 之外再放行常见会议程序的协议,
 /// 让「加入」能直接拉起客户端; file / javascript / ms-settings 等照旧拒绝。
-/// 待接: OpenMeetingLink 属于日历领域, 它调这个函数校验后经 [`App::open_url`] 打开。
+/// 日历领域的 OpenMeetingLink 用它校验后经 [`App::open_url`] 打开。
 pub(crate) fn meeting_url(raw: &str) -> Option<String> {
     if let Some(u) = external_url(raw) {
         return Some(u);

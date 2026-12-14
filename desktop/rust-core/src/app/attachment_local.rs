@@ -184,7 +184,6 @@ const RESERVED_WINDOWS_NAMES: [&str; 22] = [
 
 /// 把邮件主题 (或附件名) 变成可用的文件名。Windows 对文件名字符与长度都有限制,
 /// 主题里的冒号、斜杠在 "Re: 合同/报价" 这类邮件里几乎必然出现。
-// 待接: mail_actions.safe_filename (Go 里在 api_mail_actions.go), 导出领域接入后合并。
 pub(crate) fn safe_filename(subject: &str) -> String {
     let s = subject.trim();
     if s.is_empty() {
@@ -205,7 +204,7 @@ pub(crate) fn safe_filename(subject: &str) -> String {
 }
 
 /// 把服务端 id 变成安全的路径片段。
-fn safe_component(id: &str) -> String {
+pub(super) fn safe_component(id: &str) -> String {
     id.chars()
         .map(|r| {
             if r.is_ascii_alphanumeric() || r == '-' || r == '_' {
@@ -239,8 +238,13 @@ fn attachment_base(name: &str) -> String {
 }
 
 fn attachment_filename(att: &Attachment) -> String {
-    let base = attachment_base(&att.name);
-    let base = if att.name.trim().is_empty() || base == "." || base == "/" {
+    attachment_filename_of(&att.name)
+}
+
+/// 落地用的文件名 (Go 的 `attachmentFilename`): 只取最后一段, 去掉不允许的字符, 避开 Windows 保留名。
+pub(super) fn attachment_filename_of(raw: &str) -> String {
+    let base = attachment_base(raw);
+    let base = if raw.trim().is_empty() || base == "." || base == "/" {
         "attachment".to_owned()
     } else {
         base

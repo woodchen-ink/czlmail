@@ -261,11 +261,9 @@ impl App {
         }
         self.ready.mark();
         // 界面加载完之前的通知与托盘文字也用上次的界面语言。
-        if self.restore_ui_locale()
-            && let Some(host) = self.hooks.host()
-        {
-            let locale = self.read_state().locale().to_owned();
-            host.ui_locale(&locale, true);
+        if self.restore_ui_locale() {
+            let locale = self.current_locale();
+            self.ui_locale_told(&locale, true);
         }
         restore
     }

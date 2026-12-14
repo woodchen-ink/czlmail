@@ -89,28 +89,18 @@ impl DriveFile {
     ];
 }
 
-/// 本机改了要同步到服务器的数据时调用 (由会话侧实现)。
-/// 网盘同步文件的合并由内核自己做 ([`super::drive_sync`]), 不经这里。
-pub(crate) trait ServerHooks: Send + Sync {
-    /// 信任或撤销了一个发件人: 在后台写进个人账号的「Trusted Senders」通讯录 (Go 的 `syncTrustToServer`)。
-    /// 本机名单已经生效。
-    fn trust_changed(&self, address: &str, trusted: bool);
-}
-
-/// 宿主 (托盘、移动端原生壳、系统登记) 对设置与语言变化的反应。
+/// 移动端原生壳对设置与语言变化的额外反应 (Go `host_mobile.go` 的 `reportUILocale` 等宿主请求)。
+/// 内核自己的反应 (推送对齐、提醒、托盘) 在 `wiring` 里, 不经这里; 桌面端不挂。
 pub(crate) trait HostHooks: Send + Sync {
-    /// 应用设置保存了: 推送订阅重新对齐、日程提醒重新登记 (Go `SaveSettings` 末尾的
-    /// `pushSettingsChanged` 与 `planRemindersSoon`)。未读角标内核自己重算。
+    /// 应用设置保存了。
     fn settings_saved(&self);
-    /// 界面告知了语言 (每次都调, 原生壳刚装好时还没存过); `changed` 为真时语言变了:
-    /// 刷新托盘文字、按新文案重新登记提醒、重新登记系统里的处理程序名称。
+    /// 界面告知了语言 (每次都调, 原生壳刚装好时还没存过); `changed` 为真时语言变了。
     fn ui_locale(&self, locale: &str, changed: bool);
 }
 
 /// 挂上的钩子。启动后由装载内核的一方设置, 之后很少变。
 #[derive(Default)]
 pub(crate) struct Hooks {
-    server: RwLock<Option<Arc<dyn ServerHooks>>>,
     host: RwLock<Option<Arc<dyn HostHooks>>>,
     /// 网盘同步文件的后台合并与附加登录同步要用的会话能力。
     pub(crate) drive: super::drive_sync::DriveSync,
@@ -125,19 +115,8 @@ impl Hooks {
         }
     }
 
-    pub(crate) fn set_server(&self, hooks: Arc<dyn ServerHooks>) {
-        *self.server.write().unwrap_or_else(PoisonError::into_inner) = Some(hooks);
-    }
-
     pub(crate) fn set_host(&self, hooks: Arc<dyn HostHooks>) {
         *self.host.write().unwrap_or_else(PoisonError::into_inner) = Some(hooks);
-    }
-
-    pub(crate) fn server(&self) -> Option<Arc<dyn ServerHooks>> {
-        self.server
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
     }
 
     pub(crate) fn host(&self) -> Option<Arc<dyn HostHooks>> {

@@ -32,64 +32,11 @@ const ATTACHMENT_WAIT: Duration = Duration::from_secs(60);
 /// 导出整个库的上限。
 const EXPORT_WAIT: Duration = Duration::from_secs(600);
 
-/// 可执行类扩展名: 只在文件夹中选中, 不交给系统程序运行。
-// 待接: attachment.dangerous_ext — 与邮件附件 (Go `api_attachment_local.go` 的 `dangerousExt`) 共用一份。
-const DANGEROUS_EXT: &[&str] = &[
-    ".exe",
-    ".com",
-    ".scr",
-    ".pif",
-    ".bat",
-    ".cmd",
-    ".msi",
-    ".msp",
-    ".msix",
-    ".appx",
-    ".appinstaller",
-    ".vbs",
-    ".vbe",
-    ".js",
-    ".jse",
-    ".wsf",
-    ".wsh",
-    ".ws",
-    ".ps1",
-    ".psm1",
-    ".psd1",
-    ".hta",
-    ".cpl",
-    ".msc",
-    ".lnk",
-    ".url",
-    ".scf",
-    ".reg",
-    ".inf",
-    ".chm",
-    ".jar",
-    ".dll",
-    ".sys",
-    ".application",
-    ".gadget",
-    ".iso",
-    ".img",
-    ".vhd",
-    ".vhdx",
-    ".xll",
-    ".settingcontent-ms",
-    ".library-ms",
-    ".search-ms",
-    ".app",
-    ".command",
-    ".pkg",
-    ".dmg",
-    ".sh",
-];
-
-/// Go 的 `filepath.Ext` 再转小写: 最后一个 `.` 起的部分。
+/// 可执行类扩展名 (与邮件附件共用一份): 只在文件夹中选中, 不交给系统程序运行。
+/// 扩展名同 Go 的 `filepath.Ext`: 最后一个 `.` 起的部分。
 fn dangerous(name: &str) -> bool {
     let ext = name.rfind('.').map_or("", |i| &name[i..]);
-    let ext = crate::gostrings::to_lower(ext);
-    DANGEROUS_EXT.contains(&ext.as_str())
+    super::attachment_local::dangerous_ext(ext)
 }
 
 /// 预览链接的结果: 只描述可以内联显示的资源, 从不启动外部程序。
@@ -211,7 +158,7 @@ fn attach_note_paths(
 
 /// 选文件夹 (系统对话框是用户对本机文件的明确授权)。没有挂上宿主时按对话框打不开报错。
 async fn pick_directory(app: &Arc<App>, title: &str) -> AppResult<Option<PathBuf>> {
-    let host = app.notes.host().ok_or(DialogError)?;
+    let host = app.desktop_host().ok_or(DialogError)?;
     let dialog = FileDialog {
         title: app.t(title, &[]),
         ..FileDialog::default()
@@ -676,7 +623,7 @@ mod tests {
             .unwrap_err();
         assert_eq!(err.code, 2993);
         let picker = Arc::new(Picker(Mutex::new(None)));
-        t.app.set_note_host(picker.clone());
+        t.app.set_desktop_host(picker.clone());
         // 取消: 零值。
         assert_eq!(
             t.app
