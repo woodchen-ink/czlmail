@@ -5,10 +5,12 @@ use std::collections::HashMap;
 use rusqlite::{Transaction, params, params_from_iter, types::Value};
 use serde::{Deserialize, Serialize};
 
+use crate::gostrings::to_lower;
+
 use super::{
     Store, StoreError, StoreResult,
-    like::escape_like,
     pim_objects::{MyRights, decode_rights, encode_rights},
+    sql_util::escape_like,
 };
 
 /// 通讯录容器。
@@ -159,7 +161,7 @@ pub fn upsert_contacts(
             c.organization,
             c.raw,
             c.updated_at,
-            search.join(" ").to_lowercase(),
+            to_lower(&search.join(" ")),
             keywords,
             i64::from(c.has_photo),
         ])
@@ -226,7 +228,7 @@ impl Store {
         let q = query.trim();
         if !q.is_empty() {
             sql.push_str(r" AND search_text LIKE ? ESCAPE '\'");
-            args.push(Value::Text(format!("%{}%", escape_like(&q.to_lowercase()))));
+            args.push(Value::Text(format!("%{}%", escape_like(&to_lower(q)))));
         }
         sql.push_str(" ORDER BY sort_name LIMIT ?");
         args.push(Value::Integer(limit));
@@ -286,7 +288,7 @@ impl Store {
     /// 在最近的往来邮件里找地址 (发件人、收件人、抄送), 按出现次数排序。
     /// 通讯录只收了少数人, 平时写信的对象大多只存在于往来记录里。
     pub fn search_correspondents(&self, query: &str, limit: i64) -> StoreResult<Vec<Recipient>> {
-        let q = query.trim().to_lowercase();
+        let q = to_lower(query.trim());
         if q.is_empty() {
             return Ok(Vec::new());
         }
@@ -334,7 +336,7 @@ impl Store {
 
     /// 在全部账号的联系人里按姓名或地址前缀/子串检索邮箱, 供收件人补全。
     pub fn search_recipients(&self, query: &str, limit: i64) -> StoreResult<Vec<Recipient>> {
-        let q = query.trim().to_lowercase();
+        let q = to_lower(query.trim());
         if q.is_empty() {
             return Ok(Vec::new());
         }

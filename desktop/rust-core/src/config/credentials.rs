@@ -45,7 +45,7 @@ pub struct StoredToken {
     )]
     pub refresh_token: String,
     /// 访问令牌的过期时间; `None` 表示不过期 (Go 的零值时间)。
-    #[serde(default, with = "go_time")]
+    #[serde(default, with = "crate::go_time")]
     pub expiry: Option<Timestamp>,
     /// 令牌端点回的 `expires_in` (秒), Go 版原样存着; 判断过期看 `expiry`。
     #[serde(
@@ -68,36 +68,6 @@ impl fmt::Debug for StoredToken {
             .field("has_refresh_token", &!self.refresh_token.is_empty())
             .field("expiry", &self.expiry)
             .finish_non_exhaustive()
-    }
-}
-
-/// Go 的 `time.Time` 在 JSON 里的写法: RFC 3339 (可带小数秒与时区偏移)。`omitempty` 不省略结构体,
-/// 所以没有过期时间时 Go 写零值 `0001-01-01T00:00:00Z`; 这里读作 `None`, 写回同样的零值。
-mod go_time {
-    use jiff::Timestamp;
-    use serde::{Deserialize, Deserializer, Serializer};
-
-    const ZERO: &str = "0001-01-01T00:00:00Z";
-
-    pub(super) fn serialize<S: Serializer>(
-        value: &Option<Timestamp>,
-        serializer: S,
-    ) -> Result<S::Ok, S::Error> {
-        match value {
-            Some(ts) => serializer.collect_str(ts),
-            None => serializer.serialize_str(ZERO),
-        }
-    }
-
-    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
-        deserializer: D,
-    ) -> Result<Option<Timestamp>, D::Error> {
-        let Some(text) = Option::<String>::deserialize(deserializer)? else {
-            return Ok(None);
-        };
-        let ts: Timestamp = text.parse().map_err(serde::de::Error::custom)?;
-        let zero: Timestamp = ZERO.parse().map_err(serde::de::Error::custom)?;
-        Ok((ts != zero).then_some(ts))
     }
 }
 

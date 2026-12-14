@@ -1,7 +1,6 @@
 //! 邮件侧测试共用的数据构造。
 
 use jiff::Timestamp;
-use rusqlite::{OptionalExtension, params};
 
 use super::{
     Store, StoreError,
@@ -90,28 +89,16 @@ pub(super) fn seed_for_search(s: &Store) {
     .unwrap();
 }
 
-/// 直接写 app_settings (设置模块由另一子任务移植)。
+/// 写 app_settings。
 pub(super) fn put_setting(s: &Store, key: &str, value: &str) {
-    s.write(|tx| {
-        tx.execute(
-            "INSERT INTO app_settings (key, value, updated_at) VALUES (?1, ?2, 0)
-             ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-            params![key, value],
-        )
-        .map_err(StoreError::query)
-    })
-    .unwrap();
+    s.set_string_setting(key, value).unwrap();
 }
 
+/// 读 app_settings, 没有这个键时为 `None`。
 pub(super) fn get_setting(s: &Store, key: &str) -> Option<String> {
-    s.read(|db| {
-        db.query_row(
-            "SELECT value FROM app_settings WHERE key = ?1",
-            [key],
-            |r| r.get(0),
-        )
-        .optional()
-        .map_err(StoreError::query)
-    })
-    .unwrap()
+    match s.string_setting(key) {
+        Ok(v) => Some(v),
+        Err(StoreError::NotFound) => None,
+        Err(err) => panic!("read setting {key}: {err}"),
+    }
 }

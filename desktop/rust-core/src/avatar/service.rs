@@ -384,7 +384,7 @@ impl Drop for Leave {
 }
 
 fn normalize(raw: &str) -> Option<String> {
-    let email = raw.trim().to_lowercase();
+    let email = crate::gostrings::to_lower(raw.trim());
     let at = email.rfind('@')?;
     (at > 0 && at < email.len() - 1).then_some(email)
 }

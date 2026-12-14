@@ -98,22 +98,7 @@ pub(crate) fn add(t: &ZonedDateTime, d: SignedDuration) -> ZonedDateTime {
 
 /// 与 Go `time.Time.MarshalJSON` 相同的文本 (RFC3339Nano)。
 pub(crate) fn go_rfc3339(t: &ZonedDateTime) -> String {
-    let mut out = t.strftime("%Y-%m-%dT%H:%M:%S").to_string();
-    let nanos = t.subsec_nanosecond();
-    if nanos > 0 {
-        let frac = format!("{nanos:09}");
-        out.push('.');
-        out.push_str(frac.trim_end_matches('0'));
-    }
-    let offset = t.offset().seconds();
-    if offset == 0 {
-        out.push('Z');
-    } else {
-        let sign = if offset < 0 { '-' } else { '+' };
-        let abs = offset.unsigned_abs();
-        out.push_str(&format!("{sign}{:02}:{:02}", abs / 3600, abs / 60 % 60));
-    }
-    out
+    crate::go_time::rfc3339(t)
 }
 
 pub(crate) fn serialize_go_time<S: Serializer>(

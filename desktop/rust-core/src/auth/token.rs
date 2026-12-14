@@ -25,7 +25,7 @@ pub struct Token {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub refresh_token: String,
     /// 访问令牌到期时间, None 表示不过期。Go 的零值时间写成 `0001-01-01T00:00:00Z`。
-    #[serde(default, with = "go_time")]
+    #[serde(default, with = "crate::go_time")]
     pub expiry: Option<Timestamp>,
     /// 响应里的 `expires_in` 原值 (秒), 只为与 Go 存下的格式一致。
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -77,32 +77,6 @@ impl Token {
         } else {
             t
         }
-    }
-}
-
-/// Go `time.Time` 的 JSON: RFC 3339, 零值是公元 1 年。
-mod go_time {
-    use jiff::Timestamp;
-    use serde::{Deserialize, Deserializer, Serializer};
-
-    const ZERO: &str = "0001-01-01T00:00:00Z";
-
-    pub(super) fn serialize<S: Serializer>(v: &Option<Timestamp>, s: S) -> Result<S::Ok, S::Error> {
-        match v {
-            Some(t) => s.collect_str(t),
-            None => s.serialize_str(ZERO),
-        }
-    }
-
-    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
-        d: D,
-    ) -> Result<Option<Timestamp>, D::Error> {
-        let Some(raw) = Option::<String>::deserialize(d)? else {
-            return Ok(None);
-        };
-        let t: Timestamp = raw.parse().map_err(serde::de::Error::custom)?;
-        let zero: Timestamp = ZERO.parse().map_err(serde::de::Error::custom)?;
-        Ok((t != zero).then_some(t))
     }
 }
 

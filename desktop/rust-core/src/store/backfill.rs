@@ -1,7 +1,6 @@
 //! 旧缓存的 body_text 回填。
 
-use jiff::Timestamp;
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::params;
 
 use super::{Store, StoreError, StoreResult, query::looks_like_html, sql_util::count};
 
@@ -34,10 +33,7 @@ impl Store {
     /// 只改 body_text: 正文不重新拉取, body_html 与 body_fetched_at 都不动。
     pub fn backfill_body_text(&self, html: &dyn HtmlToText) -> StoreResult<usize> {
         // 读不出标记时与 Go 一样当作没跑过: 重跑一遍只是多扫一次。
-        let done = self
-            .read(|db| setting(db, SETTING_BODY_TEXT_BACKFILLED))
-            .ok()
-            .flatten();
+        let done = self.string_setting(SETTING_BODY_TEXT_BACKFILLED).ok();
         if done.as_deref() == Some("1") {
             return Ok(0);
         }
@@ -54,15 +50,7 @@ impl Store {
             total += changed;
             skipped += seen - changed;
         }
-        self.write(|tx| {
-            // 与 Go 的 SetStringSetting 相同的写法; 设置模块移植后改用它。
-            tx.execute(
-                "INSERT INTO app_settings (key, value, updated_at) VALUES (?1, ?2, ?3)
-                 ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
-                params![SETTING_BODY_TEXT_BACKFILLED, "1", Timestamp::now().as_second()],
-            )
-            .map_err(StoreError::query)
-        })?;
+        self.set_string_setting(SETTING_BODY_TEXT_BACKFILLED, "1")?;
         Ok(total)
     }
 
@@ -116,17 +104,6 @@ impl Store {
         })?;
         Ok((changed, batch.len()))
     }
-}
-
-/// 读一个 app_settings 值, 没有时为 `None`。设置模块由另一子任务移植, 这里只要这一条最小查询。
-fn setting(db: &Connection, key: &str) -> StoreResult<Option<String>> {
-    db.query_row(
-        "SELECT value FROM app_settings WHERE key = ?1",
-        [key],
-        |r| r.get(0),
-    )
-    .optional()
-    .map_err(StoreError::query)
 }
 
 #[cfg(test)]

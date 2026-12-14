@@ -6,10 +6,11 @@ use jiff::Timestamp;
 use rusqlite::{Connection, OptionalExtension, Params, Row, params};
 use serde::{Deserialize, Serialize};
 
+use crate::go_time;
+
 use super::{
     Store, StoreError, StoreResult,
     email::{Address, Attachment},
-    json_time,
     sql_util::count,
 };
 
@@ -26,7 +27,7 @@ pub struct EmailSummary {
     pub from: Vec<Address>,
     /// 供已发送、草稿这类文件夹在列表里显示收件人(发件人都是自己)。
     pub to: Vec<Address>,
-    #[serde(serialize_with = "json_time::serialize")]
+    #[serde(serialize_with = "crate::go_time::serialize_local")]
     pub received_at: Timestamp,
     pub preview: String,
     pub has_attachment: bool,
@@ -252,7 +253,7 @@ fn summary_from_row(row: &Row<'_>, with_thread: bool) -> StoreResult<EmailSummar
         subject: get_s(3)?,
         from: decode_addresses(&get_s(4)?)?,
         to: decode_addresses(&get_s(5)?)?,
-        received_at: json_time::from_unix(row.get(6).map_err(StoreError::query)?),
+        received_at: go_time::from_unix(row.get(6).map_err(StoreError::query)?),
         preview: get_s(7)?,
         has_attachment,
         signed: flag(row, 9)?,
@@ -471,7 +472,7 @@ fn detail_from_row(row: &Row<'_>, account_id: &str) -> StoreResult<EmailDetail> 
             subject: get_s(2)?,
             from: decode_addresses(&get_s(3)?)?,
             to: decode_addresses(&get_s(15)?)?,
-            received_at: json_time::from_unix(row.get(4).map_err(StoreError::query)?),
+            received_at: go_time::from_unix(row.get(4).map_err(StoreError::query)?),
             preview: get_s(5)?,
             has_attachment: flag(row, 6)?,
             signed: flag(row, 7)?,
