@@ -765,7 +765,7 @@ impl Service {
         let is_text = !n.directory && extension(&n.name).eq_ignore_ascii_case(".md");
         let content = if is_text {
             let data = r.download(&v.account_id, &n.blob_id, MAX_TEXT).await?;
-            String::from_utf8_lossy(&data).into_owned()
+            super::ids::go_string(&data)
         } else {
             String::new()
         };

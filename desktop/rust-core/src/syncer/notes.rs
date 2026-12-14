@@ -353,6 +353,8 @@ impl Syncer {
 fn as_note_error(err: SyncError) -> NoteError {
     match err {
         SyncError::Note(e) => e,
+        // 服务器明确没有文件存储: 笔记库显示「服务器不支持」(2280), 不按离线 (2205) 处理。
+        SyncError::Unsupported(e) => NoteError::Unsupported(e),
         other => {
             tracing::warn!(error = %other, "notes remote");
             NoteError::Unavailable
@@ -498,6 +500,9 @@ mod tests {
             "",
         );
         assert_eq!(s.file_snapshot("g").await.unwrap_err().code(), 2280);
+        // 经笔记的远端接口也保持 2280, 不降成 2205。
+        let err = Remote::snapshot(&s, "g").await.unwrap_err();
+        assert_eq!(err.code(), 2280, "{err}");
         let (empty, _dir) = syncer_with_session(session_with(json!({})), "");
         match empty.file_snapshot("g").await {
             Err(SyncError::Note(NoteError::Unavailable)) => {}
