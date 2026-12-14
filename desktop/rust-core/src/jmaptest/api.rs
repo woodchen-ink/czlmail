@@ -248,6 +248,13 @@ impl Exchange {
             ("SieveScript", "validate") => Ok(object(
                 json!({"accountId": st.account(acc).id, "error": null}),
             )),
+            ("CalendarEvent", "parse") => {
+                let a = st.account(acc);
+                if !a.caps.iter().any(|c| c == super::CALENDARS_PARSE) {
+                    return Err("unknownMethod");
+                }
+                Ok(parse_events(st, acc, args))
+            }
             (_, "get") => Ok(get_objects(st, acc, typ, args)),
             (_, "changes") => changes(st, acc, typ, args),
             (_, "query") => Ok(query_objects(st, acc, typ, args)),
@@ -285,6 +292,18 @@ impl Exchange {
                 let mut obj = obj.clone();
                 if typ == "Email" {
                     obj = new_email(&id, obj);
+                }
+                if typ == "FileNode" {
+                    // 同 Stalwart: 文件的大小由服务器按 blob 算, 客户端不发。
+                    let acc_id = st.account(acc).id.clone();
+                    let size = obj
+                        .get("blobId")
+                        .and_then(Value::as_str)
+                        .and_then(|b| st.blobs.get(&format!("{acc_id}/{b}")))
+                        .map(Vec::len);
+                    if let Some(size) = size {
+                        obj.entry("size").or_insert_with(|| size.into());
+                    }
                 }
                 let a = st.account(acc);
                 a.put(typ, &id, obj);
@@ -524,6 +543,128 @@ impl Exchange {
         });
         Ok(res)
     }
+}
+
+/// CalendarEvent/parse: 把 blob 里的 iCalendar 转成 JSCalendar。只认邀请里常见的几项
+/// (UID、SUMMARY、LOCATION、UTC 的 DTSTART / DTEND、ORGANIZER、ATTENDEE), 够界面显示邀请横幅。
+fn parse_events(st: &mut State, acc: usize, args: &Map<String, Value>) -> Map<String, Value> {
+    let acc_id = st.account(acc).id.clone();
+    let (mut parsed, mut not_parsable, mut not_found) = (Map::new(), Vec::new(), Vec::new());
+    for blob in args
+        .get("blobIds")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+    {
+        let Some(data) = st.blobs.get(&format!("{acc_id}/{blob}")) else {
+            not_found.push(Value::from(blob));
+            continue;
+        };
+        let events = ical_events(&String::from_utf8_lossy(data));
+        if events.is_empty() {
+            not_parsable.push(Value::from(blob));
+        } else {
+            parsed.insert(blob.to_owned(), events.into());
+        }
+    }
+    object(json!({
+        "accountId": acc_id, "parsed": parsed, "notParsable": not_parsable, "notFound": not_found,
+    }))
+}
+
+/// iCalendar 的 UTC 时间: 墙上时间文本与 Unix 秒。
+type IcalTime = (String, i64);
+
+fn ical_events(text: &str) -> Vec<Value> {
+    // 折行: 以空格或制表符开头的行接到上一行。
+    let mut lines: Vec<String> = Vec::new();
+    for raw in text.split('\n') {
+        let raw = raw.trim_end_matches('\r');
+        match (raw.strip_prefix([' ', '\t']), lines.last_mut()) {
+            (Some(rest), Some(last)) => last.push_str(rest),
+            _ => lines.push(raw.to_owned()),
+        }
+    }
+    // "20261218T060000Z" -> ("2026-12-18T06:00:00", 秒)
+    let utc = |v: &str| -> Option<IcalTime> {
+        let d = v.strip_suffix('Z')?;
+        let (date, time) = d.split_once('T')?;
+        let civil = format!(
+            "{}-{}-{}T{}:{}:{}",
+            date.get(..4)?,
+            date.get(4..6)?,
+            date.get(6..8)?,
+            time.get(..2)?,
+            time.get(2..4)?,
+            time.get(4..6)?
+        );
+        let ts: Timestamp = format!("{civil}Z").parse().ok()?;
+        Some((civil, ts.as_second()))
+    };
+    let mut out = Vec::new();
+    let mut cur: Option<Map<String, Value>> = None;
+    let mut times: (Option<IcalTime>, Option<IcalTime>) = (None, None);
+    let mut participants = Map::new();
+    for line in &lines {
+        let Some((head, value)) = line.split_once(':') else {
+            continue;
+        };
+        let name = head.split(';').next().unwrap_or_default().to_uppercase();
+        match (name.as_str(), cur.as_mut()) {
+            ("BEGIN", None) if value.eq_ignore_ascii_case("VEVENT") => {
+                cur = Some(object(json!({"@type": "Event", "timeZone": "Etc/UTC"})));
+                times = (None, None);
+                participants = Map::new();
+            }
+            ("END", Some(ev)) if value.eq_ignore_ascii_case("VEVENT") => {
+                if let Some((start, from)) = &times.0 {
+                    ev.insert("start".into(), start.clone().into());
+                    if let Some((_, to)) = &times.1 {
+                        ev.insert("duration".into(), format!("PT{}S", to - from).into());
+                    }
+                }
+                if !participants.is_empty() {
+                    ev.insert("participants".into(), participants.clone().into());
+                }
+                out.push(Value::Object(ev.clone()));
+                cur = None;
+            }
+            ("UID", Some(ev)) => {
+                ev.insert("uid".into(), value.into());
+            }
+            ("SUMMARY", Some(ev)) => {
+                ev.insert("title".into(), value.into());
+            }
+            ("DTSTART", Some(_)) => times.0 = utc(value),
+            ("DTEND", Some(_)) => times.1 = utc(value),
+            ("ORGANIZER" | "ATTENDEE", Some(_)) => {
+                let email = value
+                    .strip_prefix("mailto:")
+                    .or_else(|| value.strip_prefix("MAILTO:"))
+                    .unwrap_or(value);
+                let owner = name == "ORGANIZER";
+                let status = head
+                    .split(';')
+                    .find_map(|p| p.strip_prefix("PARTSTAT="))
+                    .unwrap_or("needs-action")
+                    .to_lowercase();
+                let key = format!("p{}", participants.len() + 1);
+                let roles = if owner {
+                    json!({"owner": true})
+                } else {
+                    json!({"attendee": true})
+                };
+                participants.insert(
+                    key,
+                    json!({"@type": "Participant", "email": email, "sendTo": {"imip": format!("mailto:{email}")},
+                           "roles": roles, "participationStatus": if owner { "accepted".to_owned() } else { status }}),
+                );
+            }
+            _ => {}
+        }
+    }
+    out
 }
 
 fn get_objects(
