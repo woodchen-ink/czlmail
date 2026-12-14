@@ -10,6 +10,27 @@
 mod error;
 mod migrate;
 
+// 邮件相关 (Go internal/store 的邮件部分)
+mod account;
+mod backfill;
+mod correspondence;
+mod coverage;
+mod email;
+mod identity;
+mod json_time;
+mod locate;
+mod mailbox;
+mod mailbox_kind;
+mod placeholder;
+mod placement;
+mod query;
+mod search;
+mod sql_util;
+mod state;
+#[cfg(test)]
+mod test_util;
+mod unified;
+
 use std::{
     path::Path,
     sync::{
@@ -22,6 +43,30 @@ use std::{
 use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
 
 pub use error::{StoreError, StoreResult};
+
+pub use account::{AccountRow, CachedAccount, Capabilities, upsert_accounts};
+pub use backfill::{HtmlToText, SETTING_BODY_TEXT_BACKFILLED};
+pub use correspondence::Direction;
+pub use email::{
+    Address, Attachment, Email, delete_emails, set_email_body, set_email_content,
+    set_email_unsubscribe, upsert_emails,
+};
+pub use identity::SETTING_CACHE_OWNER;
+pub use locate::EmailLocation;
+pub use mailbox::{Mailbox, delete_mailboxes, upsert_mailboxes};
+pub use mailbox_kind::{
+    KIND_ARCHIVE, KIND_CUSTOM, KIND_DRAFTS, KIND_INBOX, KIND_JUNK, KIND_SCHEDULED, KIND_SENT,
+    KIND_TRASH, infer_mailbox_kind,
+};
+pub use placeholder::{
+    BUILTIN_PLACEHOLDERS, PLACEHOLDER_DATE, PLACEHOLDER_DAY_OF_WEEK, PLACEHOLDER_RECIPIENT,
+    PLACEHOLDER_SENDER_NAME, PlaceholderContext, apply_placeholders, extract_placeholders,
+};
+pub use placement::EmailPlacement;
+pub use query::{CodeExtractor, EmailDetail, EmailSummary, Unsubscribe};
+pub use search::SearchText;
+pub use state::{DataType, reset_state, set_state};
+pub use unified::{EmailFilter, FilteredCount, MailboxRef};
 
 /// 只读连接数。界面一次并发的查询不多 (列表、正文、一屏头像), 每条连接各占一份页缓存。
 const READ_CONNECTIONS: usize = 4;
