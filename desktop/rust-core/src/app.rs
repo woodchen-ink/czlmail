@@ -46,6 +46,10 @@ mod compose_identities;
 #[cfg(test)]
 mod compose_testing;
 mod compose_transfer;
+mod drive_sync;
+mod drive_sync_ai;
+mod drive_sync_settings;
+mod drive_sync_templates;
 mod eml;
 mod filters;
 mod filters_api;
@@ -81,6 +85,7 @@ mod signin_connect;
 mod signin_hint;
 mod signin_manage;
 mod signin_runtime;
+mod signin_sync;
 mod smart_folders;
 mod smime_api;
 mod spell_api;
@@ -196,7 +201,6 @@ impl App {
             locale_save: Mutex::new(()),
             emls: eml::Registry::default(),
             unread: unread::Badge::default(),
-            hooks: hooks::Hooks::default(),
             notes: notes_api::NoteState::default(),
             compose: compose::ComposeState::default(),
             mail: mail_server::MailState::default(),
@@ -207,6 +211,7 @@ impl App {
             desktop: tray::Desktop::default(),
             integration_state: integration::IntegrationState::default(),
             push: push_relay::PushState::default(),
+            hooks: hooks::Hooks::new(this.clone()),
         })
     }
 
@@ -281,6 +286,12 @@ impl App {
             return Some(result);
         }
         if let Some(result) = update_api::dispatch(self, method, args).await {
+            return Some(result);
+        }
+        if let Some(result) = drive_sync::dispatch(self, method, args).await {
+            return Some(result);
+        }
+        if let Some(result) = signin_sync::dispatch(self, method, args).await {
             return Some(result);
         }
         None
@@ -387,4 +398,6 @@ pub(crate) fn implemented(name: &str) -> bool {
         || ai::ASYNC_METHODS.contains(&name)
         || ai_mcp::ASYNC_METHODS.contains(&name)
         || update_api::ASYNC_METHODS.contains(&name)
+        || drive_sync::ASYNC_METHODS.contains(&name)
+        || signin_sync::ASYNC_METHODS.contains(&name)
 }

@@ -56,19 +56,19 @@ pub(super) struct MessageTag {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-struct TagValue {
+pub(super) struct TagValue {
     #[serde(
         default,
         deserialize_with = "null_default",
         skip_serializing_if = "String::is_empty"
     )]
-    name: String,
+    pub(super) name: String,
     #[serde(
         default,
         deserialize_with = "null_default",
         skip_serializing_if = "String::is_empty"
     )]
-    color: String,
+    pub(super) color: String,
 }
 
 /// 空白合并成一个空格并去掉首尾 (Go 的 `strings.Join(strings.Fields(s), " ")`)。
@@ -77,7 +77,7 @@ pub(super) fn collapse_spaces(s: &str) -> String {
 }
 
 /// 去掉首尾空白, 名字最多 64 个字符, 不认识的颜色丢掉。
-fn normalize_tag_value(mut v: TagValue) -> TagValue {
+pub(super) fn normalize_tag_value(mut v: TagValue) -> TagValue {
     v.name = truncate_chars(&collapse_spaces(&v.name), 64);
     if !ACCOUNT_COLORS.contains(&v.color.as_str()) {
         v.color.clear();
@@ -85,14 +85,14 @@ fn normalize_tag_value(mut v: TagValue) -> TagValue {
     v
 }
 
-fn encode_tag_value(v: &TagValue) -> String {
+pub(super) fn encode_tag_value(v: &TagValue) -> String {
     if v.name.is_empty() && v.color.is_empty() {
         return String::new();
     }
     crate::gojson::to_string(v).unwrap_or_default()
 }
 
-fn decode_tag_value(s: &str) -> TagValue {
+pub(super) fn decode_tag_value(s: &str) -> TagValue {
     let v = if s.is_empty() {
         TagValue::default()
     } else {

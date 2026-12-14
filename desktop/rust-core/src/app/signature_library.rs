@@ -45,25 +45,25 @@ pub(super) struct LibrarySignature {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-struct SignatureValue {
+pub(super) struct SignatureValue {
     #[serde(default, deserialize_with = "null_default")]
-    name: String,
+    pub(super) name: String,
     #[serde(default, deserialize_with = "null_default")]
-    html: String,
+    pub(super) html: String,
 }
 
-fn normalize_signature_name(name: &str) -> String {
+pub(super) fn normalize_signature_name(name: &str) -> String {
     truncate_chars(&collapse_spaces(name), MAX_SIGNATURE_NAME)
 }
 
-fn encode_signature_value(v: &SignatureValue) -> String {
+pub(super) fn encode_signature_value(v: &SignatureValue) -> String {
     if v.name.is_empty() && v.html.is_empty() {
         return String::new();
     }
     crate::gojson::to_string(v).unwrap_or_default()
 }
 
-fn decode_signature_value(s: &str) -> SignatureValue {
+pub(super) fn decode_signature_value(s: &str) -> SignatureValue {
     let mut v: SignatureValue = if s.is_empty() {
         SignatureValue::default()
     } else {
