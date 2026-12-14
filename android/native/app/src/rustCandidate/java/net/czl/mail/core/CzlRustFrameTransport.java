@@ -72,6 +72,8 @@ public final class CzlRustFrameTransport implements AutoCloseable {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ThreadPoolExecutor calls = new ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS,
         new ArrayBlockingQueue<>(32), new ThreadPoolExecutor.AbortPolicy());
+    private final ThreadPoolExecutor controls = new ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS,
+        new ArrayBlockingQueue<>(8), new ThreadPoolExecutor.AbortPolicy());
     private Document document;
     private ScriptHandler script;
     private boolean closed;
@@ -177,7 +179,8 @@ public final class CzlRustFrameTransport implements AutoCloseable {
             if (lease.reply == null) lease.reply = reply;
             else lease.reply = reply;
             try {
-                calls.execute(() -> {
+                ThreadPoolExecutor lane = op.equals("CancelSignIn") || op.equals("SignOut") || op.equals("SignOutOf") ? controls : calls;
+                lane.execute(() -> {
                     if (!lease.alive.get()) return;
                     String result;
                     String nativeError = null;
@@ -239,6 +242,7 @@ public final class CzlRustFrameTransport implements AutoCloseable {
             script = null;
         }
         calls.getQueue().clear();
+        controls.getQueue().clear();
     }
 
     private static boolean origin(Uri uri) {
@@ -268,6 +272,7 @@ public final class CzlRustFrameTransport implements AutoCloseable {
         retireCurrent();
         WebViewCompat.removeWebMessageListener(view, CHANNEL);
         calls.shutdownNow();
+        controls.shutdownNow();
     }
 }
 

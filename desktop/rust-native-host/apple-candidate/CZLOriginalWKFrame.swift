@@ -66,7 +66,7 @@ public final class CZLOriginalWKFrame: NSObject, WKScriptMessageHandlerWithReply
     private weak var view: WKWebView?
     private let rust: CZLAppleRustWindow
     private let auditedDigest: Data
-    private let queue = DispatchQueue(label: "net.czl.mail.original-webview")
+    private let queue = DispatchQueue(label: "net.czl.mail.original-webview",attributes: .concurrent)
     private var current: Active?
     private static var nextEpoch: UInt64 = 0
     private var closed = false

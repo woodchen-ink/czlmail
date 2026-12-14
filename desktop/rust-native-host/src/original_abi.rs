@@ -17,16 +17,16 @@ pub(crate) fn request_limit(method:&str)->usize{
 }
 const MAX_ARGUMENTS:usize=12;
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-pub enum BridgeError { Frame, Lease, Method, Args, Oversize, Owner, Unavailable, NoTrashMailbox, Note(crate::native_notes::Error), WriteUnconfirmed }
+pub enum BridgeError { Frame, Lease, Method, Args, Oversize, Owner, Unavailable, NoTrashMailbox, Note(crate::native_notes::Error), Original(&'static str), WriteUnconfirmed }
 
-pub enum CallClass { Read, MailMutation, Compose, PimEdit, Notes, Event }
+pub enum CallClass { Read, MailMutation, Compose, PimEdit, Notes, Account, Event }
 pub struct OriginalCommand {
     pub task:Task,
     kind:ResultKind,
     pub class:CallClass,
 }
 #[derive(Clone,Copy)]
-enum ResultKind { Json, Void, DraftID, DraftRefs, Send, Events }
+enum ResultKind { Json, Void, DraftID, DraftRefs, Send, Events, SignInVoid, SignInId, SessionVoid }
 fn argument<T:DeserializeOwned>(args:&[Value],at:usize)->Result<T,BridgeError> {
     serde_json::from_value(args.get(at).ok_or(BridgeError::Args)?.clone()).map_err(|_|BridgeError::Args)
 }
@@ -54,7 +54,7 @@ fn timed(args:&[Value],at:usize)->Result<i64,BridgeError> {
 impl OriginalCommand {
     pub fn parse(method:&str,arguments:&[u8])->Result<Self,BridgeError> {
         if arguments.len()>request_limit(method)||method.len()>80{return Err(BridgeError::Oversize);}
-        let a:Vec<Value>=serde_json::from_slice(arguments).map_err(|_|BridgeError::Args)?;
+        let mut a:Vec<Value>=serde_json::from_slice(arguments).map_err(|_|BridgeError::Args)?;
         if a.len()>MAX_ARGUMENTS{return Err(BridgeError::Args);}
         let read=|task| Ok(Self{task,kind:ResultKind::Json,class:CallClass::Read});
         let write=|task| Ok(Self{task,kind:ResultKind::Void,class:CallClass::MailMutation});
@@ -64,9 +64,95 @@ impl OriginalCommand {
         match method {
             "GetSessionStatus"=>{count(&a,0)?;read(Task::Read(LegacyRead::GetSessionStatus([])))}
             "ListSignIns"=>{count(&a,0)?;read(Task::Read(LegacyRead::ListSignIns([])))}
+            "SignIn"|"AddSignInOAuth"|"SignInAgainOAuth"=>{
+                let (target,offset)=match method {
+                    "SignIn"=>{count(&a,3)?;(Some(String::new()),0)},
+                    "AddSignInOAuth"=>{count(&a,3)?;(None,0)},
+                    _=>{count(&a,4)?;(Some(id(&a,0)?),1)},
+                };
+                let server=string(&a,offset,4096)?.trim().to_owned();
+                let idp=string(&a,offset+1,4096)?.trim().to_owned();
+                let client=string(&a,offset+2,2048)?.trim().to_owned();
+                if server.is_empty(){return Err(BridgeError::Original("2050 mail server address is required"));}
+                if idp.is_empty()!=client.is_empty(){
+                    return Err(BridgeError::Original("2052 identity provider address and client ID must be provided together"));
+                }
+                let selection=crate::native_login_flow::OAuthChoice{mail_origin:server,
+                    explicit_issuer:(!idp.is_empty()).then_some(idp),public_client_id:(!client.is_empty()).then_some(client)};
+                let kind=if target.is_none(){ResultKind::SignInId}else{ResultKind::SignInVoid};
+                Ok(Self{task:Task::BeginOAuth{sign_in:target,choice:selection,ui:None},kind,class:CallClass::Account})
+            }
+            "SignInWithPassword"|"AddSignInWithPassword"|"SignInAgainWithPassword"=>{
+                let (target,offset)=match method {
+                    "SignInWithPassword"=>{count(&a,3)?;(Some(String::new()),0)},
+                    "AddSignInWithPassword"=>{count(&a,3)?;(None,0)},
+                    _=>{count(&a,4)?;(Some(id(&a,0)?),1)},
+                };
+                let server=string(&a,offset,4096)?.trim().to_owned();
+                let username=string(&a,offset+1,320)?.trim().to_owned();
+                let Value::String(owned)=std::mem::take(&mut a[offset+2]) else{return Err(BridgeError::Args);};
+                let mut owned=owned.into_bytes();
+                if server.is_empty()||username.is_empty()||owned.is_empty(){
+                    owned.fill(0);return Err(BridgeError::Original("2051 server, email and app password are all required"));
+                }
+                if owned.len()>16384||owned.contains(&0){owned.fill(0);return Err(BridgeError::Args);}
+                let password=czlmail_core::native_auth_client::Secret::from_platform(owned).map_err(|_|BridgeError::Args)?;
+                let kind=if target.is_none(){ResultKind::SignInId}else{ResultKind::SignInVoid};
+                Ok(Self{task:Task::BeginPassword{sign_in:target,server,username,password,ui:None},kind,class:CallClass::Account})
+            }
+            "CancelSignIn"|"SignOut"|"SignOutOf"|"RetrySession"|"RetrySignIn"=>{
+                let task=match method {
+                    "CancelSignIn"=>{count(&a,0)?;Task::CancelLogin},
+                    "SignOut"=>{count(&a,0)?;Task::SignOut(String::new())},
+                    "SignOutOf"=>{count(&a,1)?;Task::SignOut(id(&a,0)?)},
+                    "RetrySession"=>{count(&a,0)?;Task::Restore(String::new())},
+                    _=>{count(&a,1)?;Task::Restore(id(&a,0)?)},
+                };
+                Ok(Self{task,kind:ResultKind::SessionVoid,class:CallClass::Account})
+            }
+            "ProbeServer"=>{count(&a,1)?;read(Task::ProbeServer(string(&a,0,4096)?))}
             "ListAccounts"=>{count(&a,0)?;read(Task::Read(LegacyRead::ListAccounts([])))}
             "GetSettings"=>{count(&a,0)?;read(Task::Read(LegacyRead::GetSettings([])))}
+            "SaveSettings"=>{
+                count(&a,1)?;
+                Ok(Self{task:Task::SaveSettings(argument(&a,0)?),kind:ResultKind::SessionVoid,class:CallClass::Account})
+            }
+            "PullMailbox"=>{
+                count(&a,2)?;
+                Ok(Self{task:Task::PullMailbox{account:account(&a,0)?,mailbox:id(&a,1)?},
+                    kind:ResultKind::SessionVoid,class:CallClass::Account})
+            }
             "ListMailboxes"=>{count(&a,1)?;read(Task::Read(LegacyRead::ListMailboxes((account(&a,0)?,))))}
+            "CreateMailbox"|"RenameMailbox"|"MoveMailbox"|"DeleteMailbox"=>{
+                use czlmail_core::mailbox_actions::Edit;
+                count(&a,3)?;
+                let who=account(&a,0)?;
+                let folder=id(&a,1)?;
+                let optional=|v:String| (!v.is_empty()).then_some(v);
+                let edit=match method{
+                    "CreateMailbox"=>Edit::Create{parent:optional(folder),name:string(&a,2,4096)?},
+                    "RenameMailbox"=>Edit::Rename{id:folder,name:string(&a,2,4096)?},
+                    "MoveMailbox"=>Edit::Move{id:folder,parent:optional(id(&a,2)?)},
+                    _=>{
+                        if argument::<bool>(&a,2)?{
+                            return Err(BridgeError::Original("永久删除文件夹内的邮件尚未接入原生确认"));
+                        }
+                        Edit::DeleteEmpty{id:folder}
+                    }
+                };
+                Ok(Self{task:Task::EditMailbox{account:who,edit},kind:ResultKind::Json,class:CallClass::MailMutation})
+            }
+            "MarkMailboxRead"=>{
+                count(&a,2)?;
+                Ok(Self{task:Task::ReadWholeMailbox{account:account(&a,0)?,mailbox:id(&a,1)?},
+                    kind:ResultKind::Json,class:CallClass::MailMutation})
+            }
+            "LocateEmail"=>{count(&a,3)?;read(Task::LocateEmail{
+                account:account(&a,0)?,id:id(&a,1)?,preferred:id(&a,2)?})}
+            "SyncNow"=>{
+                count(&a,1)?;
+                Ok(Self{task:Task::SyncAccount(account(&a,0)?),kind:ResultKind::SessionVoid,class:CallClass::Account})
+            }
             "ListEmails"=>{count(&a,4)?;read(Task::ReadMailbox{account:account(&a,0)?,mailbox:id(&a,1)?,
                 limit:argument(&a,2)?,offset:argument(&a,3)?})}
             "ListUnified"=>{count(&a,3)?;read(Task::Read(LegacyRead::ListUnified(
@@ -223,14 +309,21 @@ impl OriginalCommand {
         }
     }
     pub fn events()->Self {Self{task:Task::Events,kind:ResultKind::Events,class:CallClass::Event}}
-    pub(crate) fn dispatch(self,owner:&NativeMailWorker,document:Arc<AtomicBool>)->Result<Value,BridgeError> {
-        let output=owner.post_document(self.task,document).map_err(|error| match error {
-            crate::native_mail_worker::NativeClientError::WriteUnconfirmed=>BridgeError::WriteUnconfirmed,
-            crate::native_mail_worker::NativeClientError::NoTrashMailbox=>BridgeError::NoTrashMailbox,
-            crate::native_mail_worker::NativeClientError::Note(cause)=>BridgeError::Note(cause),
-            _=>BridgeError::Owner,
-        })?;
+    pub(crate) fn dispatch(mut self,owner:&NativeMailWorker,document:Arc<AtomicBool>)->Result<Value,BridgeError> {
+        match &mut self.task {
+            Task::BeginOAuth{ui,..}|Task::BeginPassword{ui,..}=>*ui=Some(Arc::clone(&document)),
+            _=>{},
+        }
+        let output=owner.post_document(self.task,document).map_err(failure)?;
         match (self.kind,output) {
+            (ResultKind::SignInVoid|ResultKind::SignInId,TaskOutput::LoginCompletion(result))=>{
+                let id=result.recv_timeout(std::time::Duration::from_secs(660))
+                    .map_err(|_|BridgeError::Original("登录等待超时，请检查会话状态"))?.map_err(failure)?;
+                Ok(if matches!(self.kind,ResultKind::SignInId){json!(id)}else{Value::Null})
+            }
+            (ResultKind::SignInVoid|ResultKind::SignInId,TaskOutput::SignedIn(id))=>
+                Ok(if matches!(self.kind,ResultKind::SignInId){json!(id)}else{Value::Null}),
+            (ResultKind::SessionVoid,TaskOutput::Done|TaskOutput::Ready|TaskOutput::RestorePending)=>Ok(Value::Null),
             (ResultKind::Json,TaskOutput::Json(value))=>Ok(value),
             (ResultKind::Void,TaskOutput::Mutation(MutationRun::NoChange|MutationRun::Reconciled|
                 MutationRun::AcknowledgedRefreshPending(_)))=>Ok(Value::Null),
@@ -243,10 +336,38 @@ impl OriginalCommand {
         }
     }
 }
+fn failure(error:crate::native_mail_worker::NativeClientError)->BridgeError{
+    use crate::native_mail_worker::NativeClientError as Native;
+    match error {
+        Native::WriteUnconfirmed=>BridgeError::WriteUnconfirmed,
+        Native::AlreadyPulling=>BridgeError::Original("2080 this folder is already being pulled"),
+        Native::Folder(cause)=>{
+            use czlmail_core::mailbox_actions::Error;
+            match cause {
+                Error::Name=>BridgeError::Original("2193 invalid folder name"),
+                Error::Cycle=>BridgeError::Original("2194 cannot move a folder into itself"),
+                Error::FolderNotEmpty=>BridgeError::Original("2191 folder is not empty"),
+                Error::HasChildren=>BridgeError::Original("2192 folder has subfolders"),
+                Error::System=>BridgeError::Original("2195 system folders cannot be deleted"),
+                Error::Refused=>BridgeError::Original("2190 folder operation refused"),
+                Error::Ambiguous=>BridgeError::WriteUnconfirmed,
+                _=>BridgeError::Owner,
+            }
+        },
+        Native::NoTrashMailbox=>BridgeError::NoTrashMailbox,
+        Native::Note(cause)=>BridgeError::Note(cause),
+        Native::Auth(crate::native_login_flow::LoginError::Cancelled)=>BridgeError::Original("登录已取消"),
+        Native::Auth(crate::native_login_flow::LoginError::TimedOut)=>BridgeError::Original("登录已超时"),
+        Native::Auth(crate::native_login_flow::LoginError::Browser)=>BridgeError::Original("无法打开授权浏览器"),
+        _=>BridgeError::Owner,
+    }
+}
 pub(crate) fn event(event:MailEvent)->Option<Value> {
     match event {
         MailEvent::Changed{account}=>Some(json!({"name":"mail:changed","args":[account]})),
         MailEvent::PimChanged{account,kind}=>Some(json!({"name":"pim:changed","args":[{"accountId":account,"type":kind}]})),
+        MailEvent::PullProgress(payload)=>Some(json!({"name":"mail:pull-progress","args":[payload]})),
+        MailEvent::SettingsChanged=>Some(json!({"name":"settings:changed","args":[]})),
         MailEvent::NotesChanged=>Some(json!({"name":"notes:changed","args":[]})),
         MailEvent::AccountsChanged=>Some(json!({"name":"session:accounts-changed","args":[]})),
         // Desktop notifications and sign-in progress use their own old

@@ -105,6 +105,8 @@ struct RawMetadata {
 
 pub struct Metadata(RawMetadata);
 impl Metadata {
+    pub fn has_registration(&self)->bool { !self.0.registration_endpoint.is_empty() }
+
     pub fn decode(bytes: &[u8], allowed: &ApprovedOrigins) -> Result<Self,OAuthError> {
         if bytes.len() > 65_536 { return Err(OAuthError::Discovery); }
         let value: RawMetadata = serde_json::from_slice(bytes).map_err(|_| OAuthError::Discovery)?;

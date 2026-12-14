@@ -118,6 +118,39 @@ impl LegacyClient {
         summary::page(db,&keys)
     }
 
+    /// Preserve legacy mailbox priority and pinned/received-at rank. Ties
+    /// intentionally remain approximate; the unchanged UI finds the true ID.
+    pub fn locate_cached(&self,db:&Connection,account:&str,email:&str,preferred:&str)
+        ->Result<Option<Value>,Error>
+    {
+        let header=db.query_row(
+            "SELECT e.received_at,EXISTS(SELECT 1 FROM email_keywords k
+             WHERE k.account_id=e.account_id AND k.email_id=e.id AND k.keyword='$pinned')
+             FROM emails e WHERE e.account_id=?1 AND e.id=?2",params![account,email],
+             |r|Ok((r.get::<_,i64>(0)?,r.get::<_,bool>(1)?))).optional()?;
+        let Some((received,pinned))=header else{return Ok(None);};
+        let mut memberships=db.prepare_cached(
+            "SELECT mailbox_id FROM email_mailboxes WHERE account_id=?1 AND email_id=?2")?;
+        let memberships=memberships.query_map(params![account,email],|r|r.get::<_,String>(0))?
+            .collect::<Result<Vec<_>,_>>()?;
+        if memberships.is_empty(){return Ok(None);}
+        let boxes=Cache::new(db)?.mailboxes(account)?;
+        let kind=|id:&str|boxes.iter().find(|b|b.id==id).map(|b|b.kind.as_str());
+        let selected=memberships.iter().find(|id|id.as_str()==preferred)
+            .or_else(||memberships.iter().find(|id|kind(id)==Some("inbox")))
+            .or_else(||memberships.iter().find(|id|!matches!(kind(id),Some("junk"|"trash"))))
+            .unwrap_or(&memberships[0]);
+        let rank:i64=db.query_row(
+            "SELECT COUNT(*) FROM emails e JOIN email_mailboxes m ON m.account_id=e.account_id AND m.email_id=e.id
+             WHERE e.account_id=?1 AND m.mailbox_id=?2 AND
+             CASE ?4 WHEN 1 THEN e.received_at>?3 AND EXISTS
+               (SELECT 1 FROM email_keywords k WHERE k.account_id=e.account_id AND k.email_id=e.id AND k.keyword='$pinned')
+             ELSE e.received_at>?3 OR EXISTS
+               (SELECT 1 FROM email_keywords k WHERE k.account_id=e.account_id AND k.email_id=e.id AND k.keyword='$pinned')
+             END",params![account,selected,received,pinned],|r|r.get(0))?;
+        Ok(Some(serde_json::json!({"mailboxId":selected,"index":rank})))
+    }
+
     /// A future trusted application binding may apply these exact allowlisted
     /// preferences and then schedule the returned effects. This is not a
     /// registered preview or native command.
@@ -299,6 +332,16 @@ impl<H:czlmail_core::native_jmap::BoundHttp,R:czlmail_core::native_jmap::Reconci
         insert_missing_metadata(self.writer,self.gate,account,generation,rows).map_err(|_| FillError::Unavailable)
     }
 
+    pub fn fill_history_page(&mut self,sign_in:&str,generation:u64,account:&str,
+        mailbox:&str,offset:i64,limit:usize)->Result<(usize,usize,u64),FillError>{
+        self.require_route(sign_in,generation,account)?;
+        let started=std::time::Instant::now();
+        let max=czlmail_core::native_jmap::REQUEST_TIMEOUT_MS;
+        let (ids,total)=self.adapter.query_mail_history(account,generation,mailbox,offset,limit,Self::budget(started,max)?)
+            .map_err(|e|if e==WireError::Stopped{FillError::Refused}else{FillError::Unavailable})?;
+        let fetched=self.fill_ids(account,generation,&ids,started,max)?;
+        Ok((ids.len(),fetched,total))
+    }
     pub fn fill_scope(
         &mut self,sign_in:&str,generation:u64,account:&str,scope:czlmail_core::mail_fill::PageScope<'_>,
         offset:i64,limit:i64,max_ms:u64,

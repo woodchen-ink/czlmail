@@ -81,14 +81,31 @@ fn allowed_ip(ip:IpAddr)->bool {
 }
 
 type Epochs=Arc<Mutex<HashMap<(String,u64),Arc<AtomicBool>>>>;
+pub(crate) trait NativeAuthorizationBrowser:Send+Sync {
+    fn open(&self,url:&str,allowed:&ApprovedOrigins)->Result<(),crate::native_login_flow::LoginError>;
+    fn close(&self);
+}
 #[derive(Clone)]
-pub struct DesktopHttpFactory { pins:Arc<PinnedHosts>,epochs:Epochs,vault:SessionVault }
+pub struct DesktopHttpFactory {
+    pins:Arc<PinnedHosts>,epochs:Epochs,vault:SessionVault,browser:Option<Arc<dyn NativeAuthorizationBrowser>>,
+}
 impl DesktopHttpFactory {
     pub fn new(pins:PinnedHosts)->Self {
         Self::with_vault(pins,SessionVault::Desktop)
     }
     pub(crate) fn with_vault(pins:PinnedHosts,vault:SessionVault)->Self {
-        Self{pins:Arc::new(pins),epochs:Arc::new(Mutex::new(HashMap::new())),vault}
+        Self::with_native(pins,vault,None)
+    }
+    pub(crate) fn with_native(pins:PinnedHosts,vault:SessionVault,browser:Option<Arc<dyn NativeAuthorizationBrowser>>)->Self {
+        Self{pins:Arc::new(pins),epochs:Arc::new(Mutex::new(HashMap::new())),vault,browser}
+    }
+    pub(crate) fn open_authorization(&self,url:&str,allowed:&ApprovedOrigins)
+        ->Result<AuthorizationBrowser<'_>,crate::native_login_flow::LoginError>{
+        use crate::native_login_flow::LoginError;
+        allowed.endpoint(url).map_err(|_|LoginError::Config)?;
+        if let Some(browser)=&self.browser{browser.open(url,allowed)?;}
+        else{webbrowser::open(url).map_err(|_|LoginError::Browser)?;}
+        Ok(AuthorizationBrowser(self.browser.as_deref()))
     }
     pub fn revoke(&mut self,prefix:&str,generation:u64) {
         if let Ok(mut slots)=self.epochs.lock() {
@@ -97,6 +114,10 @@ impl DesktopHttpFactory {
             }
         }
     }
+}
+pub(crate) struct AuthorizationBrowser<'a>(Option<&'a dyn NativeAuthorizationBrowser>);
+impl Drop for AuthorizationBrowser<'_>{
+    fn drop(&mut self){if let Some(browser)=self.0{browser.close();}}
 }
 pub struct DesktopHttp {
     client:Client,pins:Arc<PinnedHosts>,allowed:ApprovedOrigins,prefix:String,generation:u64,

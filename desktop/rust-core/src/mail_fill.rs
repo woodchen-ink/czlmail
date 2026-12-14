@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 #[derive(Clone,Copy)]
 pub enum PageScope<'a> { Mailbox(&'a str), Unread(&'a [String]) }
 
-pub struct PageQuery<'a> { account:&'a str,filter:Value,position:i64,limit:usize }
+pub struct PageQuery<'a> { account:&'a str,filter:Value,position:i64,limit:usize,total:bool }
 impl<'a> PageQuery<'a> {
     pub fn new(account:&'a str,scope:PageScope<'_>,position:i64,limit:usize)
         ->Result<Option<Self>,WireError>
@@ -25,16 +25,20 @@ impl<'a> PageQuery<'a> {
             }
             _=>return Err(WireError::Unexpected),
         };
-        Ok(Some(Self {account,filter,position,limit}))
+        Ok(Some(Self {account,filter,position,limit,total:false}))
     }
+    pub fn require_total(mut self)->Self {self.total=true;self}
     pub fn wire(&self)->Value {
         json!({"using":["urn:ietf:params:jmap:core","urn:ietf:params:jmap:mail"],"methodCalls":[
             ["Email/query",{"accountId":self.account,"filter":self.filter,
                 "sort":[{"property":"receivedAt","isAscending":false}],
-                "position":self.position,"limit":self.limit},"page"]
+                "position":self.position,"limit":self.limit,"calculateTotal":self.total},"page"]
         ]})
     }
     pub fn decode(&self,raw:&[u8])->Result<Vec<String>,WireError> {
+        self.decode_with_total(raw).map(|(ids,_)|ids)
+    }
+    pub fn decode_with_total(&self,raw:&[u8])->Result<(Vec<String>,u64),WireError>{
         let response:Value=serde_json::from_slice(raw).map_err(|_| WireError::Unexpected)?;
         let Some([entry])=response["methodResponses"].as_array().map(Vec::as_slice)
             else { return Err(WireError::Unexpected); };
@@ -47,10 +51,12 @@ impl<'a> PageQuery<'a> {
         let ids=body["ids"].as_array().ok_or(WireError::Unexpected)?;
         if ids.len()>self.limit { return Err(WireError::Unexpected); }
         let mut seen=BTreeSet::new();
-        ids.iter().map(|v| {
+        let ids=ids.iter().map(|v| {
             let id=v.as_str().ok_or(WireError::Unexpected)?;
             if !jmap_id(id) || !seen.insert(id) { return Err(WireError::Unexpected); }
             Ok(id.to_owned())
-        }).collect()
+        }).collect::<Result<Vec<_>,_>>()?;
+        let total=if self.total{body["total"].as_u64().unwrap_or(0)}else{0};
+        Ok((ids,total))
     }
 }

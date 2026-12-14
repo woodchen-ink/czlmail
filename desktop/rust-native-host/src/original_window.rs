@@ -10,6 +10,8 @@ use std::sync::{Arc,Mutex,atomic::{AtomicBool,Ordering}};
 use subtle::ConstantTimeEq;
 
 const BOOT:&str=include_str!("original_wails_init.js");
+#[cfg(all(target_os="windows",feature="windows-candidate-ffi"))]
+const WINDOWS_BOOT:&str=include_str!("original_windows_init.js");
 #[cfg(any(target_os="macos",target_os="ios"))]
 const APPLE_BOOT:&str=include_str!("original_apple_init.js");
 const WINDOW:&str="czlmail-original";
@@ -64,6 +66,10 @@ impl OriginalWindow {
     pub(crate) fn apple_document_ready(&self,frame:NativeFrame<'_>)->Result<String,BridgeError> {
         self.prepare_script(frame,APPLE_BOOT)
     }
+    #[cfg(all(target_os="windows",feature="windows-candidate-ffi"))]
+    pub(crate) fn windows_document_ready(&self,frame:NativeFrame<'_>)->Result<String,BridgeError> {
+        self.prepare_script(frame,WINDOWS_BOOT)
+    }
     fn prepare_script(&self,frame:NativeFrame<'_>,script:&str)->Result<String,BridgeError> {
         if !frame.is_main_frame||frame.window!=WINDOW||frame.native_window==0||frame.document==0||
             self.assets.digest()!=&frame.export {return Err(BridgeError::Frame);}
@@ -83,6 +89,15 @@ impl OriginalWindow {
         // The URL-safe generated nonce contains only the base64url alphabet
         // and cannot open a second JavaScript literal or DOM sink.
         Ok(script.replace("__CZL_ORIGINAL_LEASE__", &token))
+    }
+    #[cfg(all(target_os="windows",feature="windows-candidate-ffi"))]
+    pub(crate) fn matches_native_document(&self,frame:&NativeFrame<'_>,token:&str)->bool{
+        if token.len()!=43||self.assets.main_document(frame.url).is_err(){return false;}
+        let Ok(state)=self.active.lock() else{return false;};
+        let Some(active)=state.as_ref().filter(|f|f.same_frame(frame)&&f.online.load(Ordering::Acquire))
+            else{return false;};
+        let digest:[u8;32]=Sha256::digest(token.as_bytes()).into();
+        bool::from(active.token_hash.ct_eq(&digest))
     }
     pub fn receive(
         &self,frame:NativeFrame<'_>,token:&str,method:&str,arguments:&[u8],

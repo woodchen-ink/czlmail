@@ -61,3 +61,11 @@ mod original_apple_ffi;
 #[cfg(all(target_os="macos",feature="original-tauri",feature="apple-candidate-ffi"))]
 #[allow(unsafe_code)]
 mod original_apple_tauri;
+
+#[cfg(all(target_os="windows",feature="windows-candidate-ffi"))]
+#[allow(unsafe_code)]
+mod windows_legacy_guard;
+
+#[cfg(all(target_os="windows",feature="windows-candidate-ffi"))]
+#[allow(unsafe_code)]
+mod original_windows_ffi;

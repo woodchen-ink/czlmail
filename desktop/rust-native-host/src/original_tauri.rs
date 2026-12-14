@@ -122,6 +122,7 @@ fn attach<R:Runtime>(
                 BridgeError::WriteUnconfirmed=>"服务器未确认是否已完成，请勿重复提交",
                 BridgeError::NoTrashMailbox=>"account has no trash mailbox",
                 BridgeError::Note(cause)=>cause.wire(),
+                BridgeError::Original(message)=>message,
                 _=>"native method could not complete",
             })
         });

@@ -20,6 +20,7 @@ enum Guard {
     #[cfg(target_os="ios")] Ios,
     #[cfg(target_os="linux")] Linux(linux::LinuxOwner),
     #[cfg(target_os="macos")] Mac(std::fs::File),
+    #[cfg(all(target_os="windows",feature="windows-candidate-ffi"))] Windows(super::windows_legacy_guard::Lease),
 }
 impl LegacyOwner {
     pub fn alive(&self)->bool {self.active.load(Ordering::Acquire)}
@@ -63,6 +64,7 @@ impl LegacyOwner {
                 let guard=installed_guard(namespace.single_instance_id())?;
                 let active=match &guard {
                     #[cfg(target_os="linux")] Guard::Linux(lock)=>lock.health(),
+                    #[cfg(all(target_os="windows",feature="windows-candidate-ffi"))] Guard::Windows(lock)=>lock.health(),
                     _=>Arc::new(AtomicBool::new(true)),
                 };
                 Ok((Self{_guard:guard,active},policy))
@@ -109,7 +111,10 @@ fn installed_guard(id:&str)->Result<Guard,LockFailure> {
     fs2::FileExt::try_lock_exclusive(&file).map_err(|_|LockFailure::AlreadyRunning)?;
     Ok(Guard::Mac(file))
 }
-#[cfg(target_os="windows")]
+#[cfg(all(target_os="windows",feature="windows-candidate-ffi"))]
+fn installed_guard(id:&str)->Result<Guard,LockFailure> {super::windows_legacy_guard::Lease::open(id).map(Guard::Windows)}
+
+#[cfg(all(target_os="windows",not(feature="windows-candidate-ffi")))]
 fn installed_guard(id:&str)->Result<Guard,LockFailure> {
     // Acquiring the old mutex alone is not a two-way lock: Wails v2.17.1
     // continues launching if it cannot find its old hidden WM_COPYDATA

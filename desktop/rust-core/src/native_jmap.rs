@@ -154,6 +154,17 @@ impl<'a,H:BoundHttp,R:ReconcileStore,F:Fn(&str)->Option<i64>> NativeMailAdapter<
         query.decode(&raw)
     }
 
+    pub fn query_mail_history(
+        &mut self,local:&str,generation:u64,mailbox:&str,position:i64,limit:usize,budget_ms:u64,
+    )->Result<(Vec<String>,u64),WireError>{
+        let account=self.account_for(local,generation)?;
+        let page=crate::mail_fill::PageQuery::new(account,crate::mail_fill::PageScope::Mailbox(mailbox),position,limit)?
+            .ok_or(WireError::Unexpected)?.require_total();
+        if budget_ms==0{return Err(WireError::Unavailable);}
+        let raw=self.post_with_limit(&page.wire(),MAX_RESULT,budget_ms)?;
+        page.decode_with_total(&raw)
+    }
+
     pub fn get_uncached_metadata(
         &mut self,local:&str,generation:u64,ids:&[String],budget_ms:u64,
     )->Result<Vec<crate::mail_store::EmailMetadata>,WireError> {
@@ -593,5 +604,50 @@ impl<H:BoundHttp,R:ReconcileStore,F:Fn(&str)->Option<i64>> NativeMailAdapter<'_,
         let commit=plan.accept(&answer)?;
         if !gate.matches_route(local,generation){return Err(Error::Uncertain);}
         Ok(commit)
+    }
+}
+
+impl<H:BoundHttp,R:ReconcileStore,F:Fn(&str)->Option<i64>> NativeMailAdapter<'_,H,R,F> {
+    pub fn edit_mailbox(
+        &mut self,gate:&SessionWriteGate,account:&str,generation:u64,plan:&crate::mailbox_actions::Plan,
+    )->Result<(),crate::mailbox_actions::Error>{
+        use crate::mailbox_actions::Error;
+        if !plan.matches(gate,account,generation){return Err(Error::Scope);}
+        self.writable(account,generation).map_err(|_|Error::Scope)?;
+        let replied=self.post(plan.wire()).map_err(|_|Error::Ambiguous)?;
+        plan.accept(&replied)?;
+        if !gate.matches_route(account,generation){return Err(Error::Ambiguous);}
+        Ok(())
+    }
+    /// Returns Rust-known acknowledged count. A possibly accepted partial
+    /// failure is not treated as success or retried by transport.
+    pub fn mark_entire_folder(
+        &mut self,gate:&SessionWriteGate,account:&str,generation:u64,folder:&str,
+    )->Result<usize,crate::mailbox_actions::Error>{
+        use crate::mailbox_actions::{Error,response,wire,unread_ids,bulk_accept};
+        if !jmap_id(folder)||!gate.matches_route(account,generation){return Err(Error::Scope);}
+        let server=self.writable(account,generation).map_err(|_|Error::Scope)?.to_owned();
+        let limit=self.metadata_batch().clamp(1,500);
+        let mut total=0usize;
+        let mut previous=BTreeSet::new();
+        for _ in 0..512{
+            if !gate.matches_route(account,generation){return Err(if total==0{Error::Scope}else{Error::Ambiguous});}
+            let result=self.post(&wire("Email/query","bulk-read-query",json!({
+                "accountId":server,"filter":{"inMailbox":folder,"notKeyword":"$seen"},"limit":limit,
+            }))).map_err(|_|if total==0{Error::Busy}else{Error::Ambiguous})?;
+            let decoded:Value=serde_json::from_slice(&result).map_err(|_|Error::Ambiguous)?;
+            let page=unread_ids(response(&decoded,"Email/query","bulk-read-query",&server)?,limit)?;
+            if page.is_empty(){return Ok(total);}
+            if page==previous{return Err(Error::Ambiguous);}
+            previous=page.clone();
+            let patches=page.iter().map(|id|(id.clone(),json!({"keywords/$seen":true}))).collect::<serde_json::Map<_,_>>();
+            let sent=self.post(&wire("Email/set","bulk-read-write",json!({"accountId":server,"update":patches})))
+                .map_err(|_|Error::Ambiguous)?;
+            let decoded:Value=serde_json::from_slice(&sent).map_err(|_|Error::Ambiguous)?;
+            let matched=bulk_accept(response(&decoded,"Email/set","bulk-read-write",&server)?,&page)?;
+            total=total.checked_add(matched).ok_or(Error::Ambiguous)?;
+            if page.len()<limit{return Ok(total);}
+        }
+        Err(Error::Ambiguous)
     }
 }

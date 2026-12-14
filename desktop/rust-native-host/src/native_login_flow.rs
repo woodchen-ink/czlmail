@@ -92,6 +92,18 @@ pub fn prepare(
     Ok(OAuthAttempt {listener,bound_origin,started:Instant::now(),config,pending,allowed:allowed.clone()})
 }
 
+pub fn probe(
+    factory:&DesktopHttpFactory,allowed:&ApprovedOrigins,host:&str,
+)->Result<serde_json::Value,LoginError>{
+    let origin=Origin::normalize(host).map_err(|_|LoginError::Config)?;
+    allowed.endpoint(&origin.session_endpoint()).map_err(|_|LoginError::Config)?;
+    let issuer=factory.fetch_oauth_metadata(&origin.resource_metadata(),allowed).ok()
+        .and_then(|(code,body)|(code==200).then_some(body))
+        .map(|bytes|oauth2_delegate(&bytes,allowed)).transpose()?.flatten().unwrap_or(origin);
+    let metadata=discover(factory,&issuer,allowed)?;
+    Ok(serde_json::json!({"issuer":metadata.issuer(),"supportsRegistration":metadata.has_registration(),
+        "scopes":metadata.scopes()}))
+}
 fn oauth2_delegate(bytes:&[u8],allowed:&ApprovedOrigins)->Result<Option<Origin>,LoginError> {
     // Unapproved explicitly advertised IdP is an error, not an excuse to
     // send a user's credentials to the mail origin or other guessed issuer.
@@ -120,7 +132,7 @@ impl OAuthAttempt {
     )->Result<OAuthResult,LoginError> {
         self.allowed.endpoint(self.pending.authorized_browser_url()).map_err(|_| LoginError::Config)?;
         if cancel.load(Ordering::Acquire) { return Err(LoginError::Cancelled); }
-        webbrowser::open(self.pending.authorized_browser_url()).map_err(|_| LoginError::Browser)?;
+        let _shell=factory.open_authorization(self.pending.authorized_browser_url(),&self.allowed)?;
         let (mut page,callback,ms)=loop {
             if cancel.load(Ordering::Acquire) { return Err(LoginError::Cancelled); }
             let ms=u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX);

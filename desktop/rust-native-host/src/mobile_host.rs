@@ -308,8 +308,9 @@ impl<C:NativeCallbacks+'static> AndroidOwner<C>{
         let package=profile.lease.clone();
         let root=profile.root.clone();
         let vault=AndroidVault::install(host.clone(),generation);
-        let worker=super::native_mail_worker::NativeMailWorker::start_owned(
-            namespace,root,origins,pins,super::legacy_owner::ProfileUse::InstalledAndroid(profile),vault,
+        let handler=std::sync::Arc::new(AndroidAuthorization{host:host.clone(),generation});
+        let worker=super::native_mail_worker::NativeMailWorker::start_with_browser(
+            namespace,root,origins,pins,super::legacy_owner::ProfileUse::InstalledAndroid(profile),vault,Some(handler),
         ).map_err(|_|MobileError::Setup)?;
         worker.post(super::native_mail_worker::Task::RestoreSaved).map_err(|_|MobileError::Setup)?;
         Ok(Self{worker,host,generation,package})
@@ -336,6 +337,7 @@ impl<C:NativeCallbacks+'static> AndroidOwner<C>{
         let parsed=super::original_abi::OriginalCommand::parse(method,args).map_err(|_|MobileError::Malformed)?;
         let value=parsed.dispatch(&self.worker,document.clone()).map_err(|e|match e {
             super::original_abi::BridgeError::Note(error)=>MobileError::App(error.wire()),
+            super::original_abi::BridgeError::Original(message)=>MobileError::App(message),
             super::original_abi::BridgeError::WriteUnconfirmed=>MobileError::App("服务器未确认，请勿重复提交"),
             super::original_abi::BridgeError::NoTrashMailbox=>MobileError::App("account has no trash mailbox"),
             _=>MobileError::Refused,
@@ -519,4 +521,15 @@ impl IosProfile {
         if root!=expected||!root.starts_with(home)||!root.is_dir(){return Err(MobileError::Setup);}
         Ok(Self{root,lease})
     }
+}
+
+#[cfg(target_os="android")]
+struct AndroidAuthorization<C:NativeCallbacks>{host:std::sync::Arc<MobileHost<C>>,generation:u64}
+#[cfg(target_os="android")]
+impl<C:NativeCallbacks> super::platform_http::NativeAuthorizationBrowser for AndroidAuthorization<C>{
+    fn open(&self,url:&str,allowed:&czlmail_core::native_oauth::ApprovedOrigins)
+        ->Result<(),super::native_login_flow::LoginError>{
+        self.host.auth_session(self.generation,url,allowed).map_err(|_|super::native_login_flow::LoginError::Browser)
+    }
+    fn close(&self){let _=self.host.close_auth_session(self.generation);}
 }

@@ -97,6 +97,7 @@ impl Blob {
             Ok(data)=>Self::copy(&data,0),
             Err(error)=>Self::copy(match error{
                 BridgeError::Note(note)=>note.wire().as_bytes(),
+                BridgeError::Original(message)=>message.as_bytes(),
                 BridgeError::WriteUnconfirmed=>"服务器未确认，请勿重复提交".as_bytes(),
                 BridgeError::NoTrashMailbox=>b"account has no trash mailbox",
                 _=>b"native operation refused",
