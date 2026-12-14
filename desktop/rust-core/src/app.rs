@@ -75,6 +75,15 @@ mod mail_local;
 mod mail_refresh;
 mod mail_server;
 mod mailbox_admin;
+mod mcp_tools;
+mod mcp_tools_calendar;
+mod mcp_tools_compose;
+mod mcp_tools_contacts;
+mod mcp_tools_mail;
+mod mcp_tools_notes;
+mod mcp_tools_organize;
+mod mcp_tools_schema;
+mod mcp_tools_smart;
 mod message_tags;
 mod notes_api;
 mod notes_files;
@@ -118,6 +127,8 @@ mod calendar_tests;
 mod coverage;
 #[cfg(test)]
 mod mail_testing;
+#[cfg(test)]
+mod mcp_tools_tests;
 #[cfg(test)]
 mod signin_scenarios;
 #[cfg(test)]
