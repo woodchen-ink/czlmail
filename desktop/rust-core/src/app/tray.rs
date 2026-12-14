@@ -67,7 +67,12 @@ impl App {
         let ready = self
             .blocking(|a| {
                 a.wait_ready(super::state::ROUTE_WAIT);
-                if let Err(err) = a.register_handlers() {
+                // 开发实例 (CZLMAIL_INSTANCE) 启动时不登记: 协议与文件关联是全用户共用的一份,
+                // 登记了就把正式版的 mailto、czlmail:// 链接与 .eml 改指向开发构建。
+                // 在开发实例里点「默认应用」设置时仍会登记 (用户明确要求)。
+                if crate::paths::instance_name().is_some() {
+                    tracing::info!("development instance, skip registering handlers");
+                } else if let Err(err) = a.register_handlers() {
                     tracing::warn!(%err, "register handlers");
                 }
                 Ok(())
