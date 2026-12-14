@@ -242,11 +242,15 @@ async fn install_update(app: &Arc<App>) -> AppResult<Value> {
         );
     })
     .await?;
-    // 待接: Android 由宿主请求 installPackage 把 APK 交给系统安装器 (移动端宿主), 这里报 2154。
-    app.blocking(move |_| Ok(update::install(&path)?)).await?;
     if cfg!(target_os = "android") {
+        // 经宿主请求 installPackage 交给系统安装器; 同 Go 包成 2154 (原生壳的原因只进日志)。
+        if let Err(err) = app.install_package(&path).await {
+            tracing::warn!(%err, "start installer");
+            return Err(AppError::new(2154, "start installer"));
+        }
         return Ok(Value::Null);
     }
+    app.blocking(move |_| Ok(update::install(&path)?)).await?;
     let quitting = Arc::clone(app);
     tokio::spawn(async move {
         tokio::time::sleep(QUIT_DELAY).await;

@@ -158,7 +158,7 @@ fn attach_note_paths(
 
 /// 选文件夹 (系统对话框是用户对本机文件的明确授权)。没有挂上宿主时按对话框打不开报错。
 async fn pick_directory(app: &Arc<App>, title: &str) -> AppResult<Option<PathBuf>> {
-    let host = app.desktop_host().ok_or(DialogError)?;
+    let host = app.desktop_host().ok_or_else(DialogError::failed)?;
     let dialog = FileDialog {
         title: app.t(title, &[]),
         ..FileDialog::default()
@@ -487,6 +487,53 @@ mod tests {
         ) -> Result<Option<PathBuf>, DialogError> {
             Ok(self.0.lock().unwrap().clone())
         }
+    }
+
+    /// 选不了文件夹的宿主 (Android 原生壳)。
+    struct NoFolders;
+
+    #[async_trait::async_trait]
+    impl crate::shell::DesktopHost for NoFolders {
+        fn show_window(&self) {}
+        fn quit(&self) {}
+        fn reload_window(&self) {}
+        fn open_url(&self, _: &str) {}
+        fn set_tray_icon(&self, _: Option<Vec<u8>>) {}
+        fn set_tray_tooltip(&self, _: &str) {}
+        fn set_tray_menu_labels(&self, _: &str, _: &str) {}
+        fn set_unread_badge(&self, _: u32) {}
+        async fn save_file_dialog(&self, _: FileDialog) -> Result<Option<PathBuf>, DialogError> {
+            Ok(None)
+        }
+        async fn open_file_dialog(&self, _: FileDialog) -> Result<Option<PathBuf>, DialogError> {
+            Ok(None)
+        }
+        async fn open_files_dialog(&self, _: FileDialog) -> Result<Vec<PathBuf>, DialogError> {
+            Ok(Vec::new())
+        }
+        async fn open_directory_dialog(
+            &self,
+            _: FileDialog,
+        ) -> Result<Option<PathBuf>, DialogError> {
+            Err(DialogError(AppError::new(
+                2270,
+                "choosing a folder is not supported on Android",
+            )))
+        }
+    }
+
+    /// 宿主给的码原样到界面 (Go 里 `openDirectoryDialog` 的错误直接返回), 没挂宿主时是 2993。
+    #[tokio::test]
+    async fn dialog_error_keeps_host_code() {
+        let t = TestApp::new();
+        let err = pick_directory(&t.app, "导出笔记库").await.unwrap_err();
+        assert_eq!(err.code, 2993);
+        t.app.set_desktop_host(Arc::new(NoFolders));
+        let err = pick_directory(&t.app, "导出笔记库").await.unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "2270 choosing a folder is not supported on Android"
+        );
     }
 
     async fn bound() -> (TestApp, String) {

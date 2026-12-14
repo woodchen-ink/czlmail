@@ -7,6 +7,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use czlmail_core::AppError;
 use czlmail_core::auth::Browser;
 use czlmail_core::shell::{DesktopHost, DialogError, FileDialog, FileFilter};
 use serde::Serialize;
@@ -36,32 +37,38 @@ impl MobileHost {
             .bridge
             .request("pickFiles", &PickFiles::new(dialog, multiple, directory))
             .await
-            .map_err(|err| dialog_failed("pick files", &err))?;
+            .map_err(|err| dialog_failed("pick files", err))?;
         // 取消时原生壳答复空数组 (或 null)。
         if raw.is_null() {
             return Ok(Vec::new());
         }
         let paths: Vec<String> = serde_json::from_value(raw).map_err(|err| {
-            // Go: 2263 decode picked files。
-            tracing::warn!(%err, "2263 decode picked files");
-            DialogError
+            tracing::warn!(%err, "decode picked files");
+            DialogError(AppError::new(2263, "decode picked files"))
         })?;
         Ok(paths.into_iter().map(PathBuf::from).collect())
     }
 
     /// 保存到用户能找到的目录: iOS 为「文稿」(文件 App 里可见), Android 为原生壳给出的「下载/CZL Mail」。
-    fn save_dir(&self) -> Result<PathBuf, HostError> {
+    /// 失败时同 Go 报 2264 (原生壳的原因只进日志)。
+    async fn save_dir(&self) -> Result<PathBuf, DialogError> {
+        let fail = |what: &str| DialogError(AppError::new(2264, format!("{what} save dir")));
         let dir = if cfg!(target_os = "ios") {
-            ios_documents_dir().ok_or(HostError::Malformed)?
+            ios_documents_dir().ok_or_else(|| fail("locate"))?
         } else {
-            match self.bridge.request_blocking("saveDir", &json!({}))? {
-                Value::String(dir) if !dir.is_empty() => PathBuf::from(dir),
-                _ => return Err(HostError::Malformed),
+            let raw = self.bridge.request("saveDir", &json!({})).await;
+            match raw {
+                Ok(Value::String(dir)) if !dir.is_empty() => PathBuf::from(dir),
+                Ok(_) => return Err(fail("decode")),
+                Err(err) => {
+                    tracing::warn!(%err, "locate save dir");
+                    return Err(fail("locate"));
+                }
             }
         };
         create_private_dir(&dir).map_err(|err| {
-            tracing::warn!(%err, "2264 create save dir");
-            HostError::Malformed
+            tracing::warn!(%err, "create save dir");
+            fail("create")
         })?;
         Ok(dir)
     }
@@ -87,9 +94,10 @@ impl<'a> PickFiles<'a> {
     }
 }
 
-fn dialog_failed(what: &str, err: &HostError) -> DialogError {
+/// 原生壳的报错原样交给界面 (同 Go: `hostRequest` 的错误直接返回)。
+fn dialog_failed(what: &str, err: HostError) -> DialogError {
     tracing::warn!(%err, code = err.code(), "{what}");
-    DialogError
+    DialogError(err.into())
 }
 
 /// iOS 的「文稿」目录: Info.plist 开了文件共享, 文件 App 里可见。
@@ -162,9 +170,7 @@ impl DesktopHost for MobileHost {
     /// 移动端不弹保存对话框: 直接落到用户能找到的目录, 重名时加序号。
     /// 调用方写完文件后照常返回路径, 界面据此提示保存位置。
     async fn save_file_dialog(&self, dialog: FileDialog) -> Result<Option<PathBuf>, DialogError> {
-        let dir = self
-            .save_dir()
-            .map_err(|err| dialog_failed("2264 locate save dir", &err))?;
+        let dir = self.save_dir().await?;
         Ok(Some(unique_path(&dir.join(save_name(&dialog)))))
     }
 
@@ -183,8 +189,10 @@ impl DesktopHost for MobileHost {
         dialog: FileDialog,
     ) -> Result<Option<PathBuf>, DialogError> {
         if !cfg!(target_os = "ios") {
-            tracing::warn!("2270 choosing a folder is not supported on Android");
-            return Err(DialogError);
+            return Err(DialogError(AppError::new(
+                2270,
+                "choosing a folder is not supported on Android",
+            )));
         }
         Ok(self.pick(&dialog, false, true).await?.into_iter().next())
     }
@@ -240,6 +248,28 @@ pub(crate) fn open_path(bridge: &'static Bridge, path: &Path, reveal: bool) -> s
         )
         .map(drop)
         .map_err(std::io::Error::other)
+}
+
+/// 内核自己组织的宿主请求 (日程提醒登记、iOS 推送、界面语言、Android 安装更新, 见内核 `app/mobile.rs`)
+/// 落到同一个通道上。原生壳的 `<码> <英文>` 原样变成 [`AppError`]。
+pub(crate) struct NativeRequests {
+    bridge: &'static Bridge,
+}
+
+impl NativeRequests {
+    pub(crate) fn new(bridge: &'static Bridge) -> Self {
+        Self { bridge }
+    }
+}
+
+#[async_trait::async_trait]
+impl czlmail_core::NativeHost for NativeRequests {
+    async fn request(&self, kind: &str, payload: Value) -> Result<Value, AppError> {
+        self.bridge
+            .request(kind, &payload)
+            .await
+            .map_err(AppError::from)
+    }
 }
 
 /// 宿主能力打包: 启动时登记进内核。
@@ -318,7 +348,51 @@ mod tests {
         let (bridge, _rec) =
             bridge_with(&[("pickFiles", r#"{"error":"2267 file picker unavailable"}"#)]);
         let host = MobileHost::new(bridge);
-        assert!(host.open_file_dialog(FileDialog::default()).await.is_err());
+        let err = host
+            .open_file_dialog(FileDialog::default())
+            .await
+            .unwrap_err();
+        // 原生壳的码原样到界面 (Go 版同样直接返回 hostRequest 的错误)。
+        assert_eq!(
+            AppError::from(err).to_string(),
+            "2267 file picker unavailable"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn unreadable_pick_is_2263() {
+        let (bridge, _rec) = bridge_with(&[("pickFiles", r#"{"result":{"a":1}}"#)]);
+        let host = MobileHost::new(bridge);
+        let err = host
+            .open_files_dialog(FileDialog::default())
+            .await
+            .unwrap_err();
+        assert_eq!(err.0.code, 2263);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn native_requests_keep_codes() {
+        use czlmail_core::NativeHost;
+        let (bridge, rec) = bridge_with(&[
+            (
+                "scheduleReminders",
+                r#"{"error":"2272 schedule reminders: full"}"#,
+            ),
+            ("pushDecrypt", r#"{"result":"plain"}"#),
+        ]);
+        let native = NativeRequests::new(bridge);
+        let err = native
+            .request("scheduleReminders", json!({"items": []}))
+            .await
+            .unwrap_err();
+        assert_eq!(err.to_string(), "2272 schedule reminders: full");
+        let out = native
+            .request("pushDecrypt", json!({"body": "x", "signIn": ""}))
+            .await
+            .unwrap();
+        assert_eq!(out, json!("plain"));
+        let requests = rec.requests.lock().unwrap().clone();
+        assert_eq!(requests[0].2, r#"{"items":[]}"#);
     }
 
     #[cfg(not(target_os = "ios"))]
@@ -340,14 +414,26 @@ mod tests {
 
     #[cfg(not(target_os = "ios"))]
     #[tokio::test(flavor = "multi_thread")]
+    async fn save_dir_failure_is_2264() {
+        let (bridge, _rec) = bridge_with(&[("saveDir", r#"{"error":"2266 nope"}"#)]);
+        let host = MobileHost::new(bridge);
+        let err = host
+            .save_file_dialog(FileDialog::default())
+            .await
+            .unwrap_err();
+        assert_eq!(err.0.code, 2264);
+    }
+
+    #[cfg(not(target_os = "ios"))]
+    #[tokio::test(flavor = "multi_thread")]
     async fn directory_dialog_unsupported_on_android() {
         let (bridge, rec) = bridge_with(&[]);
         let host = MobileHost::new(bridge);
-        assert!(
-            host.open_directory_dialog(FileDialog::default())
-                .await
-                .is_err()
-        );
+        let err = host
+            .open_directory_dialog(FileDialog::default())
+            .await
+            .unwrap_err();
+        assert_eq!(err.0.code, 2270);
         assert!(rec.requests.lock().unwrap().is_empty());
     }
 

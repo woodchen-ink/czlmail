@@ -45,6 +45,6 @@ pub mod update;
 pub mod upstream;
 pub mod window_state;
 
-pub use app::{App, AppOptions};
+pub use app::{App, AppOptions, NativeHost};
 pub use error::{AppError, AppResult};
 pub use events::EventSink;

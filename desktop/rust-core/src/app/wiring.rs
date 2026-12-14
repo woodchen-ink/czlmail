@@ -39,7 +39,7 @@ const PREFETCH_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 /// 接线用到的进程内状态。
 #[derive(Default)]
 pub(crate) struct Wiring {
-    /// 日程提醒循环 (启动后不换)。没启动时 (测试、移动端还没接) 重新登记什么也不做。
+    /// 日程提醒循环 (启动后不换)。没启动时 (测试) 重新登记什么也不做。
     reminders: OnceLock<Arc<Reminders>>,
     /// 正在后台预取正文的账号: 同一账号同时只跑一个。
     prefetching: Mutex<HashSet<String>>,
@@ -119,11 +119,19 @@ impl App {
     /// 启动日程提醒循环, 跟随应用运行 (Go `startup` 里的 `go a.runReminders`)。只启动一次。
     /// 提醒只读本机缓存, 哪个登录离线都照样提醒。要在 tokio 运行时里调用。
     pub fn start_reminder_loop(self: &Arc<Self>) {
+        self.start_reminder_loop_with(None);
+    }
+
+    /// 同上; `host` 非空时 (移动端) 另把未来的提醒整表交给原生壳登记成系统定时通知。
+    pub(super) fn start_reminder_loop_with(
+        self: &Arc<Self>,
+        host: Option<Arc<dyn super::reminder_loop::ReminderHost>>,
+    ) {
         if self.wiring.reminders.get().is_some() {
             return;
         }
         let notifier = Arc::new(AppNotifier(Arc::downgrade(self)));
-        let r = self.start_reminders(notifier, None);
+        let r = self.start_reminders(notifier, host);
         if self.wiring.reminders.set(r).is_err() {
             tracing::debug!("reminder loop already running");
         }
@@ -249,6 +257,8 @@ impl App {
                 app.refresh_handlers();
             }
         }
+        // iOS 的通知扩展要用界面语言的推送文案 (Go `reportUILocale`)。
+        self.report_ui_locale(locale);
         if let Some(host) = self.hooks.host() {
             host.ui_locale(locale, changed);
         }

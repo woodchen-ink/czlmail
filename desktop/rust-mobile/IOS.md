@@ -21,8 +21,8 @@
    `libczlcore.a` 只带这两个框架就能链接成可执行文件); `resolv` 是 Go 运行时要的, Rust 版不需要, 留着也无害。
 3. **钥匙串**: 不用改。Rust 版在 iOS 上照 Go 版直接调 Security 框架 (`src/ios_keychain.rs`): 通用密码、service / account
    与 Go 版相同, 新建条目 `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`, 先 Update 再 Add —— Go 版存下的凭据升级后照样读得到。
-4. **推送与通知扩展的文案**: `pushInfo` / `pushDecrypt` / `pushSignIns` / `uiLocale` 这四个宿主请求的处理不用改,
-   但 Rust 内核目前**还不会发出它们** (见下「内核需要配合」), 新邮件推送与扩展文案在内核补上之前不工作。
+4. **推送、提醒与通知扩展的文案**: `scheduleReminders` / `pushInfo` / `pushDecrypt` / `pushSignIns` / `uiLocale`
+   的处理不用改, 内核发出的载荷与 Go 版相同 (内核 `rust-core/src/app/mobile.rs` 有逐项的表与单元测试)。
 
 ## 编译 (局域网 Mac)
 
@@ -74,19 +74,12 @@ xcodebuild -create-xcframework \
 | `CzlCall(char*, char*, int*) -> char*` | 同名 | 结果 / 错误文本 malloc 分配; 错误是 `<码> <英文>` |
 | `CzlFree(void*)` | 同名 | 即 `free` |
 | `CzlHostReply(int64_t, char*)` | 同名 | 答复 `{"result":…}` / `{"error":…}` |
-| `CzlResume()` | 同名 | 见「内核需要配合」: 目前只记日志 |
+| `CzlResume()` | 同名 | 内核 `App::resume`: 续期推送、笔记立刻同步、重新登记提醒 |
 | `CzlOpenURL(char*)` | 同名 | 交给内核 `handle_args` 排进打开请求队列 |
 | `CzlNotificationActivated(char*)` | 同名 | 交给内核 `notify::activated` |
 | `CzlServe(...)` | 同名 | 请求体忽略 (本地路径都是 GET) |
 
 宿主请求 (内核 → 壳) 照旧: `pickFiles` / `openURL` / `notify` / `badge` / `openPath` / `authSession` / `authSessionClose`
-已接上; `scheduleReminders` / `pushInfo` / `pushDecrypt` / `pushSignIns` / `uiLocale` 等内核接口公开后再接。
-
-## 内核需要配合
-
-这些能力在内核里是 crate 内可见的 trait / 方法, `czlmail-mobile` 实现不了, 要内核公开:
-
-- 回到前台: 一个公开的 `App::resume()` (Go `CzlResume`: `wakePush` + `wakeNotes(true)` + `planRemindersSoon(true)`)。
-- 日程提醒交给系统: `ReminderHost` (宿主请求 `scheduleReminders`) 公开并有登记入口; 提醒轮询 `start_reminders` 也要有人启动。
-- 推送: `PushNative` (宿主请求 `pushInfo` / `pushDecrypt` / `pushSignIns`) 公开并有登记入口。
-- 通知扩展的文案: `HostHooks::ui_locale` 公开, 或单独的登记入口, 让壳收到 `uiLocale` (Go `reportUILocale`)。
+由本 crate 的 `host.rs` 发出; `scheduleReminders` / `pushInfo` / `pushDecrypt` / `pushSignIns` / `uiLocale`
+(Android 另有 `installPackage`) 由内核经 `App::attach_mobile` 交来的通道 (`host::NativeRequests`) 发出。
+原生壳答复的错误 `<码> <英文>` 原样到界面 (文件选择 2267、Android 选文件夹 2270 等), 内核自己的读不懂 / 找不到保存目录为 2263 / 2264。

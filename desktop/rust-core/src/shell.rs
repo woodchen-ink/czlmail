@@ -42,13 +42,35 @@ impl FileFilter {
 }
 
 /// 对话框打不开 (用户取消不算错误, 返回 `None` / 空列表)。
+///
+/// 带着给界面的报错: 桌面壳一律是 2993; 移动端原生壳有自己的码 (2263 选择结果读不懂、2264 找不到保存目录、
+/// 2267 选择器不可用、2270 Android 不能选文件夹), 与 Go 版一样原样交给界面。
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("2993 open dialog failed")]
-pub struct DialogError;
+#[error("{0}")]
+pub struct DialogError(pub crate::AppError);
+
+impl DialogError {
+    /// 宿主没给出原因的失败 (2993)。
+    pub fn failed() -> Self {
+        Self(crate::AppError::new(2993, "open dialog failed"))
+    }
+}
+
+impl Default for DialogError {
+    fn default() -> Self {
+        Self::failed()
+    }
+}
+
+impl From<crate::AppError> for DialogError {
+    fn from(err: crate::AppError) -> Self {
+        Self(err)
+    }
+}
 
 impl From<DialogError> for crate::AppError {
-    fn from(_: DialogError) -> Self {
-        crate::AppError::new(2993, "open dialog failed")
+    fn from(err: DialogError) -> Self {
+        err.0
     }
 }
 

@@ -156,7 +156,7 @@ impl App {
         };
         let picked = match self.desktop_host() {
             Some(h) => h.open_files_dialog(dialog).await,
-            None => Err(crate::shell::DialogError),
+            None => Err(crate::shell::DialogError::failed()),
         };
         let paths = picked.map_err(|_| AppError::new(2073, "open file dialog"))?;
         let limit = s.max_upload_bytes();
@@ -203,7 +203,7 @@ impl App {
         };
         let picked = match self.desktop_host() {
             Some(h) => h.open_directory_dialog(dialog).await,
-            None => Err(crate::shell::DialogError),
+            None => Err(crate::shell::DialogError::failed()),
         };
         let Some(dir) = picked? else {
             return Ok(0);

@@ -102,7 +102,7 @@ pub(crate) struct PushInfo {
 }
 
 /// 推送用到的原生壳能力 (iOS 的宿主请求 `pushInfo` / `pushDecrypt` / `pushSignIns`)。
-/// 待接: 移动端原生壳接入时实现; 桌面上没有, 推送一律不可用。
+/// 移动端由 [`App::attach_mobile`] 经宿主请求实现 (`mobile.rs`); 桌面上没有, 推送一律不可用。
 #[async_trait]
 pub(crate) trait PushNative: Send + Sync {
     /// 设备推送令牌与密钥。没有通知权限或拿不到令牌时报错。
