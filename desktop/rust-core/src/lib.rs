@@ -7,7 +7,13 @@
 mod app;
 mod error;
 mod events;
+mod gojson;
+mod gostrings;
+pub mod htmltext;
+pub mod otp;
 pub mod paths;
+pub mod pim;
+pub mod sieve;
 pub mod store;
 
 pub use app::{App, AppOptions};
