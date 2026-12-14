@@ -340,7 +340,8 @@ mod tests {
         .unwrap();
         let info = client.peer_info().unwrap();
         assert_eq!(info.server_info.as_ref().unwrap().name, "czlmail");
-        assert!(client.peer().list_all_tools().await.unwrap().is_empty());
+        // 与 Go 版登记的工具数一致 (testdata/mcp_tools_go.json)。
+        assert_eq!(client.peer().list_all_tools().await.unwrap().len(), 54);
         let _ = client.cancel().await;
 
         // 换令牌: 端点重启, 旧令牌失效。
