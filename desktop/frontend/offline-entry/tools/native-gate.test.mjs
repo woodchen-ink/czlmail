@@ -25,7 +25,7 @@ test("optional isolated fixture hook cannot create a window or register IPC", ()
   const methods = adapter.split("enum OfflineRequest {")[1].split("}")[0];
   assert.deepEqual([...methods.matchAll(/^\s+(\w+)\(/gm)].map((m) => m[1]), [
     "OfflineFixtureStatus", "ListAccounts", "ListMailboxes", "ListOfflineSavedFolders",
-    "ListOfflineSavedMessages", "ListUnified",
+    "ListOfflineSavedMessages", "PageOfflineSaved", "ListUnified",
     "ListEmails", "GetOfflineEmail", "SearchCurrent", "ThreadEmails",
   ]);
   assert.match(adapter, /native_label != WINDOW \|\| native_url != HOME/);

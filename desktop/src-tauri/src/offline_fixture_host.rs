@@ -20,6 +20,7 @@ enum OfflineRequest {
     ListMailboxes((String,)),
     ListOfflineSavedFolders([(); 0]),
     ListOfflineSavedMessages((String,)),
+    PageOfflineSaved(SavedPage),
     ListUnified(UnifiedView, i64, i64),
     ListEmails(String, String, i64, i64),
     GetOfflineEmail(String, String),
@@ -53,6 +54,14 @@ impl UnifiedView {
             Self::Trash => "trash",
         }
     }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SavedPage {
+    id: String,
+    query: String,
+    offset: i64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -198,6 +207,16 @@ impl FixtureHost {
             }
             OfflineRequest::ListOfflineSavedMessages((id,)) => {
                 return self.saved_messages(&id, "");
+            }
+            OfflineRequest::PageOfflineSaved(page) => {
+                let query = page.query.trim();
+                if query.chars().count() > 128 {
+                    return Err(DENIED.into());
+                }
+                let routes = crate::startup::SIGN_INS.map(|s| (s.endpoint, s.prefix));
+                return crate::scoped::offline_saved_page(
+                    &self.preview.0, &page.id, query, page.offset, &routes,
+                ).map_err(|e| e.to_string());
             }
             OfflineRequest::ListUnified(view, limit, offset) if safe_page(limit, offset) => {
                 Request::ListUnified(view.name().to_owned(), limit, offset)
@@ -410,4 +429,29 @@ fn saved_offline_views_project_only_descriptors_and_do_not_broaden_accounts() {
     }
     host.invalidate();
     assert!(host.handle(WINDOW, HOME, open).is_err());
+}
+
+#[cfg(all(test, target_os = "linux"))]
+pub(super) fn replay_saved_page_snapshot(preview: Preview, cases: &[Value]) {
+    let mut host = FixtureHost { preview, ready: false };
+    let init = r#"{"method":"OfflineFixtureStatus","args":[]}"#;
+    let first = cases[0]["request"].to_string();
+    assert!(host.handle(WINDOW, HOME, &first).is_err());
+    host.handle(WINDOW, HOME, init).unwrap();
+    for case in cases {
+        let output = host.handle(WINDOW, HOME, &case["request"].to_string()).unwrap();
+        let pairs: Vec<_> = output["rows"].as_array().unwrap().iter()
+            .map(|row| serde_json::json!([row["accountId"], row["id"]])).collect();
+        assert_eq!(Value::Array(pairs), case["pairs"], "{}", case["request"]);
+        assert_eq!(output["more"], case["more"]);
+        assert_eq!(output["capped"], case["capped"]);
+    }
+    for offset in [-1, 2, 200] {
+        let request = serde_json::json!({"method":"PageOfflineSaved","args":{
+            "id":"0123456789abcdef","query":"","offset":offset,
+        }});
+        assert!(host.handle(WINDOW, HOME, &request.to_string()).is_err());
+    }
+    host.invalidate();
+    assert!(host.handle(WINDOW, HOME, &first).is_err());
 }

@@ -1,12 +1,13 @@
 // Closed local reading surface. It never installs window.go or window.runtime.
 type Method = "OfflineFixtureStatus" | "ListAccounts" | "ListMailboxes" |
   "ListUnified" | "ListEmails" | "GetOfflineEmail" | "ThreadEmails" | "SearchCurrent" |
-  "ListOfflineSavedFolders" | "ListOfflineSavedMessages";
+  "ListOfflineSavedFolders" | "ListOfflineSavedMessages" | "PageOfflineSaved";
 type SearchTarget = { kind: "inbox" } | { kind: "unified"; view: UnifiedView } | {kind: "saved"; id: string } |
   { kind: "folder"; accountId: string; mailboxId: string };
 type SearchArgs = { target: SearchTarget; query: string };
+type SavedPageArgs = { id: string; query: string; offset: number };
 export type Invoke = (command: "mail_preview", envelope: {
-  request: { method: Method; args: readonly unknown[] | SearchArgs };
+  request: { method: Method; args: readonly unknown[] | SearchArgs | SavedPageArgs };
 }) => Promise<unknown>;
 export type Key = { accountId: string; id: string };
 export type Folder = { accountId: string; id: string };
@@ -92,6 +93,38 @@ export type Destination = { type: "folder"; folder: Folder } | { type: "unified"
 const savedId = /^[0-9a-f]{16}$/;
 
 export const PAGE = 25;
+
+export type Position = {offset:number; anchor:Key | null};
+const MAX_LOCATIONS = 96;
+const emptyPosition = (): Position => ({offset:0,anchor:null});
+
+function locationKey(destination: Destination): string {
+  switch (destination.type) {
+    case "unified": return JSON.stringify(["view", destination.view]);
+    case "folder": return JSON.stringify(["folder", destination.folder.accountId, destination.folder.id]);
+    case "saved": return JSON.stringify(["saved", destination.saved.id]);
+  }
+}
+
+// Lives only in a mounted offline document. Never hold message text, query
+// strings, cached summaries, or provider handles; reselect from a fresh page.
+export function createOfflineNavigation() {
+  const places = new Map<string, Position>();
+  return {
+    position(destination: Destination): Position {
+      return places.get(locationKey(destination)) ?? emptyPosition();
+    },
+    remember(destination: Destination, offset: number, anchor: Key | null) {
+      const key = locationKey(destination);
+      places.delete(key);
+      places.set(key, {offset, anchor: anchor ? {accountId: anchor.accountId, id: anchor.id} : null});
+      if (places.size > MAX_LOCATIONS) {
+        const first = places.keys().next().value;
+        if (first !== undefined) places.delete(first);
+      }
+    },
+  };
+}
 const MAX_OFFSET = 10_000;
 
 function list<T>(value: unknown): T[] {
@@ -108,13 +141,13 @@ export function createOfflineReader(invoke: Invoke) {
     if (phase === "closed") throw unavailable();
   }
 
-  async function send(method: Method, args: readonly unknown[] | SearchArgs) {
+  async function send(method: Method, args: readonly unknown[] | SearchArgs | SavedPageArgs) {
     if (phase !== "ready") throw unavailable();
     const reply = await invoke("mail_preview", { request: { method, args } });
     assertActive();
     return reply;
   }
-  const call = (method: Exclude<Method, "SearchCurrent">, ...args: unknown[]) => send(method, args);
+  const call = (method: Exclude<Method, "SearchCurrent" | "PageOfflineSaved">, ...args: unknown[]) => send(method, args);
 
   return {
     async ready() {
@@ -190,6 +223,21 @@ export function createOfflineReader(invoke: Invoke) {
         ? send("SearchCurrent", {target:{kind:"saved",id},query:text})
         : call("ListOfflineSavedMessages", id)));
       return {rows: rows.slice(0, PAGE), limited: rows.length > PAGE};
+    },
+    async savedPage(id: string, query: string, offset: number) {
+      const text = query.trim();
+      if (!savedId.test(id) || [...text].length > 128 || !Number.isSafeInteger(offset) ||
+          offset < 0 || offset >= 200 || offset % PAGE !== 0) {
+        throw new Error("1003 invalid saved folder page");
+      }
+      const response = await send("PageOfflineSaved", {id, query:text, offset});
+      const value = response as {rows?: unknown; more?: unknown; capped?: unknown} | null;
+      if (!value || !Array.isArray(value.rows) || value.rows.length > PAGE ||
+          typeof value.more !== "boolean" || typeof value.capped !== "boolean" ||
+          value.more && offset + PAGE >= 200 || value.capped && offset + PAGE !== 200) {
+        throw new Error("1003 invalid saved folder page");
+      }
+      return {rows: list<Header>(value.rows), more:value.more, limited:value.capped};
     },
     async detail(key: Header) {
       const value = await call("GetOfflineEmail", key.accountId, key.id) as Detail | null;

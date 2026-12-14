@@ -113,3 +113,31 @@ fn accounts_restart() {
     }
     assert_eq!(fs::read_dir(".").unwrap().count(), 9);
 }
+
+#[test]
+#[ignore = "Run tests/disk-saved-pages.py; requires a closed synthetic Go v15 saved-folder snapshot"]
+fn saved_pages_restart() {
+    let root = std::env::current_dir().unwrap();
+    assert_eq!(root.canonicalize().unwrap(), root);
+    assert_eq!(root.file_name().unwrap(), "snapshot");
+    let parent = root.parent().unwrap();
+    assert_eq!(parent.parent(), Some(Path::new("/tmp")));
+    assert!(parent.file_name().unwrap().to_str().unwrap().starts_with("czlmail-saved-v15-"));
+    for dir in [parent, root.as_path()] {
+        assert_eq!(dir.metadata().unwrap().mode() & 0o777, 0o700);
+    }
+    assert_eq!(fs::read_dir(".").unwrap().count(), 3);
+    assert_eq!(file(".synthetic"), b"czlmail-saved-pages-v15");
+    let before = file("synthetic.db");
+    let cases: Vec<Value> = serde_json::from_slice(&file("oracle.json")).unwrap();
+    assert_eq!(cases.len(), 16);
+    let db = Connection::open_with_flags(
+        "file:synthetic.db?immutable=1&mode=ro",
+        OpenFlags::SQLITE_OPEN_URI | OpenFlags::SQLITE_OPEN_READ_ONLY,
+    ).unwrap();
+    db.pragma_update(None, "query_only", true).unwrap();
+    assert!(db.is_readonly(rusqlite::MAIN_DB).unwrap());
+    offline_fixture_host::replay_saved_page_snapshot(Preview(db), &cases);
+    assert_eq!(file("synthetic.db"), before);
+    assert_eq!(fs::read_dir(".").unwrap().count(), 3);
+}

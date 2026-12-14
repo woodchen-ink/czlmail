@@ -312,6 +312,7 @@ fn account_page(
     cond: &Conditions,
     smart: &Smart,
     limit: i64,
+    stable_window: bool,
 ) -> Result<Vec<(i64, Value)>, Error> {
     if account.is_empty() || boxes.is_some_and(<[String]>::is_empty) {
         return Ok(vec![]);
@@ -322,7 +323,12 @@ fn account_page(
     } else {
         "AND :fts IS NULL"
     };
-    let sql = include_str!("scoped.sql").replace("/*fts*/", clause);
+    let mut sql = include_str!("scoped.sql").replace("/*fts*/", clause);
+    if stable_window {
+        // This ordering is confined to the new paged saved-folder bridge.
+        // A repeated fixed snapshot must choose the same row at a time tie.
+        sql = sql.replace("ORDER BY e.received_at DESC", "ORDER BY e.received_at DESC, e.id");
+    }
     let mut stmt = db.prepare_cached(&sql)?;
     let mut rows = stmt.query(named_params! {
         ":account": account, ":boxes": ids, ":text": cond.text, ":body": cond.body,
@@ -385,7 +391,7 @@ pub fn local(
         50
     };
     let plan = targets(db, scope, sign_ins)?;
-    read_plan(db, scope, &cond, plan, limit)
+    read_plan(db, scope, &cond, plan, limit, false)
 }
 
 // No account rules, sign-in strings, or raw settings values cross this bridge.
@@ -442,11 +448,50 @@ pub(crate) fn offline_saved_messages(
     // API unchanged (empty search without explicit filters returns no rows).
     let cond = Conditions::parse(&scope, query)?.unwrap_or_default();
     let plan = targets(db, &scope, sign_ins)?;
-    read_plan(db, &scope, &cond, plan, 26)
+    read_plan(db, &scope, &cond, plan, 26, false)
+}
+
+/// The new fixture's paged result uses only the same closed, read-only DB
+/// snapshot and rule. Existing one-shot and generic search contracts stay intact.
+pub(crate) fn offline_saved_page(
+    db: &Connection,
+    id: &str,
+    query: &str,
+    offset: i64,
+    sign_ins: &[(&str, &str)],
+) -> Result<Value, Error> {
+    const PAGE: i64 = 25;
+    const MAX: i64 = 200;
+    if !saved_id(id) || !(0..MAX).contains(&offset) || offset % PAGE != 0 {
+        return Err(Error::NotFound);
+    }
+    let scope = SearchScope {
+        kind: "folder".to_owned(),
+        view: format!("smart:{id}"),
+        ..SearchScope::default()
+    };
+    let cond = Conditions::parse(&scope, query)?.unwrap_or_default();
+    let plan = targets(db, &scope, sign_ins)?;
+    let end = offset + PAGE;
+    let mut rows = match read_plan(db, &scope, &cond, plan, end + 1, true)? {
+        Value::Null => vec![],
+        Value::Array(rows) => rows,
+        _ => return Err(Error::Query),
+    };
+    let has_extra = rows.len() > end as usize;
+    let start = rows.len().min(offset as usize);
+    let stop = rows.len().min(end as usize);
+    let result = rows.drain(start..stop).collect::<Vec<_>>();
+    Ok(serde_json::json!({
+        "rows": result,
+        "more": has_extra && end < MAX,
+        "capped": has_extra && end == MAX,
+    }))
 }
 
 fn read_plan(
     db: &Connection, scope: &SearchScope, cond: &Conditions, plan: Plan, limit: i64,
+    stable_window: bool,
 ) -> Result<Value, Error> {
     let mut merged = vec![];
     for (account, boxes) in plan.groups {
@@ -460,6 +505,7 @@ fn read_plan(
             cond,
             &plan.smart,
             limit,
+            stable_window,
         ) {
             merged.extend(page);
         }

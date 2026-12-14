@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createOfflineReader, orderOfflineMailboxes } from "./reader.ts";
+import { createOfflineNavigation, createOfflineReader, orderOfflineMailboxes } from "./reader.ts";
 
 test("only isolated fixture handshake and account-scoped folder/reader requests", async () => {
   const c = {accountId:"c",id:"1",threadId:"t",subject:"a",preview:"cache",receivedAt:"2026-01-01"};
@@ -182,4 +182,38 @@ test("saved folder browsing and search stay bounded, projected, and local", asyn
   await assert.rejects(reader.savedMessages(id+"@c","a"),/1003/);
   reader.close();
   await assert.rejects(reader.savedFolders(),/1001/);
+});
+
+test("offline return positions are account-scoped and keep identities only", () => {
+  const nav = createOfflineNavigation();
+  const c = {type:"folder",folder:{accountId:"c",id:"in"}};
+  const shared = {type:"folder",folder:{accountId:"s2~c",id:"in"}};
+  const saved = {type:"saved",saved:{id:"0123456789abcdef",name:"Example"}};
+  nav.remember(c,25,{accountId:"c",id:"1",subject:"Never retain"});
+  nav.remember(shared,50,{accountId:"s2~c",id:"1"});
+  nav.remember(saved,175,null);
+  assert.deepEqual(nav.position(c), {offset:25,anchor:{accountId:"c",id:"1"}});
+  assert.deepEqual(nav.position(shared), {offset:50,anchor:{accountId:"s2~c",id:"1"}});
+  assert.deepEqual(nav.position(saved), {offset:175,anchor:null});
+  assert.deepEqual(createOfflineNavigation().position(c), {offset:0,anchor:null});
+  nav.remember(c,25,null);
+  assert.deepEqual(nav.position(c), {offset:25,anchor:null});
+});
+
+test("paged saved search keeps its exact ID and rejects out-of-contract windows", async () => {
+  const id = "0123456789abcdef";
+  const seen = [];
+  const reader = createOfflineReader(async (_, {request}) => {
+    seen.push(request);
+    if (request.method === "OfflineFixtureStatus") return {mode:"synthetic-read-only"};
+    return {rows:[],more:false,capped:true};
+  });
+  await reader.ready();
+  await assert.rejects(reader.savedPage(id,"q",200),/1003/);
+  await assert.rejects(reader.savedPage(id,"q",1),/1003/);
+  await assert.rejects(reader.savedPage(id,"q",0),/1003/);
+  assert.deepEqual(await reader.savedPage(id," q ",175),{rows:[],more:false,limited:true});
+  assert.deepEqual(seen.at(-1),{method:"PageOfflineSaved",args:{id,query:"q",offset:175}});
+  reader.close();
+  await assert.rejects(reader.savedPage(id,"q",175),/1001/);
 });

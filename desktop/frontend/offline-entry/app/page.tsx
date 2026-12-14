@@ -3,8 +3,8 @@
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
-  createOfflineReader, PAGE, UNIFIED_VIEWS, unifiedLabel,
-  type Account, type Detail, type Header, type Invoke, type MailboxRow, type Destination, type SavedFolder,
+  createOfflineNavigation, createOfflineReader, PAGE, UNIFIED_VIEWS, unifiedLabel,
+  type Account, type Detail, type Header, type Key, type Invoke, type MailboxRow, type Destination, type SavedFolder,
 } from "@/lib/offline/reader";
 
 type Reader = ReturnType<typeof createOfflineReader>;
@@ -86,16 +86,34 @@ export default function OfflinePage() {
 function OfflineMailbox({ reader, groups, saved }: {
   reader: Reader; groups: Group[]; saved: SavedFolder[] | null;
 }) {
-  const [position, setPosition] = useState<{ destination: Destination; offset: number; query: string; revision: number }>({
-    destination: { type: "unified", view: "inbox" }, offset: 0, query: "", revision: 0,
+  const [history] = useState(createOfflineNavigation);
+  const [position, setPosition] = useState<{
+    destination: Destination; listOffset: number; queryOffset: number; query: string; revision: number;
+  }>({
+    destination: { type: "unified", view: "inbox" },
+    listOffset: 0, queryOffset: 0, query: "", revision: 0,
   });
-  function navigate(destination: Destination, offset: number) {
-    setPosition((previous) => ({ destination, offset, query: "", revision: previous.revision + 1 }));
+  function selectDestination(destination: Destination) {
+    const listOffset = history.position(destination).offset;
+    setPosition((previous) => ({
+      destination, listOffset, queryOffset: 0, query: "", revision: previous.revision + 1,
+    }));
   }
   function submitQuery(query: string) {
-    setPosition((previous) => ({ ...previous, query, revision: previous.revision + 1 }));
+    setPosition((previous) => ({ ...previous, query, queryOffset: 0, revision: previous.revision + 1 }));
   }
-  const { destination, offset, query, revision } = position;
+  function movePage(next: number) {
+    if (!position.query && next !== position.listOffset) history.remember(position.destination, next, null);
+    setPosition((previous) => ({
+      ...previous,
+      listOffset: previous.query ? previous.listOffset : next,
+      queryOffset: previous.query ? next : 0,
+      revision: previous.revision + 1,
+    }));
+  }
+  const { destination, listOffset, queryOffset, query, revision } = position;
+  const offset = query ? queryOffset : listOffset;
+  const anchor = query ? null : history.position(destination).anchor;
   const activeFolder = destination.type === "folder" ? destination.folder : null;
   return (
     <div className="grid min-h-0 flex-1 gap-3 overflow-auto p-3 md:grid-cols-[minmax(10rem,1fr)_minmax(12rem,2fr)_minmax(15rem,3fr)]">
@@ -104,7 +122,7 @@ function OfflineMailbox({ reader, groups, saved }: {
           <h2 className="px-2 text-sm font-medium">全部账号</h2>
           <ul>{UNIFIED_VIEWS.map((view) => <li key={view}>
             <Button aria-pressed={destination.type === "unified" && destination.view === view}
-              variant="ghost" onClick={() => navigate({type: "unified", view}, 0)}>
+              variant="ghost" onClick={() => selectDestination({type: "unified", view})}>
               {unifiedLabel(view)}
             </Button>
           </li>)}</ul>
@@ -115,7 +133,7 @@ function OfflineMailbox({ reader, groups, saved }: {
           <ul>{saved.map((item) => <li key={item.id}>
             <Button aria-pressed={destination.type === "saved" && destination.saved.id === item.id}
               variant="ghost" className="max-w-full"
-              onClick={() => navigate({type:"saved",saved:item},0)}>
+              onClick={() => selectDestination({type:"saved",saved:item})}>
               <span className="truncate">{item.name}</span>
             </Button>
           </li>)}</ul>
@@ -125,7 +143,7 @@ function OfflineMailbox({ reader, groups, saved }: {
           <ul>{folders.map((item) => <li key={item.id}>
             <Button variant="ghost" className="max-w-full"
               aria-pressed={activeFolder?.accountId === account.id && activeFolder.id === item.id}
-              onClick={() => navigate({type: "folder", folder: { accountId: account.id, id: item.id }}, 0)}>
+              onClick={() => selectDestination({type: "folder", folder: { accountId: account.id, id: item.id }})}>
               <span aria-hidden>{ "　".repeat(Math.min(item.depth, 6)) }</span>
               <span className="truncate">{item.label}</span>
               {item.count > 0 && <span className="tabular-nums text-muted-foreground"
@@ -137,14 +155,18 @@ function OfflineMailbox({ reader, groups, saved }: {
         </section>)}
       </nav>
       <OfflinePageSelection key={revision} reader={reader} destination={destination} offset={offset}
-        query={query} submitQuery={submitQuery} navigate={(next) => navigate(destination, next)} />
+        query={query} submitQuery={submitQuery} navigate={movePage} restore={anchor}
+        onAnchor={(key) => { if (!query) history.remember(destination, listOffset, key); }} />
     </div>
   );
 }
 
-function OfflinePageSelection({ reader, destination, offset, query, submitQuery, navigate }: {
+function OfflinePageSelection({
+  reader, destination, offset, query, submitQuery, navigate, restore, onAnchor,
+}: {
   reader: Reader; destination: Destination; offset: number; query: string;
   submitQuery: (query: string) => void; navigate: (offset: number) => void;
+  restore: Key | null; onAnchor: (key: Key | null) => void;
 }) {
   // Navigation remounts this entire subtree, including any selected message.
   // Answers from a previous page cannot fill or reopen the current panel.
@@ -154,7 +176,11 @@ function OfflinePageSelection({ reader, destination, offset, query, submitQuery,
   const [selection, setSelection] = useState<{ message: Header | null; revision: number }>({
     message: null, revision: 0,
   });
+  // The parent keys this panel by navigation revision. Capture only the
+  // initial request's identity; later renders cannot retarget that request.
+  const [restoreKey] = useState(restore);
   function select(message: Header | null) {
+    onAnchor(message);
     setSelection((previous) => ({ message, revision: previous.revision + 1 }));
   }
   const folder = destination.type === "folder" ? destination.folder : null;
@@ -165,16 +191,25 @@ function OfflinePageSelection({ reader, destination, offset, query, submitQuery,
   useEffect(() => {
     let stale = false;
     const load = savedId
-      ? reader.savedMessages(savedId, query).then((result) => ({ ...result, more: false }))
+      ? reader.savedPage(savedId, query, offset)
       : query
         ? reader.search(folder, query, view).then((result) => ({ ...result, more: false }))
         : reader.page(folder, offset, view);
     void load.then(
-      (next) => { if (!stale) setPage(next); },
+      (next) => {
+        if (stale) return;
+        setPage(next);
+        if (restoreKey) {
+          const message = next.rows.find((row) =>
+            row.accountId === restoreKey.accountId && row.id === restoreKey.id);
+          if (message) setSelection((previous) =>
+            previous.revision === 0 ? {message, revision:1} : previous);
+        }
+      },
       () => { if (!stale) setFailed(true); },
     );
     return () => { stale = true; };
-  }, [reader, folder, offset, query, view, savedId]);
+  }, [reader, folder, offset, query, view, savedId, restoreKey]);
 
   return <>
     <section aria-label={query ? "本地搜索结果" : "邮件列表"}>
@@ -193,8 +228,8 @@ function OfflinePageSelection({ reader, destination, offset, query, submitQuery,
       </form>
       {failed ? <div role="alert">
         <p>{query ? "无法搜索本地缓存。" : "无法读取文件夹。"}</p>
-        <Button variant="outline" onClick={() => query ? submitQuery(query) : navigate(offset)}>重试</Button>
-        {!query && offset > 0 && <Button variant="ghost" onClick={() => navigate(offset - PAGE)}>上一页</Button>}
+        <Button variant="outline" onClick={() => navigate(offset)}>重试</Button>
+        {(!query || savedId) && offset > 0 && <Button variant="ghost" onClick={() => navigate(offset - PAGE)}>上一页</Button>}
       </div> : !page ? <p role="status">{query ? "正在搜索本地缓存…" : "正在读取…"}</p> :
         page.rows.length === 0 ? <p>{query ? "没有匹配的本地邮件。" : "没有本地邮件。"}</p> :
         <ol className="space-y-1">
@@ -208,7 +243,7 @@ function OfflinePageSelection({ reader, destination, offset, query, submitQuery,
           </li>)}
         </ol>}
       {page?.limited && <p role="status">仅显示前 {PAGE} 封匹配邮件，请缩小查询条件。</p>}
-      {!query && page && (offset > 0 || page.more) && <div className="flex gap-2 py-2">
+      {(!query || savedId) && page && (offset > 0 || page.more) && <div className="flex gap-2 py-2">
         <Button variant="outline" disabled={offset === 0} onClick={() => navigate(offset - PAGE)}>上一页</Button>
         <Button variant="outline" disabled={!page.more} onClick={() => navigate(offset + PAGE)}>下一页</Button>
       </div>}
