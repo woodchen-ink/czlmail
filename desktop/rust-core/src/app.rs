@@ -1,39 +1,144 @@
-//! 界面调用的入口。
+//! 界面调用的入口与应用状态。
 //!
-//! 方法按领域分在 `app/<领域>.rs`, 每个文件提供一个 `dispatch`: 认得方法名就处理并返回
-//! `Some`, 不认得返回 `None` 交给下一个领域。新增方法只动自己领域的文件。
+//! 方法按领域分在 `app/<领域>.rs`。只读写本地 (缓存库、配置) 的方法由领域的 `method(名)` 给出一个同步函数,
+//! 统一放到阻塞线程上执行; 要等服务器或计时的方法由领域的 `async fn dispatch` 处理。认得方法名就返回 `Some`,
+//! 不认得返回 `None` 交给下一个领域。新增方法只动自己领域的文件。
+//!
+//! # 状态归属
+//!
+//! - 启动后不变的: 数据目录、版本、事件出口、`config.json` 的读写 ([`ConfigStore`])、
+//!   密钥库 ([`Credentials`], 测试用自己的服务名)、词典 ([`LocaleCatalog`])。
+//! - 缓存库 [`Store`]: 启动时先读配置再开库 ([`App::startup`]), 开好后放进 [`State`], 之后不换。
+//!   库没开好时读缓存的方法报 2001; 界面启动时查会话状态 (`GetSessionStatus`) 先等启动就绪
+//!   (Go 的 `waitReady`), 否则会把已登录的用户显示成登录页。
+//! - 登录 (Go `signins.go` 的 `signIn`): 主登录与附加登录 (按添加顺序) 都在 [`State`] 里,
+//!   各带配置、会话 ([`state::Session`], 由同步器实现)、失效原因与退出标记。访问服务器一律经 [`App::route`]
+//!   按本机账号 id 找到所属登录的会话与服务器上的账号 id, 不自己拆账号 id 的前缀。
+//! - 界面语言、打开着的 .eml、未读角标这类进程内的小状态各有自己的锁。
+//!
+//! # 锁的规则
+//!
+//! - [`State`] 由一把 `RwLock` 保护 (Go 的 `App.mu`)。持锁时只读写字段, 不做 I/O、不 `await`、
+//!   不调会再取这把锁的方法。
+//! - **回调在锁外执行**: 发事件 ([`EventSink`])、调钩子 ([`hooks`])、调会话 ([`state::Session`]) 一律先放锁。
+//!   要在锁内决定、锁外执行时, 锁内把要用的值 (克隆的 `Arc`、字符串) 取出来再放锁。
+//! - 缓存库的接口是同步的: 只读写本地的方法经 [`App::run_local`] 放到阻塞线程上执行,
+//!   `async` 方法里读写库的部分经 [`App::blocking`]。
+//!
+//! # 留给别的模块的接口
+//!
+//! 同步器 (Go `internal/syncer`)、浏览器授权、网盘同步、托盘与宿主还在别处移植, 这里只定窄的 trait:
+//! [`state::Session`] (一个登录的会话: 翻页补取、按 id 补取、服务端检索、停止),
+//! [`hooks::ServerHooks`] (网盘同步文件、受信发件人通讯录), [`hooks::HostHooks`] (托盘、移动端宿主),
+//! [`LocaleCatalog`] (词典)。接会话的人在连上时经 [`App::attach_session`] 挂上会话, 其余照 Go 填实现。
 
+mod account_looks;
+mod account_order;
 mod args;
+mod eml;
+mod filters;
+pub mod hooks;
+mod mail_local;
+mod message_tags;
+mod pim_local;
+mod reminders;
+mod search_scope;
+mod session;
+mod settings;
+mod signature_library;
+mod smart_folders;
+mod state;
 mod system;
+mod templates;
+mod trust;
+mod unified;
+mod unread;
+mod unread_folders;
 
-use std::{path::PathBuf, sync::Arc};
+#[cfg(test)]
+mod coverage;
+#[cfg(test)]
+pub(crate) mod testing;
+
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard},
+};
 
 use serde_json::Value;
 
-use crate::{AppError, AppResult, EventSink};
+use crate::{
+    AppError, AppResult, EventSink,
+    config::{ConfigStore, Credentials},
+    keychain::Keychain,
+    store::Store,
+};
 
 pub(crate) use args::Args;
+pub use hooks::{LocaleCatalog, SOURCE_LOCALE, SourceLocale};
+pub(crate) use state::State;
 
 pub struct AppOptions {
     /// 数据目录, 一般取 [`crate::paths::data_dir`]; 测试传临时目录。
+    /// `config.json` 与 `cache.db` 都在这里。
     pub data_dir: PathBuf,
     /// 构建时注入的版本号 (git tag), 未注入时为 `dev`。
     pub version: String,
     pub events: Arc<dyn EventSink>,
+    /// 凭据所在的密钥库, 一般是 [`Keychain::app`]; 测试用 `czlmail-rust-test`, 绝不能碰正式服务名。
+    pub keychain: Keychain,
+    /// 后端自己展示的文案 (通知、托盘) 用的词典。
+    pub locales: Arc<dyn LocaleCatalog>,
+}
+
+impl AppOptions {
+    /// 正式运行的选项: 本程序的密钥库服务名, 词典先只有源语言 (词典模块接入后换掉)。
+    pub fn new(data_dir: PathBuf, version: String, events: Arc<dyn EventSink>) -> Self {
+        Self {
+            data_dir,
+            version,
+            events,
+            keychain: Keychain::app(),
+            locales: Arc::new(SourceLocale),
+        }
+    }
 }
 
 pub struct App {
+    /// 自己的弱引用: 延时任务 (合并多次变化的重算) 要持有 App。
+    this: std::sync::Weak<App>,
     pub(crate) data_dir: PathBuf,
     pub(crate) version: String,
     pub(crate) events: Arc<dyn EventSink>,
+    pub(crate) config: ConfigStore,
+    pub(crate) credentials: Credentials,
+    pub(crate) locales: Arc<dyn LocaleCatalog>,
+    /// 启动读完配置并打开缓存库后就绪。
+    ready: state::Ready,
+    state: RwLock<State>,
+    /// 串行化界面语言的写入 (Go 的 `localeSave`)。
+    locale_save: Mutex<()>,
+    pub(crate) emls: eml::Registry,
+    pub(crate) unread: unread::Badge,
+    pub(crate) hooks: hooks::Hooks,
 }
 
 impl App {
     pub fn new(options: AppOptions) -> Arc<Self> {
-        Arc::new(Self {
+        Arc::new_cyclic(|this| Self {
+            this: this.clone(),
+            config: ConfigStore::at(options.data_dir.join("config.json")),
+            credentials: Credentials::new(options.keychain),
             data_dir: options.data_dir,
             version: options.version,
             events: options.events,
+            locales: options.locales,
+            ready: state::Ready::default(),
+            state: RwLock::new(State::default()),
+            locale_save: Mutex::new(()),
+            emls: eml::Registry::default(),
+            unread: unread::Badge::default(),
+            hooks: hooks::Hooks::default(),
         })
     }
 
@@ -44,11 +149,106 @@ impl App {
         if let Some(result) = system::dispatch(self, method, &args).await {
             return result;
         }
+        if let Some(local) = local_method(method) {
+            return self.run_local(&args, local).await;
+        }
+        if let Some(result) = self.dispatch_async(method, &args).await {
+            return result;
+        }
         tracing::warn!(method, "call to a method the core does not implement yet");
         Err(AppError::not_implemented(method))
+    }
+
+    async fn dispatch_async(
+        self: &Arc<Self>,
+        method: &str,
+        args: &Args,
+    ) -> Option<AppResult<Value>> {
+        if let Some(result) = mail_local::dispatch(self, method, args).await {
+            return Some(result);
+        }
+        if let Some(result) = unified::dispatch(self, method, args).await {
+            return Some(result);
+        }
+        search_scope::dispatch(self, method, args).await
+    }
+
+    /// 在阻塞线程上执行只读写本地 (缓存库、配置文件) 的方法: SQLite 接口是同步的, 不能占着异步运行时的线程。
+    pub(crate) async fn run_local(
+        self: &Arc<Self>,
+        args: &Args,
+        method: LocalMethod,
+    ) -> AppResult<Value> {
+        let args = args.clone();
+        self.blocking(move |app| method(app, &args)).await
+    }
+
+    /// `async` 方法里读写缓存库的那一段, 放到阻塞线程上执行。
+    pub(crate) async fn blocking<T: Send + 'static>(
+        self: &Arc<Self>,
+        work: impl FnOnce(&App) -> AppResult<T> + Send + 'static,
+    ) -> AppResult<T> {
+        let app = Arc::clone(self);
+        tokio::task::spawn_blocking(move || work(&app))
+            .await
+            .map_err(|err| {
+                tracing::error!(%err, "local task failed");
+                AppError::new(2996, "internal task failed")
+            })?
+    }
+
+    /// 取回自己的 `Arc` (延时任务要持有 App)。
+    pub(crate) fn arc(&self) -> Option<Arc<App>> {
+        self.this.upgrade()
     }
 
     pub(crate) fn emit(&self, name: &str, args: Vec<Value>) {
         self.events.emit(name, args);
     }
+
+    /// 缓存库; 还没打开时报 2001, 界面据此显示启动中而不是空列表。
+    pub(crate) fn store(&self) -> AppResult<Arc<Store>> {
+        self.read_state()
+            .store
+            .clone()
+            .ok_or_else(|| AppError::new(2001, "store not ready"))
+    }
+
+    pub(crate) fn read_state(&self) -> RwLockReadGuard<'_, State> {
+        self.state.read().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(crate) fn write_state(&self) -> RwLockWriteGuard<'_, State> {
+        self.state.write().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// 只读写本地的方法: 在阻塞线程上执行, 参数按位置取。
+pub(crate) type LocalMethod = fn(&App, &Args) -> AppResult<Value>;
+
+/// 各领域里只读写本地的方法。
+fn local_method(name: &str) -> Option<LocalMethod> {
+    session::method(name)
+        .or_else(|| account_looks::method(name))
+        .or_else(|| settings::method(name))
+        .or_else(|| templates::method(name))
+        .or_else(|| message_tags::method(name))
+        .or_else(|| signature_library::method(name))
+        .or_else(|| smart_folders::method(name))
+        .or_else(|| unread_folders::method(name))
+        .or_else(|| mail_local::method(name))
+        .or_else(|| trust::method(name))
+        .or_else(|| eml::method(name))
+        .or_else(|| unread::method(name))
+        .or_else(|| pim_local::method(name))
+}
+
+/// 已经接入的全部方法名 (测试列出 Go 方法的覆盖情况用)。
+#[cfg(test)]
+pub(crate) fn implemented(name: &str) -> bool {
+    system::METHODS.contains(&name)
+        || local_method(name).is_some()
+        || mail_local::ASYNC_METHODS.contains(&name)
+        || unified::ASYNC_METHODS.contains(&name)
+        || search_scope::ASYNC_METHODS.contains(&name)
 }

@@ -4,6 +4,7 @@ use serde_json::Value;
 use crate::{AppError, AppResult};
 
 /// 一次调用的位置参数。取参失败统一报 2998, 不把 serde 的原文给界面。
+#[derive(Debug, Clone)]
 pub(crate) struct Args {
     method: String,
     values: Vec<Value>,

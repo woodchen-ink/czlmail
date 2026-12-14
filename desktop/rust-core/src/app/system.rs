@@ -7,6 +7,10 @@ use serde_json::Value;
 use super::{App, Args, args::reply};
 use crate::AppResult;
 
+/// 本领域的方法名。
+#[cfg(test)]
+pub(super) const METHODS: &[&str] = &["GetVersion", "ReportPageLoad", "ReportPageLeave"];
+
 pub(super) async fn dispatch(
     app: &Arc<App>,
     method: &str,
@@ -31,35 +35,23 @@ fn report_page_load(args: &Args) -> AppResult<Value> {
 mod tests {
     use serde_json::json;
 
-    use crate::{App, AppOptions, EventSink};
-
-    struct NoEvents;
-    impl EventSink for NoEvents {
-        fn emit(&self, _: &str, _: Vec<serde_json::Value>) {}
-    }
-
-    fn app() -> std::sync::Arc<App> {
-        App::new(AppOptions {
-            data_dir: std::env::temp_dir(),
-            version: "v2026.12.0".to_owned(),
-            events: std::sync::Arc::new(NoEvents),
-        })
-    }
+    use crate::app::testing::TestApp;
 
     #[tokio::test]
     async fn version_and_unknown_method() {
-        let app = app();
+        let t = TestApp::new();
         assert_eq!(
-            app.call("GetVersion", vec![]).await,
+            t.app.call("GetVersion", vec![]).await,
             Ok(json!("v2026.12.0"))
         );
-        let err = app.call("NoSuchMethod", vec![]).await.unwrap_err();
+        let err = t.app.call("NoSuchMethod", vec![]).await.unwrap_err();
         assert_eq!(err.to_string(), "2999 method not implemented: NoSuchMethod");
     }
 
     #[tokio::test]
     async fn wrong_argument_type_is_a_contract_error() {
-        let err = app()
+        let err = TestApp::new()
+            .app
             .call("ReportPageLoad", vec![json!(1)])
             .await
             .unwrap_err();
