@@ -16,8 +16,9 @@ use crate::jmap::session::Session;
 
 /// 建立 TCP / TLS 连接的上限。
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
-/// API 与上传下载: 这么久收不到任何数据就算断了。不设整体超时: 大批 Email/get、几十 MB 的附件
-/// 在慢网上可能要好几分钟; 推送是长连接, 用另一个不设读超时的 HTTP 客户端。
+/// API 与下载: 这么久收不到任何数据就算断了。不设整体超时: 大批 Email/get、几十 MB 的附件
+/// 在慢网上可能要好几分钟。推送与上传用另一个不设读超时的 HTTP 客户端: reqwest 的读超时在
+/// 收到响应头之前是一个不重置的计时 (从发请求起算), 慢网上传 50MB 的附件超过它就会被掐断。
 const READ_TIMEOUT: Duration = Duration::from_secs(90);
 /// 取会话资源的整体上限 (Go 版重读会话 30 秒)。
 const SESSION_TIMEOUT: Duration = Duration::from_secs(30);
@@ -50,16 +51,25 @@ pub(crate) struct Http {
     auth: Arc<dyn Authenticator>,
     /// API、会话、上传下载。
     pub(crate) client: reqwest::Client,
-    /// 推送长连接, 不设读超时 (空闲检测由 EventSource 自己按选项做)。
+    /// 推送长连接与上传, 不设读超时 (推送的空闲检测由 EventSource 自己按选项做;
+    /// 上传在请求体发完之前收不到任何数据, 见 [`READ_TIMEOUT`])。
     pub(crate) stream: reqwest::Client,
 }
 
 impl Http {
     fn new(session_url: &str, auth: Arc<dyn Authenticator>) -> JmapResult<Self> {
+        Self::with_read_timeout(session_url, auth, READ_TIMEOUT)
+    }
+
+    fn with_read_timeout(
+        session_url: &str,
+        auth: Arc<dyn Authenticator>,
+        read_timeout: Duration,
+    ) -> JmapResult<Self> {
         Ok(Self {
             session_url: session_url.to_owned(),
             auth,
-            client: build_http(Some(READ_TIMEOUT))?,
+            client: build_http(Some(read_timeout))?,
             stream: build_http(None)?,
         })
     }
@@ -178,7 +188,18 @@ impl Client {
         session: Session,
         limiter: Limiter,
     ) -> Self {
-        let http = match Http::new("http://127.0.0.1:1/session", auth) {
+        Self::with_session_for_test_timeout(auth, session, limiter, READ_TIMEOUT)
+    }
+
+    /// 同上, API 与下载的读超时换成 `read_timeout` (测上传不受它限制)。
+    #[cfg(test)]
+    pub(crate) fn with_session_for_test_timeout(
+        auth: Arc<dyn Authenticator>,
+        session: Session,
+        limiter: Limiter,
+        read_timeout: Duration,
+    ) -> Self {
+        let http = match Http::with_read_timeout("http://127.0.0.1:1/session", auth, read_timeout) {
             Ok(http) => http,
             Err(err) => panic!("build http client: {err:?}"),
         };

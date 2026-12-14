@@ -168,9 +168,10 @@ impl Store {
     }
 }
 
-/// SQLite 的 `substr` 对文本按字符计数; 前缀都是 ASCII, 字节数即字符数 (与 Go 的 `len` 相同)。
+/// SQLite 的 `substr` 对文本按字符计数, 所以按字符数算 (与 `remove_sign_in_data` 一致)。
+/// 现有前缀都是 ASCII, 与 Go 按字节数相同; 前缀里有非 ASCII 时按字节数会一条也匹配不上。
 fn prefix_len(prefix: &str) -> i64 {
-    i64::try_from(prefix.len()).unwrap_or(i64::MAX)
+    i64::try_from(prefix.chars().count()).unwrap_or(i64::MAX)
 }
 
 #[cfg(test)]
@@ -236,6 +237,27 @@ mod tests {
         assert_eq!(tags["work"].value, "a");
         assert_eq!(tags["work"].updated_at, 42);
 
+        // 非 ASCII 前缀也按字符匹配 (substr 按字符计)。
+        store
+            .write(|tx| {
+                put_timed_setting(
+                    tx,
+                    "签名:a",
+                    &TimedSetting {
+                        value: "x".to_owned(),
+                        updated_at: 1,
+                    },
+                )
+            })
+            .unwrap();
+        assert_eq!(store.timed_settings_with_prefix("签名:").unwrap().len(), 1);
+        store.delete_settings_with_prefix("签名:").unwrap();
+        assert!(
+            store
+                .timed_settings_with_prefix("签名:")
+                .unwrap()
+                .is_empty()
+        );
         store.delete_settings_with_prefix("messageTag:").unwrap();
         assert!(
             store

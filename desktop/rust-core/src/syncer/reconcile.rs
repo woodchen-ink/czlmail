@@ -28,7 +28,12 @@ impl Syncer {
             let got: QueryResponse = resp
                 .get(&h)
                 .map_err(|_| SyncError::Unhandled("unexpected response to Email/query"))?;
-            let total = got.total.unwrap_or(0);
+            // 没给 total (服务器没理 calculateTotal) 就无从判断取全了没有: 第一页之外的本地邮件会被当成
+            // 已删除。Go 版在这里按 0 算; 这里宁可不删。
+            let Some(total) = got.total else {
+                tracing::warn!(account = %account_id, "reconcile skipped: server did not report the total");
+                return Ok(0);
+            };
             position += got.ids.len() as u64;
             let empty = got.ids.is_empty();
             server.extend(got.ids);
@@ -56,5 +61,47 @@ impl Syncer {
             .await?;
         tracing::info!(account = %account_id, removed = n, "reconciled emails deleted on server");
         Ok(n)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use crate::store;
+    use crate::syncer::Syncer;
+    use crate::syncer::testing::{client_with, fake_server, open_store, session_at};
+
+    fn email(id: &str) -> store::Email {
+        store::Email {
+            id: id.into(),
+            thread_id: id.into(),
+            ..store::Email::default()
+        }
+    }
+
+    /// 服务器的 Email/query 不带 total 时不删本地任何邮件 (否则第一页之外的都被当成已删除)。
+    #[tokio::test]
+    async fn reconcile_keeps_local_mail_without_total() {
+        let (base, _fake) = fake_server(
+            |name, _| match name {
+                "Email/query" => (name.to_owned(), json!({"ids": ["e1"]})),
+                other => panic!("unexpected call {other}"),
+            },
+            axum::Router::new(),
+        )
+        .await;
+        let (st, _dir) = open_store();
+        st.write(|tx| store::upsert_emails(tx, "a", &[email("e1"), email("e2")]))
+            .unwrap();
+        let session = session_at(
+            &base,
+            json!({"a": {"isPersonal": true, "accountCapabilities": {"urn:ietf:params:jmap:mail": {}}}}),
+        );
+        let s = Syncer::new(client_with(session), st.clone());
+        assert_eq!(s.reconcile_emails("a").await.unwrap(), 0);
+        let mut ids = st.local_email_ids("a").unwrap();
+        ids.sort();
+        assert_eq!(ids, ["e1", "e2"]);
     }
 }
