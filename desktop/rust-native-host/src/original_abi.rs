@@ -172,11 +172,22 @@ impl OriginalCommand {
             "SearchFiles"=>{count(&a,2)?;read(Task::PimRead(PimRead::FindFiles{account:account(&a,0)?,query:string(&a,1,4096)?}))}
             "FilePath"=>{count(&a,2)?;read(Task::PimRead(PimRead::Path{account:account(&a,0)?,node:id(&a,1)?}))}
             "GetNoteConfig"=>{count(&a,0)?;notes(Notes::Config)}
+            "BindNoteVault"=>{
+                count(&a,2)?;
+                Ok(Self{task:Task::BindNotesVault{account:account(&a,0)?,root:id(&a,1)?},
+                    kind:ResultKind::Json,class:CallClass::Notes})
+            }
             "ListNoteVaults"=>{count(&a,0)?;notes(Notes::Vaults)}
             "ListNotes"=>{count(&a,4)?;notes(Notes::List{vault:id(&a,0)?,parent:id(&a,1)?,
                 query:string(&a,2,4096)?,trash:argument(&a,3)?})}
             "ListNoteProblems"=>{count(&a,1)?;notes(Notes::Problems(id(&a,0)?))}
             "CompareNote"=>{count(&a,2)?;notes(Notes::Compare{vault:id(&a,0)?,id:id(&a,1)?})}
+            "ResolveNote"=>{
+                count(&a,6)?;
+                Ok(Self{task:Task::ResolveNote(crate::native_notes::Resolve{vault:id(&a,0)?,id:id(&a,1)?,
+                    revision:argument(&a,2)?,version:string(&a,3,64)?,strategy:string(&a,4,32)?,
+                    content:string(&a,5,4<<20)?}),kind:ResultKind::Json,class:CallClass::Notes})
+            }
             "ReadNote"=>{count(&a,2)?;notes(Notes::Read{vault:id(&a,0)?,id:id(&a,1)?})}
             "CreateNote"=>{count(&a,2)?;notes(Notes::Create{input:argument(&a,0)?,directory:argument(&a,1)?})}
             "UpdateNote"=>{count(&a,1)?;notes(Notes::Update(argument(&a,0)?))}

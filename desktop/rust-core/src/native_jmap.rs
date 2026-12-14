@@ -565,3 +565,33 @@ impl<H:BoundHttp,R:ReconcileStore,F:Fn(&str)->Option<i64>> NativeMailAdapter<'_,
         Ok(Value::Array(result))
     }
 }
+
+impl<H:BoundHttp,R:ReconcileStore,F:Fn(&str)->Option<i64>> NativeMailAdapter<'_,H,R,F> {
+    pub fn prove_notes_cas(
+        &mut self,gate:&SessionWriteGate,local:&str,generation:u64,
+    )->Result<crate::notes_wire::CasProof,crate::notes_wire::Error>{
+        use crate::notes_wire::{CasProof,Error,file_state};
+        let (_,account)=split_id(local);
+        if !gate.matches_route(local,generation)||
+            self.catalog.current().accounts.get(account).is_none_or(|a|a.is_read_only){return Err(Error::Locked);}
+        let state=file_state(gate,self,local,generation)?;
+        let request=CasProof::probe_payload(local,&state);
+        let reply=self.post(&request).map_err(Error::from)?;
+        if !gate.matches_route(local,generation){return Err(Error::Locked);}
+        CasProof::from_probe(&reply,local,generation)
+    }
+    pub fn commit_note_edit(
+        &mut self,gate:&SessionWriteGate,local:&str,generation:u64,plan:&crate::notes_wire::EditPlan,
+    )->Result<crate::notes_wire::Commit,crate::notes_wire::Error>{
+        use crate::{notes_wire::Error,pim_store::Kind,pim_sync::{PimPort,Support}};
+        let (_,account)=split_id(local);
+        if !plan.matches(gate,local,generation)||self.open_kind(local,generation,Kind::File)!=Support::Available||
+            self.catalog.current().accounts.get(account).is_none_or(|a|a.is_read_only){return Err(Error::Locked);}
+        // The request may have been applied even when the HTTP response was
+        // interrupted. Only a bound explicit stateMismatch is known no-op.
+        let answer=self.post(plan.payload()).map_err(|_|Error::Uncertain)?;
+        let commit=plan.accept(&answer)?;
+        if !gate.matches_route(local,generation){return Err(Error::Uncertain);}
+        Ok(commit)
+    }
+}

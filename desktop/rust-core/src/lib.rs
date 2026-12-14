@@ -81,3 +81,5 @@ pub mod pim_store;
 pub mod pim_sync;
 
 pub mod pim_write;
+
+pub mod notes_wire;
