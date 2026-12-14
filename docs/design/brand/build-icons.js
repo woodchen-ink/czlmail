@@ -66,7 +66,7 @@ const write = (file, data) => {
 }
 const tmp = (name, s) => write(path.join(TMP, name), png(s))
 
-// 桌面端: 透明底完整标志, Wails 由 appicon.png 生成 macOS icns
+// 桌面端: 透明底完整标志, Tauri 打包时由 appicon.png 生成 macOS icns (tauri.conf.json 的 bundle.icon)
 write(path.join(DESK, 'build/appicon.png'), png(markIcon(1024)))
 // Windows icon.ico (安装包与程序图标): 16 / 20 小尺寸符号, 24 起透明底完整标志
 for (const s of [16, 20]) tmp(`app-${s}.png`, glyphIcon(s))
@@ -75,8 +75,7 @@ for (const s of [24, 32, 48, 64, 128, 256]) tmp(`app-${s}.png`, markIcon(s))
 for (const s of [16, 20]) tmp(`tray-${s}.png`, glyphIcon(s))
 for (const s of [24, 32]) tmp(`tray-${s}.png`, markIcon(s))
 write(path.join(DESK, 'build/tray/tray-32.png'), png(markIcon(32)))
-// macOS 菜单栏 template: 纯黑 + alpha, 系统按主题着色
-write(path.join(DESK, 'build/tray/menubar.png'), png(glyphIcon(18, '#000')))
+// macOS 菜单栏 template: 纯黑 + alpha, 系统按主题着色 (只用 2x, 系统按需缩小)
 write(path.join(DESK, 'build/tray/menubar@2x.png'), png(glyphIcon(36, '#000', 1)))
 
 // 桌面端界面: 左侧导航 (32px) 与「关于」(48px) 都用完整标志, 亮色渐变 / 暗色白色
