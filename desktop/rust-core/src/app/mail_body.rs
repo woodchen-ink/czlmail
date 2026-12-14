@@ -273,9 +273,8 @@ impl App {
     async fn cached_email(self: &Arc<Self>, account: &str, id: &str) -> AppResult<EmailDetail> {
         let (account, id) = (account.to_owned(), id.to_owned());
         self.blocking(move |a| {
-            let mut d = a.store()?.email(&account, &id)?;
-            d.fill_code(&crate::otp::extract);
-            Ok(d)
+            // 验证码由缓存层读出时填好。
+            Ok(a.store()?.email(&account, &id)?)
         })
         .await
     }
