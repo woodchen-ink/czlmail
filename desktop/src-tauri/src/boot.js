@@ -14,6 +14,17 @@
 //   - 拖放: Wails 原生层交出文件路径, 这里读出文件内容交给壳写成本地副本 (src-tauri/src/drop.rs)
 (function () {
   var tauri = window.__TAURI_INTERNALS__;
+  // 只装在主页面: WebView2 的初始化脚本对子框架同样生效, 邮件正文的沙箱 iframe 里也会跑到这里。
+  // 正文里不该有绑定 (Wails 的运行时也只在主页面), 装上的事件订阅还会以 null 源向壳发请求、被拒后报错。
+  // 子框架里只拦下拖进来的文件, 免得 WebView 把框架导航到这个文件。
+  if (tauri && window.top !== window.self) {
+    var stopFiles = function (e) {
+      if (e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types || [], "Files") >= 0) e.preventDefault();
+    };
+    window.addEventListener("dragover", stopFiles);
+    window.addEventListener("drop", stopFiles);
+    return;
+  }
   if (!tauri || window.go) return;
 
   window.go = { main: { App: new Proxy({}, {

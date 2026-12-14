@@ -108,6 +108,28 @@ pub(crate) fn czl_window(window: WebviewWindow, action: WindowAction) -> Result<
     })
 }
 
+#[cfg(test)]
+mod tests {
+    use super::BOOT_SCRIPT;
+
+    /// WebView2 把初始化脚本也注入子框架: 绑定脚本必须在邮件正文的 iframe 里直接退出,
+    /// 否则正文里有 window.go, 还会以 null 源向壳订阅事件 (界面冒烟测试实测)。
+    #[test]
+    fn boot_script_skips_subframes() {
+        let guard = "if (tauri && window.top !== window.self) {";
+        let guard_at = BOOT_SCRIPT.find(guard).unwrap_or(usize::MAX);
+        let install_at = BOOT_SCRIPT.find("window.go = {").unwrap_or(0);
+        // 子框架的分支在装绑定之前, 并且直接返回。
+        assert!(guard_at < install_at);
+        let branch = BOOT_SCRIPT.get(guard_at..install_at).unwrap_or_default();
+        let end = branch.find("\n  }\n").unwrap_or(0);
+        assert!(
+            branch.get(..end).unwrap_or_default().contains("return;"),
+            "{branch}"
+        );
+    }
+}
+
 /// 用系统浏览器打开链接。只放行 http / https / mailto: 界面里的地址可能来自邮件正文。
 #[tauri::command]
 pub(crate) fn czl_open_url(url: String) -> Result<(), String> {
