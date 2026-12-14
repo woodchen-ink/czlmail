@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -201,5 +203,40 @@ func TestCallResponsesEmptyOutputFallsBack(t *testing.T) {
 	}
 	if !slices.Equal(efforts, []string{"low"}) {
 		t.Fatalf("efforts %v, want one request", efforts)
+	}
+}
+
+// AI 请求的 ClientHello 不能带后量子曲线: 有些 HTTPS 扫描会把这样的连接直接断开(只报 EOF)。
+func TestAIHTTPClassicCurvesOnly(t *testing.T) {
+	var offered []tls.CurveID
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "ok")
+	}))
+	srv.EnableHTTP2 = true
+	srv.TLS = &tls.Config{GetConfigForClient: func(h *tls.ClientHelloInfo) (*tls.Config, error) {
+		offered = slices.Clone(h.SupportedCurves)
+		return nil, nil
+	}}
+	srv.StartTLS()
+	defer srv.Close()
+
+	c := newAIHTTPClient()
+	pool := x509.NewCertPool()
+	pool.AddCert(srv.Certificate())
+	c.Transport.(*http.Transport).TLSClientConfig.RootCAs = pool
+
+	resp, err := c.Get(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.ProtoMajor != 2 {
+		t.Errorf("proto %s, want HTTP/2 still negotiated", resp.Proto)
+	}
+	if !slices.Equal(offered, aiCurves) {
+		t.Fatalf("offered curves %v, want %v", offered, aiCurves)
+	}
+	if slices.Contains(offered, tls.X25519MLKEM768) {
+		t.Fatal("ClientHello offers X25519MLKEM768")
 	}
 }

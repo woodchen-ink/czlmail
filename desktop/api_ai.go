@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -357,7 +358,22 @@ func aiEndpoint(base string) string {
 	}
 }
 
-var aiHTTP = &http.Client{Timeout: 0} // 由 ctx 控制超时, 流式响应不能设总超时
+// aiHTTP 不设总超时: 由 ctx 控制, 流式响应不能设总超时。
+var aiHTTP = newAIHTTPClient()
+
+// aiCurves 是 AI 请求的 TLS 密钥交换曲线, 只用经典曲线。
+//
+// Go 1.24 起 ClientHello 默认带后量子的 X25519MLKEM768, 包因此超过一个 TCP 段;
+// 一些杀毒软件的 HTTPS 扫描(如 ESET SSL Filter)和老旧的企业代理处理不了, 直接断开,
+// 请求只报 EOF(2304), 而且时好时坏。AI 接口是用户自己配置的任意服务, 常要经过这类
+// 中间设备, 所以这里放弃后量子密钥交换, 换取稳定连接。TLS 1.3 与证书校验不受影响。
+var aiCurves = []tls.CurveID{tls.X25519, tls.CurveP256}
+
+func newAIHTTPClient() *http.Client {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.TLSClientConfig = &tls.Config{CurvePreferences: aiCurves}
+	return &http.Client{Transport: t}
+}
 
 // aiStream 调用 Responses API。优先流式; 服务端不支持流式时按普通 JSON 解析一次性回调。
 func (a *App) aiStream(ctx context.Context, kind, instructions, input string, onDelta func(string)) error {
