@@ -34,26 +34,36 @@
 
 mod account_looks;
 mod account_order;
+mod ai;
+mod ai_mcp;
+mod ai_mcp_server;
+mod ai_stream;
 mod args;
 mod eml;
 mod filters;
 pub mod hooks;
+mod integration;
 mod mail_local;
 mod message_tags;
 mod pim_local;
+mod purge_api;
+mod push_relay;
 mod reminders;
 mod search_scope;
 mod session;
 mod settings;
 mod signature_library;
 mod smart_folders;
+mod spell_api;
 mod state;
 mod system;
 mod templates;
+mod tray;
 mod trust;
 mod unified;
 mod unread;
 mod unread_folders;
+mod update_api;
 
 #[cfg(test)]
 mod coverage;
@@ -75,7 +85,7 @@ use crate::{
 };
 
 pub(crate) use args::Args;
-pub use hooks::{LocaleCatalog, SOURCE_LOCALE, SourceLocale};
+pub use hooks::{LocaleCatalog, SOURCE_LOCALE};
 pub(crate) use state::State;
 
 pub struct AppOptions {
@@ -92,14 +102,14 @@ pub struct AppOptions {
 }
 
 impl AppOptions {
-    /// 正式运行的选项: 本程序的密钥库服务名, 词典先只有源语言 (词典模块接入后换掉)。
+    /// 正式运行的选项: 本程序的密钥库服务名, 随程序编进来的词典。
     pub fn new(data_dir: PathBuf, version: String, events: Arc<dyn EventSink>) -> Self {
         Self {
             data_dir,
             version,
             events,
             keychain: Keychain::app(),
-            locales: Arc::new(SourceLocale),
+            locales: Arc::new(tray::EmbeddedLocales),
         }
     }
 }
@@ -121,6 +131,12 @@ pub struct App {
     pub(crate) emls: eml::Registry,
     pub(crate) unread: unread::Badge,
     pub(crate) hooks: hooks::Hooks,
+    pub(crate) ai: ai::AiState,
+    pub(crate) mcp: ai_mcp::McpState,
+    pub(crate) update: update_api::UpdateState,
+    pub(crate) desktop: tray::Desktop,
+    pub(crate) integration_state: integration::IntegrationState,
+    pub(crate) push: push_relay::PushState,
 }
 
 impl App {
@@ -139,6 +155,12 @@ impl App {
             emls: eml::Registry::default(),
             unread: unread::Badge::default(),
             hooks: hooks::Hooks::default(),
+            ai: ai::AiState::default(),
+            mcp: ai_mcp::McpState::default(),
+            update: update_api::UpdateState::default(),
+            desktop: tray::Desktop::default(),
+            integration_state: integration::IntegrationState::default(),
+            push: push_relay::PushState::default(),
         })
     }
 
@@ -168,6 +190,15 @@ impl App {
             return Some(result);
         }
         if let Some(result) = unified::dispatch(self, method, args).await {
+            return Some(result);
+        }
+        if let Some(result) = ai::dispatch(self, method, args).await {
+            return Some(result);
+        }
+        if let Some(result) = ai_mcp::dispatch(self, method, args).await {
+            return Some(result);
+        }
+        if let Some(result) = update_api::dispatch(self, method, args).await {
             return Some(result);
         }
         search_scope::dispatch(self, method, args).await
@@ -241,6 +272,11 @@ fn local_method(name: &str) -> Option<LocalMethod> {
         .or_else(|| eml::method(name))
         .or_else(|| unread::method(name))
         .or_else(|| pim_local::method(name))
+        .or_else(|| ai::method(name))
+        .or_else(|| update_api::method(name))
+        .or_else(|| integration::method(name))
+        .or_else(|| spell_api::method(name))
+        .or_else(|| purge_api::method(name))
 }
 
 /// 已经接入的全部方法名 (测试列出 Go 方法的覆盖情况用)。
@@ -251,4 +287,7 @@ pub(crate) fn implemented(name: &str) -> bool {
         || mail_local::ASYNC_METHODS.contains(&name)
         || unified::ASYNC_METHODS.contains(&name)
         || search_scope::ASYNC_METHODS.contains(&name)
+        || ai::ASYNC_METHODS.contains(&name)
+        || ai_mcp::ASYNC_METHODS.contains(&name)
+        || update_api::ASYNC_METHODS.contains(&name)
 }

@@ -124,6 +124,7 @@ impl App {
     fn recount_unread(&self) {
         let n = self.unread_total();
         if self.unread.set(n) {
+            self.draw_tray_unread(n);
             self.emit(EVENT_UNREAD, vec![Value::from(n)]);
         }
     }

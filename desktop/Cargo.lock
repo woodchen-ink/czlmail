@@ -4114,16 +4114,20 @@ version = "3.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a06d302d2b11ffd3eba944bad952c2acf98cc0b94bbe4f892fec3400bacd109b"
 dependencies = [
+ "async-trait",
  "base64 0.23.1",
  "bytes",
  "futures",
  "http",
+ "http-body",
+ "http-body-util",
  "indexmap",
  "jiff",
  "libc",
  "pastey 0.2.3",
  "percent-encoding",
  "pin-project-lite",
+ "rand",
  "reqwest",
  "schemars 1.2.3",
  "serde",
@@ -4135,6 +4139,7 @@ dependencies = [
  "tokio",
  "tokio-stream",
  "tokio-util",
+ "tower-service",
  "tracing",
  "unicode-general-category",
  "unicode-normalization",
