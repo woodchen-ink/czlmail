@@ -19,6 +19,9 @@ pub enum StoreError {
     Decode(#[source] serde_json::Error),
     #[error("record not found")]
     NotFound,
+    /// 按前缀删附加登录的数据时给了空前缀: 主登录没有前缀, 空前缀会命中它。
+    #[error("remove sign-in data: the primary sign-in has no prefix")]
+    EmptySignInPrefix,
 }
 
 impl StoreError {
@@ -51,6 +54,7 @@ impl StoreError {
             Self::Encode(_) => 1005,
             Self::Decode(_) => 1006,
             Self::NotFound => 1007,
+            Self::EmptySignInPrefix => 1003,
         }
     }
 }

@@ -24,6 +24,26 @@ mod template_sync;
 mod translation;
 mod trust;
 mod trust_book;
+// 邮件相关 (Go internal/store 的邮件部分)
+mod account;
+mod backfill;
+mod correspondence;
+mod coverage;
+mod email;
+mod identity;
+mod json_time;
+mod locate;
+mod mailbox;
+mod mailbox_kind;
+mod placeholder;
+mod placement;
+mod query;
+mod search;
+mod sql_util;
+mod state;
+#[cfg(test)]
+mod test_util;
+mod unified;
 
 use std::{
     path::Path,
@@ -38,19 +58,41 @@ use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
 
 pub use error::{StoreError, StoreResult};
 
+pub use account::{AccountRow, CachedAccount, Capabilities, upsert_accounts};
 pub use avatar_cache::CachedAvatar;
+pub use backfill::{HtmlToText, SETTING_BODY_TEXT_BACKFILLED};
 pub use calendar::{Calendar, EventRow, replace_calendars, upsert_events};
 pub use contact::{
     AddressBook, ContactEmailRow, ContactRow, ContactSummary, Recipient, replace_address_books,
     upsert_contacts,
 };
+pub use correspondence::Direction;
+pub use email::{
+    Address, Attachment, Email, delete_emails, set_email_body, set_email_content,
+    set_email_unsubscribe, upsert_emails,
+};
 pub use filenode::{FileNode, upsert_file_nodes};
+pub use identity::SETTING_CACHE_OWNER;
+pub use locate::EmailLocation;
+pub use mailbox::{Mailbox, delete_mailboxes, upsert_mailboxes};
+pub use mailbox_kind::{
+    KIND_ARCHIVE, KIND_CUSTOM, KIND_DRAFTS, KIND_INBOX, KIND_JUNK, KIND_SCHEDULED, KIND_SENT,
+    KIND_TRASH, infer_mailbox_kind,
+};
 pub use pim_objects::{MyRights, PimTable, RawObject, clear_objects, delete_objects};
+pub use placeholder::{
+    BUILTIN_PLACEHOLDERS, PLACEHOLDER_DATE, PLACEHOLDER_DAY_OF_WEEK, PLACEHOLDER_RECIPIENT,
+    PLACEHOLDER_SENDER_NAME, PlaceholderContext, apply_placeholders, extract_placeholders,
+};
+pub use placement::EmailPlacement;
+pub use query::{CodeExtractor, EmailDetail, EmailSummary, Unsubscribe};
+pub use search::SearchText;
 pub use settings::{
     SETTING_FILE_FAVORITES, SETTING_MCP_ALLOW_MODIFY, SETTING_MCP_ALLOW_SEND, SETTING_MCP_ENABLED,
     SETTING_MCP_TOKEN, SETTING_UPDATE_CHECKED_AT, TimedSetting, put_timed_setting,
     set_bool_setting,
 };
+pub use state::{DataType, reset_state, set_state};
 pub use template::{Template, delete_template, purge_deleted_templates, save_template};
 pub use template_file::{
     TEMPLATE_FILE_NAME, TEMPLATE_FILE_TYPE, TOMBSTONE_TTL, TemplateEntry, TemplateFile,
@@ -63,6 +105,7 @@ pub use trust::{
     untrust_sender,
 };
 pub use trust_book::{TRUSTED_SENDERS_BOOK, TrustedBookEntry};
+pub use unified::{EmailFilter, FilteredCount, MailboxRef};
 
 /// 只读连接数。界面一次并发的查询不多 (列表、正文、一屏头像), 每条连接各占一份页缓存。
 const READ_CONNECTIONS: usize = 4;
