@@ -63,6 +63,7 @@ impl App {
     pub fn set_desktop_host(&self, host: Arc<dyn DesktopHost>) {
         // 待统一: 各领域各有一个宿主槽, 接线时并成一个。
         self.set_mail_host(host.clone());
+        self.set_session_host(host.clone());
         *self
             .compose
             .desktop

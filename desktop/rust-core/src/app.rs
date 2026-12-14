@@ -60,15 +60,24 @@ mod message_tags;
 mod notes_api;
 mod notes_files;
 mod notes_journal;
+mod open_requests;
+mod own_addresses;
 mod pim_local;
 mod reminders;
 mod search_scope;
 mod session;
+mod session_guard;
 mod settings;
 mod signature_library;
+mod signin;
+mod signin_connect;
+mod signin_hint;
+mod signin_manage;
+mod signin_runtime;
 mod smart_folders;
 mod smime_api;
 mod state;
+mod sync_events;
 mod system;
 mod templates;
 mod trust;
@@ -80,6 +89,8 @@ mod unread_folders;
 mod coverage;
 #[cfg(test)]
 mod mail_testing;
+#[cfg(test)]
+mod signin_scenarios;
 #[cfg(test)]
 pub(crate) mod testing;
 
@@ -150,6 +161,8 @@ pub struct App {
     pub(crate) compose: compose::ComposeState,
     /// 邮件领域的进程内小状态 (桌面宿主、整夹拉取、目录缓存)。
     pub(crate) mail: mail_server::MailState,
+    /// 会话侧的进程内状态 (通知、打开请求、自己的地址、授权流程), 见 `signin_runtime`。
+    pub(crate) sessions: signin_runtime::Runtime,
 }
 
 impl App {
@@ -171,6 +184,7 @@ impl App {
             notes: notes_api::NoteState::default(),
             compose: compose::ComposeState::default(),
             mail: mail_server::MailState::default(),
+            sessions: signin_runtime::Runtime::default(),
         })
     }
 
@@ -233,6 +247,9 @@ impl App {
             return Some(result);
         }
         if let Some(result) = filters_api::dispatch(self, method, args).await {
+            return Some(result);
+        }
+        if let Some(result) = signin::dispatch(self, method, args).await {
             return Some(result);
         }
         None
@@ -330,4 +347,5 @@ pub(crate) fn implemented(name: &str) -> bool {
         || mail_refresh::ASYNC_METHODS.contains(&name)
         || mail_directory::ASYNC_METHODS.contains(&name)
         || filters_api::ASYNC_METHODS.contains(&name)
+        || signin::ASYNC_METHODS.contains(&name)
 }
