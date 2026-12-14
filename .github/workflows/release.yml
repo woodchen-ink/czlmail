@@ -286,21 +286,22 @@ jobs:
           name: frontend-out
           path: desktop/frontend/out
 
-      # TODO(rust-mobile): 接入点。Go 删掉后 Android 内核由 desktop/rust-mobile 提供 (另有任务在做)。
-      # 约定沿用原来的 android/scripts/build-core.sh: 读 VERSION (完整 tag) 与 ANDROID_NDK_HOME,
-      # 把内核编成 native/app/src/main/jniLibs/<abi>/libczlcore.so (arm64-v8a 与 x86_64, 16KB 页对齐)。
-      # 该脚本改成编 Rust 之前这一步直接失败: 三端共用一个版本号, 缺了 APK 的 Release 会让已装的
-      # Android 用户看到新版本却装不上, 宁可整个发版停下。
+      # cargo-ndk 把 cargo 接到 NDK 的 clang 与 sysroot 上 (预编译二进制, 不在 CI 里从源码编)。
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk@4.1.2
+
+      # 内核 (desktop/rust-core) 经 desktop/rust-mobile 的 JNI 入口编成 native/app/src/main/jniLibs/<abi>/libczlcore.so
+      # (arm64-v8a 与 x86_64, 16KB 页对齐)。工具链版本取自 desktop/rust-toolchain.toml, 由 rustup 安装,
+      # build-core.sh 补装 Android 目标; 完整 tag 经 VERSION → CZLMAIL_VERSION 编进内核。
+      # 三端共用一个版本号, 缺了 APK 的 Release 会让已装的 Android 用户看到新版本却装不上, 所以任一 ABI 缺失都让发版停下。
       - name: Build core
         working-directory: android
         env:
           VERSION: ${{ github.event.inputs.version || github.ref_name }}
         run: |
           set -euo pipefail
-          if [ ! -f ../desktop/rust-mobile/Cargo.toml ]; then
-            echo "::error::Android 内核 (desktop/rust-mobile) 尚未接入, 见本步骤上方的说明"; exit 1
-          fi
-          (cd ../desktop && rustup target add aarch64-linux-android x86_64-linux-android)
+          (cd ../desktop && cargo --version)  # 首次调用 cargo 时 rustup 按 rust-toolchain.toml 安装工具链
           ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME" bash scripts/build-core.sh
           for abi in arm64-v8a x86_64; do
             test -s "native/app/src/main/jniLibs/$abi/libczlcore.so" || { echo "::error::缺少 $abi 的 libczlcore.so"; exit 1; }

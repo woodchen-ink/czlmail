@@ -1,7 +1,7 @@
 {
   "name": "czlmail-android",
   "private": true,
-  "description": "CZL Mail Android app (Capacitor). UI is desktop/frontend's static export, core is the desktop Go package built as a JNI shared library.",
+  "description": "CZL Mail Android app (Capacitor). UI is desktop/frontend's static export, core is the Rust kernel (desktop/rust-mobile) built as a JNI shared library.",
   "scripts": {
     "build:web": "pnpm --dir ../desktop/frontend build",
     "build:core": "bash scripts/build-core.sh",

@@ -8,7 +8,6 @@ Capacitor 壳。界面是 `desktop/frontend` 的静态导出，内核是 `deskto
 
 ```bash
 pnpm --dir ../desktop/frontend install
-cd ../desktop && wails generate module && cd ../android   # 生成前端调用的 Go 绑定 (wailsjs)
 npm install
 npm run build:web      # 界面
 npm run build:core     # Rust 内核 → native/app/src/main/jniLibs/{arm64-v8a,x86_64}/libczlcore.so
@@ -43,6 +42,7 @@ native/app/src/main/java/net/czl/mail/
 ```
 
 内核侧的安卓专属代码在 `desktop/rust-mobile`：`jni_glue.rs`（JNI 入口与回调）、`secrets.rs`（凭据经宿主请求交给 `SecretStore`）、`host.rs`（文件选择、保存目录、通知、OAuth 回跳）、`bridge.rs`（宿主请求的通道）；与 iOS 共用 `kernel.rs`、`host.rs`。
+日程提醒登记（`scheduleReminders`）与安装更新（`installPackage`）的载荷由内核自己组织（`desktop/rust-core/src/app/mobile.rs`），经同一个通道发出。
 
 ## 平台差异与约束
 
