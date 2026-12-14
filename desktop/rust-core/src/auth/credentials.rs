@@ -62,6 +62,13 @@ impl Credentials {
             src.mark_stale();
         }
     }
+
+    /// 退出、移除登录时在删密钥库条目之前调用: 之后的续期不再落盘, 在途的落盘做完才返回 (见 [`TokenSource::retire`])。
+    pub async fn retire(&self) {
+        if let Self::OAuth(src) = self {
+            src.retire().await;
+        }
+    }
 }
 
 #[cfg(test)]

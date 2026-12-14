@@ -2,7 +2,7 @@
 
 use std::fmt;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
@@ -104,6 +104,11 @@ pub struct TokenSource {
     stale_marks: AtomicU64,
     /// 持锁续期: 并发请求同时发现令牌过期时只换一次, 轮换刷新令牌的服务器不允许旧值用两遍。
     state: tokio::sync::Mutex<State>,
+    /// 已作废 (退出、移除登录): 之后续期得到的令牌不再落盘, 否则会把刚删掉的凭据写回密钥库。
+    retired: AtomicBool,
+    /// 落盘与 [`TokenSource::retire`] 互斥: 作废返回时不会还有一次落盘在进行。
+    /// 不用 `state`: 作废不该等一次可能很慢的续期请求。
+    persist: tokio::sync::Mutex<()>,
 }
 
 struct State {
@@ -136,6 +141,8 @@ impl Config {
                 cur: token,
                 fresh_as_of: 0,
             }),
+            retired: AtomicBool::new(false),
+            persist: tokio::sync::Mutex::new(()),
         }
     }
 }
@@ -147,6 +154,13 @@ impl TokenSource {
     /// 不等锁: 续期进行中时标记照样记下, 那次续期完成后下一次取令牌会再换一次 (同 Go 版等锁后置位)。
     pub fn mark_stale(&self) {
         self.stale_marks.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// 作废这个令牌源: 之后续期得到的令牌只留在内存, 不再写进密钥库。等在途的落盘做完才返回,
+    /// 所以调用方在它之后删掉密钥库里的令牌, 不会被一次并发的续期写回来 (退出、移除登录)。
+    pub async fn retire(&self) {
+        self.retired.store(true, Ordering::SeqCst);
+        drop(self.persist.lock().await);
     }
 
     /// 当前可用的访问令牌, 必要时先续期。
@@ -174,12 +188,26 @@ impl TokenSource {
         state.cur = Some(tok.clone());
         state.fresh_as_of = marks;
         if let Some(store) = &self.store {
-            // 落盘失败不应打断请求 —— 令牌本身是有效的, 最坏结果是下次启动要重新登录。
-            if let Err(err) = store.save(&tok) {
-                tracing::error!(error = %err, "persist refreshed token");
-            }
+            self.persist(store, &tok).await;
         }
         Ok(tok)
+    }
+
+    /// 把续期得到的令牌写进密钥库。密钥库调用会阻塞 (Windows 上写后还要读回核对), 放到阻塞线程上做。
+    /// 落盘失败不应打断请求 —— 令牌本身是有效的, 最坏结果是下次启动要重新登录。
+    async fn persist(&self, store: &Arc<dyn TokenStore>, tok: &Token) {
+        let _persisting = self.persist.lock().await;
+        if self.retired.load(Ordering::SeqCst) {
+            tracing::info!("token source retired, refreshed token kept in memory only");
+            return;
+        }
+        let (store, tok) = (Arc::clone(store), tok.clone());
+        let res = tokio::task::spawn_blocking(move || store.save(&tok)).await;
+        match res {
+            Ok(Ok(())) => {}
+            Ok(Err(err)) => tracing::error!(error = %err, "persist refreshed token"),
+            Err(err) => tracing::error!(error = %err, "persist refreshed token task failed"),
+        }
     }
 }
 

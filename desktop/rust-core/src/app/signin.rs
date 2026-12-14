@@ -220,9 +220,13 @@ impl App {
             si.cfg.clone()
         };
         self.finish_sign_in(id, is_new, saved)?;
-        self.credentials
-            .save_password(&session_endpoint, username, password)?;
-        Ok(())
+        // 密钥库调用会阻塞 (Windows 上写后还要读回核对), 放到阻塞线程上做。
+        let (username, password) = (username.to_owned(), password.to_owned());
+        self.blocking(move |a| {
+            Ok(a.credentials
+                .save_password(&session_endpoint, &username, &password)?)
+        })
+        .await
     }
 
     /// 走浏览器授权登录: 主登录、重新登录某个附加登录, 或 `is_new` 时添加新的附加登录。
@@ -345,8 +349,11 @@ impl App {
             .map(|si| si.cfg.clone())
             .ok_or_else(not_signed_in)?;
         self.finish_sign_in(id, is_new, connected.clone())?;
-        self.credentials
-            .save_token(id, &connected.issuer, &token.into())?;
+        {
+            let (id, issuer) = (id.to_owned(), connected.issuer.clone());
+            self.blocking(move |a| Ok(a.credentials.save_token(&id, &issuer, &token.into())?))
+                .await?;
+        }
         tracing::info!(sign_in = id, username = %connected.username, "oauth sign-in complete");
         Ok(())
     }

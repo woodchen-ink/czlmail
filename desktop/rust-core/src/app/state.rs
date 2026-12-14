@@ -50,6 +50,10 @@ pub(crate) trait Session: Send + Sync {
         None
     }
 
+    /// 退出、移除登录时在删密钥库里的凭据之前调用: 让会话的 OAuth 令牌源停止落盘,
+    /// 并等在途的落盘做完, 否则一次并发的续期会把刚删掉的令牌写回来。
+    async fn retire_credentials(&self) {}
+
     /// 本地缓存不完整时让服务端补齐文件夹的这一页 (Go 的 `Syncer.FillMailboxPage`)。
     async fn fill_mailbox_page(
         &self,
