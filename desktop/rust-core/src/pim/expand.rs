@@ -86,7 +86,7 @@ impl Event {
             let Some(r) = Recurrence::new(rule, &st) else {
                 continue;
             };
-            for t in r.between(after, to).into_iter().take(MAX_OCCURRENCES) {
+            for t in r.between(after, to).take(MAX_OCCURRENCES) {
                 starts.insert(format_local(&t), t);
             }
         }
