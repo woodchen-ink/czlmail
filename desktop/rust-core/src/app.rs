@@ -41,16 +41,26 @@ mod ai_stream;
 mod args;
 mod attachment;
 mod attachment_local;
+mod calendar;
+mod calendar_import;
+mod calendar_invite;
+mod calendar_support;
+mod calendar_write;
 mod compose;
 mod compose_identities;
 #[cfg(test)]
 mod compose_testing;
 mod compose_transfer;
+mod contacts;
+mod contacts_form;
+mod contacts_patch;
 mod drive_sync;
 mod drive_sync_ai;
 mod drive_sync_settings;
 mod drive_sync_templates;
 mod eml;
+mod files;
+mod files_local;
 mod filters;
 mod filters_api;
 pub mod hooks;
@@ -74,6 +84,7 @@ mod own_addresses;
 mod pim_local;
 mod purge_api;
 mod push_relay;
+mod reminder_loop;
 mod reminders;
 mod search_scope;
 mod session;
@@ -92,6 +103,7 @@ mod spell_api;
 mod state;
 mod sync_events;
 mod system;
+mod tasks;
 mod templates;
 mod tray;
 mod trust;
@@ -100,6 +112,8 @@ mod unread;
 mod unread_folders;
 mod update_api;
 
+#[cfg(test)]
+mod calendar_tests;
 #[cfg(test)]
 mod coverage;
 #[cfg(test)]
@@ -294,6 +308,9 @@ impl App {
         if let Some(result) = signin_sync::dispatch(self, method, args).await {
             return Some(result);
         }
+        if let Some(result) = calendar::dispatch(self, method, args).await {
+            return Some(result);
+        }
         None
     }
 
@@ -374,6 +391,7 @@ fn local_method(name: &str) -> Option<LocalMethod> {
         .or_else(|| integration::method(name))
         .or_else(|| spell_api::method(name))
         .or_else(|| purge_api::method(name))
+        .or_else(|| calendar::method(name))
 }
 
 /// 已经接入的全部方法名 (测试列出 Go 方法的覆盖情况用)。
@@ -400,4 +418,5 @@ pub(crate) fn implemented(name: &str) -> bool {
         || update_api::ASYNC_METHODS.contains(&name)
         || drive_sync::ASYNC_METHODS.contains(&name)
         || signin_sync::ASYNC_METHODS.contains(&name)
+        || calendar::ASYNC_METHODS.contains(&name)
 }

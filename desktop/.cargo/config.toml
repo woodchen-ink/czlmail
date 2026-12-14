@@ -1,0 +1,3 @@
+# 内核的异步分发链嵌套深, rustc 默认 8MB 的栈在调试构建里会溢出 (Windows 上是 0xc0000409)。
+[env]
+RUST_MIN_STACK = "67108864"
