@@ -10,6 +10,8 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+hyper-util = { version = "0.1.22", default-features = false, features = ["tokio"], optional = true }
+hyper = { version = "1.13.1", default-features = false, features = ["server", "http1"], optional = true }
 rrule = "0.14.0"
 regex = { version = "1.13.2", features = ["std"] }
 jiff = { version = "1.1.1", default-features = false, features = ["std", "serde", "tz-system", "tzdb-bundle-platform", "tzdb-zoneinfo", "tzdb-concatenated"] }
@@ -54,6 +56,8 @@ rmcp = { version = "3.14.0", default-features = false, features = ["client", "se
 czlmail-platform-ffi = { version = "0.0.0", path = "../rust-platform-ffi" }
 
 [dev-dependencies]
+hyper-util = { version = "0.1.22", default-features = false, features = ["tokio"] }
+hyper = { version = "1.13.1", default-features = false, features = ["server", "http1"] }
 tempfile = "3.27.0"
 rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs"] }
 axum = "0.8.9"
@@ -68,7 +72,9 @@ keyring-core = { version = "1.1.0", default-features = false }
 [target.'cfg(windows)'.dependencies]
 opener = { version = "0.9.0", default-features = false }
 windows-native-keyring-store = { version = "1.1.0", default-features = false }
-windows-registry = { version = "0.101.0", default-features = false }
+windows-registry = "0.101.0"
+tauri-winrt-notification = "0.8.1"
+windows-result = "0.101.0"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 apple-native-keyring-store = { version = "1.0.3", default-features = false, features = ["keychain"] }
@@ -78,3 +84,7 @@ zbus-secret-service-keyring-store = { version = "1.0.1", default-features = fals
 
 [target."cfg(unix)".dependencies]
 rustix = { version = "1.1.6", default-features = false, features = ["std", "process"] }
+
+[features]
+# 进程内的假 JMAP 服务器, 只给测试用。
+test-support = ["dep:hyper", "dep:hyper-util"]

@@ -17,11 +17,15 @@ mod go_time;
 mod gojson;
 mod gostrings;
 pub mod htmltext;
+pub mod i18n;
 pub mod imgcache;
 pub mod jmap;
+#[cfg(any(test, feature = "test-support"))]
+pub mod jmaptest;
 pub mod keychain;
 pub mod mcpbridge;
 pub mod notes;
+pub mod notify;
 pub mod otp;
 pub mod paths;
 pub mod pim;
@@ -34,6 +38,7 @@ pub mod spell;
 pub mod store;
 pub mod syncseal;
 pub mod tray_badge;
+pub mod update;
 pub mod upstream;
 pub mod window_state;
 
