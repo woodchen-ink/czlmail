@@ -201,6 +201,8 @@ pub fn check(text: &str, langs: &[String]) -> Result<Vec<Vec<SpellingError>>, Co
     let text = wide(text);
     let langs = langs.to_vec();
     run(move |e| {
+        // 与 Go 版相同: 工厂不可用时即使没有语言也报错。
+        e.factory()?;
         let mut per_lang = Vec::new();
         for lang in &langs {
             let Some(c) = e.checker(lang)? else {
@@ -253,6 +255,8 @@ pub fn suggest(word: &str, langs: &[String], limit: usize) -> Result<Vec<Vec<Str
     let word = wide(word);
     let langs = langs.to_vec();
     run(move |e| {
+        // 与 Go 版相同: 工厂不可用时即使没有语言也报错。
+        e.factory()?;
         let mut per_lang = Vec::new();
         for lang in &langs {
             let Some(c) = e.checker(lang)? else {
@@ -290,6 +294,7 @@ fn each_checker(word: &str, langs: &[String], action: Action) -> Result<(), ComE
     let word = wide(word);
     let langs = langs.to_vec();
     run(move |e| {
+        e.factory()?;
         let mut result = Ok(());
         for lang in &langs {
             let Some(c) = e.checker(lang)? else {
