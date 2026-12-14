@@ -10,6 +10,7 @@ mod credentials;
 mod encode;
 mod error;
 mod flow;
+mod jmap_auth;
 mod loopback;
 mod metadata;
 mod register;

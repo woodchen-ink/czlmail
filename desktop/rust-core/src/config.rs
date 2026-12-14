@@ -7,6 +7,7 @@ mod credentials;
 mod error;
 mod file;
 mod store;
+mod token_store;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -17,6 +18,7 @@ pub use credentials::{Credentials, StoredToken, password_key, token_key};
 pub use error::ConfigError;
 pub use file::{File, SignIn};
 pub use store::ConfigStore;
+pub use token_store::KeychainTokens;
 
 /// 用邮箱 + 应用专用密码走 Basic 认证。任何 JMAP 服务器都支持,
 /// 且在账号走外部 SSO 的部署上是唯一不依赖服务端额外配置的方式。

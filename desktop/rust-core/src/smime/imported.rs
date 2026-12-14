@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use super::{
     Certificate, KeySigner, PublicKey, SecretStoreError, Signer, SmimeError, SoftwareKey, cert,
 };
+use crate::keychain::{Keychain, KeychainError};
 
 const INDEX_KEY: &str = "smime-imported";
 
@@ -20,13 +21,32 @@ fn entry_key(thumbprint: &str) -> String {
     format!("{INDEX_KEY}:{thumbprint}")
 }
 
-/// 存放导入证书的系统密钥库 (keychain 模块), 由宿主提供。
+/// 存放导入证书的系统密钥库。移动端由 [`Keychain`] 实现 (服务名同登录凭据, 同 Go 版 `host_mobile.go`)。
 pub trait SecretStore: Send + Sync {
     /// 读条目, 不存在时为 `None`。
     fn get(&self, key: &str) -> Result<Option<String>, SecretStoreError>;
     fn set(&self, key: &str, value: &str) -> Result<(), SecretStoreError>;
     /// 删条目; 不存在时不报错。
     fn delete(&self, key: &str) -> Result<(), SecretStoreError>;
+}
+
+impl SecretStore for Keychain {
+    fn get(&self, key: &str) -> Result<Option<String>, SecretStoreError> {
+        match Keychain::get(self, key) {
+            Ok(v) => Ok(Some(v)),
+            Err(KeychainError::NotFound) => Ok(None),
+            Err(err) => Err(SecretStoreError(Box::new(err))),
+        }
+    }
+
+    fn set(&self, key: &str, value: &str) -> Result<(), SecretStoreError> {
+        Keychain::set(self, key, value).map_err(|err| SecretStoreError(Box::new(err)))
+    }
+
+    fn delete(&self, key: &str) -> Result<(), SecretStoreError> {
+        self.delete_if_exists(key)
+            .map_err(|err| SecretStoreError(Box::new(err)))
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -404,5 +424,51 @@ mod tests {
         mem.set(&entry_key("AA"), "not json").expect("set");
         assert!(store.list(NOW).expect("list").is_empty());
         assert!(matches!(store.open("AA"), Err(SmimeError::CorruptEntry)));
+    }
+
+    /// 真实系统密钥库 (测试专用服务名) 作为导入证书的存放处: 导入、列出、取出、删除后不留条目。
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    #[test]
+    fn keychain_secret_store() {
+        if !crate::keychain::tests::system_keyring_available() {
+            return;
+        }
+        let keychain = Keychain::new(crate::keychain::tests::TEST_SERVICE);
+        // P-256: Windows 凭据管理器单条上限 2560 字节, RSA 私钥加证书链放不下 (桌面端本来也不导入证书)。
+        let chain = testkit::chain(Kind::P256, "kc@example.cz");
+        let thumbprint = cert::thumbprint(&chain.leaf);
+        // 指纹清单是固定的条目名, 并行跑的测试进程可能同时读写它; 结束时 (含失败) 删掉本测试写的条目。
+        struct Cleanup(Keychain, String);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = self.0.delete_if_exists(&entry_key(&self.1));
+                let _ = self.0.delete_if_exists(INDEX_KEY);
+            }
+        }
+        let _cleanup = Cleanup(keychain.clone(), thumbprint.clone());
+
+        assert_eq!(
+            SecretStore::get(&keychain, "smime-imported:absent").unwrap(),
+            None
+        );
+        SecretStore::delete(&keychain, "smime-imported:absent").unwrap();
+
+        let store = ImportedCertificates::new(Box::new(keychain.clone()));
+        let p12 = testkit::pkcs12(&chain.key, &chain.leaf, &[&chain.ca], "heslo");
+        let got = store.import(&p12, "heslo", NOW).expect("import");
+        assert_eq!(got.thumbprint, thumbprint);
+        assert!(
+            store
+                .list(NOW)
+                .expect("list")
+                .iter()
+                .any(|c| c.thumbprint == thumbprint)
+        );
+        store.open(&thumbprint).expect("open");
+        store.remove(&thumbprint).expect("remove");
+        assert_eq!(
+            SecretStore::get(&keychain, &entry_key(&thumbprint)).unwrap(),
+            None
+        );
     }
 }
