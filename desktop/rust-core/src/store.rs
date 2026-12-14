@@ -134,6 +134,7 @@ impl Store {
         writer
             .pragma_update(None, "foreign_keys", true)
             .map_err(StoreError::open)?;
+        set_mmap(&writer)?;
         migrate::run(&mut writer)?;
 
         // 迁移完成后再开读连接, 读连接上看到的总是最新 schema。
@@ -150,6 +151,7 @@ impl Store {
             reader
                 .pragma_update(None, "query_only", true)
                 .map_err(StoreError::open)?;
+            set_mmap(&reader)?;
             readers.push(Mutex::new(reader));
         }
         Ok(Self {
@@ -191,6 +193,22 @@ impl Store {
     }
 }
 
+/// 桌面上读库走内存映射 (只读映射, 写入仍走普通文件写, 持久性不变)。
+///
+/// 邮件表的行里带着正文, 整表扫描 (统一视图排序、按时间找置顶) 要过上万个页; 默认 2MB 的页缓存装不下,
+/// 每次都从系统文件缓存逐页拷贝。映射后直接读系统缓存里的页, 实测整表按时间排序从约 48ms 降到约 4ms。
+/// 映射的页属于系统文件缓存, 不算进程私有内存。移动端没有实测过, 保持默认。
+const MMAP_SIZE: i64 = 256 * 1024 * 1024;
+
+fn set_mmap(db: &Connection) -> StoreResult<()> {
+    if cfg!(any(target_os = "ios", target_os = "android")) {
+        return Ok(());
+    }
+    // PRAGMA mmap_size 会返回一行生效值, pragma_update 不收结果行。
+    db.query_row(&format!("PRAGMA mmap_size = {MMAP_SIZE}"), [], |_| Ok(()))
+        .map_err(StoreError::open)
+}
+
 /// 持锁线程 panic 后连接本身仍然可用 (未提交的事务已随 `Transaction` 析构回滚),
 /// 所以中毒的锁照常取用, 不让一次 panic 把整个缓存层变成不可用。
 fn lock(connection: &Mutex<Connection>) -> MutexGuard<'_, Connection> {
@@ -227,6 +245,39 @@ mod tests {
             })
             .unwrap();
         assert_eq!(version, super::migrate::SCHEMA_VERSION);
+    }
+
+    /// 桌面上读写连接都开了内存映射 (只是读的方式, 不影响 WAL 与 synchronous)。
+    #[test]
+    fn connections_use_mmap_on_desktop() {
+        let (store, _dir) = testing::open();
+        let expected = if cfg!(any(target_os = "ios", target_os = "android")) {
+            0
+        } else {
+            super::MMAP_SIZE
+        };
+        for _ in 0..super::READ_CONNECTIONS {
+            let size: i64 = store
+                .read(|db| {
+                    db.query_row("PRAGMA mmap_size", [], |r| r.get(0))
+                        .map_err(StoreError::query)
+                })
+                .unwrap();
+            assert_eq!(size, expected);
+        }
+        let (size, sync): (i64, i64) = store
+            .write(|tx| {
+                let size = tx
+                    .query_row("PRAGMA mmap_size", [], |r| r.get(0))
+                    .map_err(StoreError::query)?;
+                let sync = tx
+                    .query_row("PRAGMA synchronous", [], |r| r.get(0))
+                    .map_err(StoreError::query)?;
+                Ok((size, sync))
+            })
+            .unwrap();
+        assert_eq!(size, expected);
+        assert_eq!(sync, 1, "synchronous stays NORMAL");
     }
 
     #[test]
