@@ -33,6 +33,8 @@ pub const CORE: &str = "urn:ietf:params:jmap:core";
 pub const MAIL: &str = "urn:ietf:params:jmap:mail";
 pub const SUBMISSION: &str = "urn:ietf:params:jmap:submission";
 pub const CALENDARS: &str = "urn:ietf:params:jmap:calendars";
+/// 账号支持 CalendarEvent/parse (邀请横幅), 不在 [`ALL_CAPS`] 里, 要的测试自己加。
+pub const CALENDARS_PARSE: &str = "urn:ietf:params:jmap:calendars:parse";
 pub const CONTACTS: &str = "urn:ietf:params:jmap:contacts";
 pub const FILE_NODE: &str = "urn:ietf:params:jmap:filenode";
 pub const SIEVE: &str = "urn:ietf:params:jmap:sieve";
@@ -266,6 +268,14 @@ impl Server {
             .values()
             .filter(|s| user.is_none_or(|u| u.same_server(&self.shared) && s.user == u.idx))
             .count()
+    }
+
+    /// 放一份 blob (附件、内嵌图片、网盘文件的内容), 之后可按 `<账号 id>/<blob_id>` 下载。
+    pub fn put_blob(&self, account_id: &str, blob_id: &str, data: Vec<u8>) {
+        self.shared
+            .lock()
+            .blobs
+            .insert(format!("{account_id}/{blob_id}"), data);
     }
 
     /// 立即向能看到这些账号的用户推送一次 StateChange (自动推送关掉时用)。
@@ -509,6 +519,24 @@ impl Account {
         };
         self.shared.changed(self.idx);
         id
+    }
+
+    /// 新建或整体替换任意类型的对象, 属性原样保存 (id 用参数里的)。用来放 [`Account::add_email`]
+    /// 做不出来的邮件 (HTML、内嵌图、邮件头) 与日历、通讯录、网盘对象。Email 会同时刷新所在邮箱的计数。
+    pub fn put_object(&self, typ: &str, id: &str, obj: Value) {
+        {
+            let mut st = self.shared.lock();
+            let a = st.account(self.idx);
+            let obj = api::object(obj);
+            let boxes = if typ == "Email" {
+                mailboxes_of(&obj)
+            } else {
+                Vec::new()
+            };
+            a.put(typ, id, obj);
+            a.touch_mailboxes(&boxes);
+        }
+        self.shared.changed(self.idx);
     }
 
     /// 设或清一封邮件的关键字 (如 "$seen")。

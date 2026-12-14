@@ -435,3 +435,72 @@ async fn blobs_and_gateway_states() {
         other => panic!("no-upstream: {other:?}"),
     }
 }
+
+/// 界面冒烟测试用到的补充: 直接放对象与 blob、FileNode 的大小按 blob 算、CalendarEvent/parse。
+#[tokio::test]
+async fn put_object_blob_and_calendar_parse() {
+    let srv = Server::new().await.unwrap();
+    let u = srv.add_user("u@x.test", "pw");
+    let mut caps = ALL_CAPS.to_vec();
+    caps.push(CALENDARS_PARSE);
+    let acc = srv.add_account("a", "u@x.test", &caps);
+    u.grant(&acc, true);
+    srv.put_blob("a", "b-ics", b"BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:x@test\r\nSUMMARY:Review\r\n DD\r\nDTSTART:20261218T060000Z\r\nDTEND:20261218T073000Z\r\nORGANIZER:mailto:boss@x.test\r\nATTENDEE;PARTSTAT=TENTATIVE:mailto:u@x.test\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n".to_vec());
+    srv.put_blob("a", "b-file", b"12345".to_vec());
+    acc.put_object(
+        "Email",
+        "m1",
+        json!({"subject": "put", "mailboxIds": {"inbox": true}, "keywords": {}}),
+    );
+    let client = dial(&srv, "u@x.test", "pw").await.unwrap();
+
+    let mut req = Request::new();
+    let mb = req.invoke(jmap::Call::get(DataType::Mailbox, "a").ids(vec!["inbox".into()]));
+    let parse = req.invoke(jmap::Call::parse(
+        DataType::CalendarEvent,
+        "a",
+        vec!["b-ics".into(), "b-file".into(), "nope".into()],
+    ));
+    let set = req.invoke(jmap::Call::set(DataType::FileNode, "a").arg(
+        "create",
+        json!({"f": {"name": "x.bin", "parentId": null, "blobId": "b-file"}}),
+    ));
+    let resp = client.call(&req).await.unwrap();
+    let boxes: GetResponse<Value> = resp.get(&mb).unwrap();
+    assert_eq!(boxes.list[0]["totalEmails"], json!(1));
+
+    let parsed: Value = resp.get(&parse).unwrap();
+    let ev = &parsed["parsed"]["b-ics"][0];
+    assert_eq!(ev["uid"], json!("x@test"));
+    assert_eq!(ev["title"], json!("ReviewDD"), "folded line joined");
+    assert_eq!(ev["start"], json!("2026-12-18T06:00:00"));
+    assert_eq!(ev["duration"], json!("PT5400S"));
+    let people: Vec<&Value> = ev["participants"].as_object().unwrap().values().collect();
+    assert!(
+        people
+            .iter()
+            .any(|p| p["email"] == json!("boss@x.test") && p["roles"]["owner"] == json!(true))
+    );
+    assert!(
+        people
+            .iter()
+            .any(|p| p["participationStatus"] == json!("tentative"))
+    );
+    assert_eq!(parsed["notParsable"], json!(["b-file"]));
+    assert_eq!(parsed["notFound"], json!(["nope"]));
+
+    let created: SetResponse = resp.get(&set).unwrap();
+    let id = created.created["f"]["id"].as_str().unwrap().to_owned();
+    assert_eq!(acc.object("FileNode", &id).unwrap()["size"], json!(5));
+
+    // 没有声明 calendars:parse 的账号不认这个方法。
+    acc.set_caps(ALL_CAPS);
+    let mut req = Request::new();
+    req.invoke(jmap::Call::parse(
+        DataType::CalendarEvent,
+        "a",
+        vec!["b-ics".into()],
+    ));
+    let resp = client.call(&req).await.unwrap();
+    assert_eq!(error_type(&resp).as_deref(), Some("unknownMethod"));
+}
