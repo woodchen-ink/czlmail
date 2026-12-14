@@ -10,13 +10,15 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-base64 = "0.23.1"
+aes-gcm = { version = "0.11.1", default-features = false, features = ["aes", "alloc"] }
+argon2 = { version = "0.6.0", default-features = false, features = ["alloc"] }
+base64 = { version = "0.23.1", default-features = false, features = ["std"] }
 bytes = "1.12.2"
 dirs = "7.0.0"
 fastrand = "2.5.0"
 getrandom = "0.4.4"
 html5ever = "0.40.1"
-jiff = { version = "1.1.1", default-features = false, features = ["std", "tz-system", "tzdb-bundle-platform", "tzdb-zoneinfo"] }
+jiff = { version = "1.1.1", default-features = false, features = ["std", "serde", "tz-system", "tzdb-bundle-platform", "tzdb-zoneinfo"] }
 psl = "2.1.279"
 quick-xml = "0.42.0"
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "http2", "stream", "system-proxy"] }
@@ -24,6 +26,7 @@ rusqlite = { version = "0.44.0", features = ["bundled"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["raw_value"] }
 sha2 = "0.11.3"
+subtle = "2.6.1"
 tempfile = "3.27.0"
 thiserror = "2.0.21"
 tokio = { version = "1.54.2", features = ["rt-multi-thread", "sync", "time", "macros", "net", "io-util"] }
@@ -33,5 +36,18 @@ url = "2.5.9"
 [dev-dependencies]
 axum = "0.8.9"
 futures-util = { version = "0.3.34", default-features = false }
-tempfile = "3.27.0"
 tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "net"] }
+
+# 系统密钥库: 桌面各平台的原生后端, 条目格式与 Go 版 (go-keyring) 相同, 见 src/keychain/desktop.rs。
+# iOS / Android 的密钥库由原生壳提供。
+[target.'cfg(not(any(target_os = "ios", target_os = "android")))'.dependencies]
+keyring-core = { version = "1.1.0", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+windows-native-keyring-store = { version = "1.1.0", default-features = false }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+apple-native-keyring-store = { version = "1.0.3", default-features = false, features = ["keychain"] }
+
+[target.'cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))'.dependencies]
+zbus-secret-service-keyring-store = { version = "1.0.1", default-features = false, features = ["crypto-rust"] }
