@@ -61,6 +61,8 @@ impl ComposeState {
 impl App {
     /// 挂上桌面壳的宿主能力 (文件对话框等)。壳在创建 App 后调用一次。
     pub fn set_desktop_host(&self, host: Arc<dyn DesktopHost>) {
+        // 待统一: 各领域各有一个宿主槽, 接线时并成一个。
+        self.set_mail_host(host.clone());
         *self
             .compose
             .desktop

@@ -44,10 +44,18 @@ mod compose_testing;
 mod compose_transfer;
 mod eml;
 mod filters;
+mod filters_api;
 pub mod hooks;
 mod image_cache;
 mod local_paths;
+mod mail_actions;
+mod mail_body;
+mod mail_directory;
+mod mail_extras;
 mod mail_local;
+mod mail_refresh;
+mod mail_server;
+mod mailbox_admin;
 mod message_tags;
 mod notes_api;
 mod notes_files;
@@ -70,6 +78,8 @@ mod unread_folders;
 
 #[cfg(test)]
 mod coverage;
+#[cfg(test)]
+mod mail_testing;
 #[cfg(test)]
 pub(crate) mod testing;
 
@@ -138,6 +148,8 @@ pub struct App {
     pub(crate) notes: notes_api::NoteState,
     /// 写信、附件、本地路径共用的进程内状态 (宿主、图片缓存、头像、证书)。
     pub(crate) compose: compose::ComposeState,
+    /// 邮件领域的进程内小状态 (桌面宿主、整夹拉取、目录缓存)。
+    pub(crate) mail: mail_server::MailState,
 }
 
 impl App {
@@ -158,6 +170,7 @@ impl App {
             hooks: hooks::Hooks::default(),
             notes: notes_api::NoteState::default(),
             compose: compose::ComposeState::default(),
+            mail: mail_server::MailState::default(),
         })
     }
 
@@ -198,7 +211,31 @@ impl App {
         if let Some(result) = compose::dispatch(self, method, args).await {
             return Some(result);
         }
-        search_scope::dispatch(self, method, args).await
+        if let Some(result) = search_scope::dispatch(self, method, args).await {
+            return Some(result);
+        }
+        if let Some(result) = mail_actions::dispatch(self, method, args).await {
+            return Some(result);
+        }
+        if let Some(result) = mailbox_admin::dispatch(self, method, args).await {
+            return Some(result);
+        }
+        if let Some(result) = mail_body::dispatch(self, method, args).await {
+            return Some(result);
+        }
+        if let Some(result) = mail_extras::dispatch(self, method, args).await {
+            return Some(result);
+        }
+        if let Some(result) = mail_refresh::dispatch(self, method, args).await {
+            return Some(result);
+        }
+        if let Some(result) = mail_directory::dispatch(self, method, args).await {
+            return Some(result);
+        }
+        if let Some(result) = filters_api::dispatch(self, method, args).await {
+            return Some(result);
+        }
+        None
     }
 
     /// 在阻塞线程上执行只读写本地 (缓存库、配置文件) 的方法: SQLite 接口是同步的, 不能占着异步运行时的线程。
@@ -286,4 +323,11 @@ pub(crate) fn implemented(name: &str) -> bool {
         || notes_api::ASYNC_METHODS.contains(&name)
         || notes_files::ASYNC_METHODS.contains(&name)
         || compose::is_async(name)
+        || mail_actions::ASYNC_METHODS.contains(&name)
+        || mailbox_admin::ASYNC_METHODS.contains(&name)
+        || mail_body::ASYNC_METHODS.contains(&name)
+        || mail_extras::ASYNC_METHODS.contains(&name)
+        || mail_refresh::ASYNC_METHODS.contains(&name)
+        || mail_directory::ASYNC_METHODS.contains(&name)
+        || filters_api::ASYNC_METHODS.contains(&name)
 }
