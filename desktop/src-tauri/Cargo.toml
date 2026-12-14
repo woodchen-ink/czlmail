@@ -7,7 +7,7 @@ publish = false
 
 [features]
 default = ["desktop", "custom-protocol"]
-desktop = ["dep:tauri", "dep:tauri-build"]
+desktop = ["dep:tauri", "dep:tauri-build", "dep:tokio"]
 custom-protocol = ["desktop", "tauri/custom-protocol"]
 
 [[bin]]
@@ -18,12 +18,15 @@ required-features = ["desktop"]
 tauri-build = { version = "2", optional = true }
 
 [dependencies]
+jiff = "=1.1.1"
 regex = "1"
 czlmail-core = { path = "../rust-core" }
 rusqlite = { version = "0.37", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["raw_value"] }
 tauri = { version = "2", optional = true }
+
+tokio = { version = "1", features = ["time"], optional = true }
 
 [lints.rust]
 unsafe_code = "forbid"

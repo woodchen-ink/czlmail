@@ -2,11 +2,13 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import vm from "node:vm";
+import { installOfflineStartupBindings } from "../preview/bridge/startup.mjs";
 
 const script = readFileSync(new URL("../preview/mail.js", import.meta.url), "utf8");
+const page = readFileSync(new URL("../preview/index.html", import.meta.url), "utf8");
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
-function setup(invoke) {
+function setup(invoke, lifecycle, useBridge = false) {
   const element = () => ({
     children: [],
     textContent: "",
@@ -14,14 +16,26 @@ function setup(invoke) {
     append(...items) { this.children.push(...items); },
     replaceChildren(...items) { this.children = items.flatMap((node) => node.children); },
   });
-  const nodes = Object.fromEntries(["all","unread","personal","shared","heading","messages","status","paging","reader","previous","next","back","subject","sender","body","attachments"].map((key) => [key,element()]));
+  const nodes = Object.fromEntries(
+    [...page.matchAll(/\bid="([^"]+)"/g)].map(([, key]) => [key, element()])
+  );
   const document = {
     getElementById: (id) => nodes[id],
     querySelectorAll: () => [nodes.all, nodes.unread, ...nodes.personal.children, ...nodes.shared.children],
     createElement: element,
     createDocumentFragment: element,
   };
-  vm.runInNewContext(script, { document, window: { __TAURI__: { core: { invoke } } } });
+  const window = { __TAURI__: { core: { invoke } } };
+  if (useBridge) installOfflineStartupBindings(window, invoke, () => () => {});
+  const context = { document, window };
+  if (lifecycle) {
+    document.addEventListener = (name, listener) => { lifecycle[name] = listener; };
+    window.addEventListener = (name, listener) => { lifecycle[name] = listener; };
+    context.location = { href: "tauri://localhost/" };
+    context.performance = { getEntriesByType: () => [{ type: "reload" }] };
+    lifecycle.document = document;
+  }
+  vm.runInNewContext(script, context);
   return nodes;
 }
 
@@ -117,4 +131,71 @@ test("uncached bodies stay offline, reads never mark or fetch", async () => {
   await ui.messages.children[0].children[0].onclick();
   assert.match(ui.body.textContent, /未缓存.*\nsummary/);
   assert.deepEqual(requests,["ListMailboxes","ListMailboxes","ListUnified","GetEmail"]);
+});
+
+test("offline document reports readiness, sends no hide event when visible, then leaves", async () => {
+  const calls = [];
+  const lifecycle = {};
+  setup(async (_, {request}) => {
+    calls.push(JSON.parse(JSON.stringify(request)));
+    return null;
+  }, lifecycle);
+  await tick();
+  assert.deepEqual(calls[0], {method:"ReportPageLoad",args:["reload","tauri://localhost/"]});
+  lifecycle.document.hidden = false;
+  lifecycle.visibilitychange();
+  assert.equal(calls.some(({method}) => method === "OfflinePageHidden"), false);
+  lifecycle.document.hidden = true;
+  lifecycle.visibilitychange();
+  lifecycle.pagehide();
+  assert.deepEqual(calls.slice(-2), [
+    {method:"OfflinePageHidden",args:[]},
+    {method:"ReportPageLeave",args:["tauri://localhost/"]},
+  ]);
+});
+
+test("thread reader uses the packaged bridge, ignores sibling accounts and opens a scoped member", async () => {
+  const calls = [];
+  const anchor = { accountId: "c", id: "1", threadId: "t", subject: "Original" };
+  const member = { accountId: "c", id: "2", threadId: "t", subject: "<b>Reply</b>" };
+  const ui = setup(async (_, {request}) => {
+    calls.push(JSON.parse(JSON.stringify(request)));
+    if (request.method === "ListUnified") return [anchor];
+    if (request.method === "GetEmail") {
+      const selected = request.args[1] === "2" ? member : anchor;
+      return {...selected, bodyText:selected.subject, bodyFetched:true};
+    }
+    if (request.method === "ThreadEmails") {
+      return [anchor, {...member, accountId:"s2~c"}, {...member, threadId:"other"}, member];
+    }
+    return [];
+  }, undefined, true);
+  await tick();
+  await ui.messages.children[0].children[0].onclick();
+  await ui["thread-toggle"].onclick();
+  assert.deepEqual(calls.at(-1), {method:"ThreadEmails",args:["c","1"]});
+  assert.equal(ui["thread-members"].children.length, 2);
+  assert.equal(ui["thread-members"].children[1].children[0].textContent, "<b>Reply</b>");
+  await ui["thread-members"].children[1].children[0].onclick();
+  assert.deepEqual(calls.at(-1), {method:"GetEmail",args:["c","2"]});
+  assert.equal(ui.body.textContent, "<b>Reply</b>");
+});
+
+test("a stale thread response cannot replace a later folder view", async () => {
+  let finish;
+  const anchor = { accountId: "c", id: "1", threadId: "t", subject: "Original" };
+  const ui = setup(async (_, {request}) => {
+    if (request.method === "ListUnified") return [anchor];
+    if (request.method === "GetEmail") return {...anchor, bodyText:"demo",bodyFetched:true};
+    if (request.method === "ThreadEmails") return new Promise((resolve) => { finish = resolve; });
+    return [];
+  }, undefined, true);
+  await tick();
+  await ui.messages.children[0].children[0].onclick();
+  const pending = ui["thread-toggle"].onclick();
+  await ui.unread.onclick();
+  finish([anchor]);
+  await pending;
+  assert.equal(ui.reader.hidden, true);
+  assert.equal(ui["thread-members"].children.length, 0);
 });

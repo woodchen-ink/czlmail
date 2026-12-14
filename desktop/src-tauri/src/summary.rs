@@ -35,9 +35,17 @@ pub fn mailbox_keys(
 /// One batch per page, retaining the order selected by the Rust cache layer.
 /// All JSON in this module comes from the compiled synthetic sample only.
 pub fn page(db: &Connection, keys: &[MessageKey]) -> Result<Value, Error> {
+    project(db, keys, true)
+}
+
+pub fn non_listing_page(db: &Connection, keys: &[MessageKey]) -> Result<Value, Error> {
+    project(db, keys, false)
+}
+
+fn project(db: &Connection, keys: &[MessageKey], counts: bool) -> Result<Value, Error> {
     let ids = serde_json::to_string(keys).map_err(|_| Error::Query)?;
     let mut stmt = db.prepare_cached(include_str!("summary.sql"))?;
-    let mut rows = stmt.query([ids])?;
+    let mut rows = stmt.query(params![ids, counts])?;
     let mut out = Vec::with_capacity(keys.len());
     while let Some(r) = rows.next()? {
         let mut item: Value =
@@ -71,6 +79,9 @@ pub fn page(db: &Connection, keys: &[MessageKey]) -> Result<Value, Error> {
             && !names.is_empty()
         {
             item["attachmentNames"] = json!(names);
+        }
+        if !counts {
+            item["receivedAt"] = json!(crate::scoped_time::received_at(r.get(5)?)?);
         }
         out.push(item);
     }

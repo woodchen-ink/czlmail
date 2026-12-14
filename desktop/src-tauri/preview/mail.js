@@ -4,14 +4,33 @@ const byId = (id) => document.getElementById(id);
 const call = (method, ...args) =>
   window.__TAURI__.core.invoke("mail_preview", { request: { method, args } });
 
+// Native watchdog is opt-in. Reports are no-ops without it, and no URL is
+// retained. This still runs only in the separate offline sample document.
+if (typeof location !== "undefined") {
+  const nav = performance.getEntriesByType("navigation")[0]?.type ?? "unknown";
+  call("ReportPageLoad", nav, location.href).catch(() => {});
+  window.addEventListener("pagehide", () => {
+    call("ReportPageLeave", location.href).catch(() => {});
+  }, { once: true });
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) call("OfflinePageHidden").catch(() => {});
+  });
+}
+
 // Two visible rows plus one lookahead so the five-row sample exercises paging.
 const pageSize = 2;
+const readCall = (method, ...args) =>
+  window.go?.main?.App?.[method]?.(...args) ?? call(method, ...args);
 let revision = 0;
 let detailRevision = 0;
 
 function closeReader() {
   ++detailRevision;
   byId("reader").hidden = true;
+  byId("thread-toggle").hidden = true;
+  byId("thread-toggle").onclick = null;
+  byId("thread-status").textContent = "";
+  byId("thread-members").replaceChildren();
   byId("messages").hidden = false;
   byId("paging").hidden = byId("previous").disabled && byId("next").disabled;
   for (const id of ["subject", "sender", "body", "attachments"]) byId(id).textContent = "";
@@ -25,7 +44,7 @@ async function read(row) {
   byId("reader").hidden = false;
   byId("body").textContent = "正在读取本地示例…";
   try {
-    const detail = await call("GetEmail", row.accountId, row.id);
+    const detail = await readCall("GetEmail", row.accountId, row.id);
     if (token !== detailRevision) return;
     if (detail?.accountId !== row.accountId || detail?.id !== row.id) throw new Error();
     byId("subject").textContent = detail.subject || "(无主题)";
@@ -37,6 +56,12 @@ async function read(row) {
     byId("attachments").textContent = (detail.attachments ?? [])
       .filter((file) => !file.inline && !file.cid)
       .map((file) => file.name).join(" · ");
+    if (detail.threadId) {
+      const toggle = byId("thread-toggle");
+      toggle.hidden = false;
+      toggle.disabled = false;
+      toggle.onclick = () => showThread(detail, token, toggle);
+    }
   } catch {
     if (token === detailRevision) byId("body").textContent = "无法读取此示例邮件 (1007)";
   }
@@ -48,6 +73,36 @@ function select(button, title, method, ...args) {
   });
   byId("heading").textContent = title;
   return page(method, args, 0);
+}
+
+async function showThread(detail, token, toggle) {
+  if (token !== detailRevision || toggle.disabled) return;
+  toggle.disabled = true;
+  byId("thread-status").textContent = "正在读取本地会话…";
+  try {
+    const members = (await readCall("ThreadEmails", detail.accountId, detail.id)) ?? [];
+    if (token !== detailRevision) return;
+    const items = document.createDocumentFragment();
+    let count = 0;
+    for (const member of members) {
+      if (member.accountId !== detail.accountId || member.threadId !== detail.threadId) continue;
+      const row = document.createElement("li");
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = member.subject || "(无主题)";
+      button.setAttribute("aria-current", String(member.id === detail.id));
+      button.onclick = () => read(member);
+      row.append(button);
+      items.append(row);
+      count++;
+    }
+    byId("thread-members").replaceChildren(items);
+    byId("thread-status").textContent = count ? "" : "没有本地会话邮件";
+  } catch {
+    if (token === detailRevision) byId("thread-status").textContent = "无法读取本地会话 (1003)";
+  } finally {
+    if (token === detailRevision) toggle.disabled = false;
+  }
 }
 
 async function page(method, args, offset) {

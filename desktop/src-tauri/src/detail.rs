@@ -19,7 +19,7 @@ pub fn read(db: &Connection, account: String, id: String) -> Result<Value, Error
         account_id: account,
         id,
     }];
-    let mut page = summary::page(db, &keys)?;
+    let mut page = summary::non_listing_page(db, &keys)?;
     let item = page
         .as_array_mut()
         .and_then(|p| p.pop())
@@ -30,8 +30,6 @@ pub fn read(db: &Connection, account: String, id: String) -> Result<Value, Error
     };
     // Only lists include attachment names and per-thread totals.
     fields.remove("attachmentNames");
-    fields.insert("threadCount".into(), json!(0));
-    fields.insert("draftCount".into(), json!(0));
 
     let mut stmt = db.prepare_cached(
         "SELECT e.cc_json,e.bcc_json,e.reply_to_json,e.blob_id,e.message_id,e.in_reply_to,

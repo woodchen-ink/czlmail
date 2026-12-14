@@ -6,7 +6,7 @@ WITH selected AS (
 ), visible AS (
     SELECT s.seq, t.account_id, t.id
       FROM selected s JOIN emails t ON t.account_id=s.account_id AND t.thread_id=s.thread_id
-     WHERE s.thread_id!='' AND (
+     WHERE ?2 AND s.thread_id!='' AND (
          NOT EXISTS (SELECT 1 FROM email_mailboxes m
                      LEFT JOIN mailboxes b ON (b.account_id,b.id)=(m.account_id,m.mailbox_id)
                      WHERE (m.account_id,m.email_id)=(s.account_id,s.id)
@@ -28,5 +28,5 @@ SELECT json_object(
        'preview',s.preview,'size',s.size,'threadCount',coalesce(c.total,0),'draftCount',coalesce(c.drafts,0)),
        (SELECT json_group_array(k.keyword) FROM email_keywords k
          WHERE (k.account_id,k.email_id)=(s.account_id,s.id)),
-       s.has_attachment, s.signed, s.attachment_names
+       s.has_attachment, s.signed, s.attachment_names, s.received_at
   FROM selected s LEFT JOIN counts c ON c.seq=s.seq ORDER BY s.seq

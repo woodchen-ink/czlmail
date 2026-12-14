@@ -1,7 +1,7 @@
 -- Fixed sample only. No schema creation is performed against an existing cache.
 -- This is a reduced in-memory mirror of the columns used by the preview queries.
 PRAGMA user_version=15;
-CREATE TABLE accounts (id TEXT PRIMARY KEY, name TEXT NOT NULL, is_personal INT, is_primary INT, updated_at INT NOT NULL);
+CREATE TABLE accounts (id TEXT PRIMARY KEY, name TEXT NOT NULL, is_personal INT, is_primary INT, account_capabilities TEXT NOT NULL DEFAULT '[]', updated_at INT NOT NULL);
 CREATE TABLE mailboxes (
     account_id TEXT, id TEXT, name TEXT, role TEXT, sort_order INT, parent_id TEXT,
     total_emails INT DEFAULT 0, unread_emails INT DEFAULT 0, total_threads INT DEFAULT 0,
@@ -22,9 +22,14 @@ CREATE TABLE email_mailboxes (account_id TEXT, email_id TEXT, mailbox_id TEXT,
     PRIMARY KEY(account_id, email_id, mailbox_id));
 CREATE TABLE email_keywords (account_id TEXT, email_id TEXT, keyword TEXT,
     PRIMARY KEY(account_id, email_id, keyword));
-CREATE TABLE app_settings (key TEXT PRIMARY KEY,value TEXT);
+CREATE TABLE app_settings (key TEXT PRIMARY KEY,value TEXT, updated_at INTEGER NOT NULL DEFAULT 0);
+CREATE VIRTUAL TABLE emails_fts USING fts5(subject,preview,body_text,
+    content='emails',content_rowid='rowid',tokenize='trigram');
 -- Synthetic rows begin here; tests replay them against the full Go schema.
 INSERT INTO accounts (id,name,is_personal,is_primary,updated_at) VALUES ('c','个人',1,1,0),('s2~c','共享',0,0,0);
+-- Both offline accounts have mail only; no unimplemented service is advertised.
+UPDATE accounts SET account_capabilities='{"urn:ietf:params:jmap:mail":{}}' WHERE id='c';
+UPDATE accounts SET account_capabilities='["urn:ietf:params:jmap:mail"]' WHERE id='s2~c';
 INSERT INTO mailboxes (account_id,id,name,role,sort_order,total_emails,unread_emails) VALUES
     ('c','in','收件箱','inbox',0,2,1), ('c','a','归档',NULL,1,1,1),
     ('c','dr','草稿','drafts',2,1,1), ('c','tr','回收站','trash',3,1,1),
@@ -51,3 +56,9 @@ UPDATE emails SET body_html=body_text WHERE account_id='c' AND id='2';
 UPDATE emails SET body_text='周五 09:30 确认团队日程。', body_html='<p>周五 09:30 确认团队日程。</p>',
     body_fetched_at=1700000450 WHERE account_id='s2~c' AND id='1';
 INSERT INTO email_keywords VALUES ('c','1','$mdnsent');
+
+-- Synthetic smart definitions keep the Go-stored endpoint#serverID form.
+INSERT INTO app_settings (key,value,updated_at) VALUES
+  ('smartFolder:shared','{"name":"共享 · 收件箱","scope":"inbox","accounts":["https://shared.example.invalid/jmap#c"]}',0),
+  ('smartFolder:personal','{"name":"个人 · 收件箱","scope":"inbox","accounts":["https://primary.example.invalid/jmap#c"]}',0),
+  ('smartFolder:elsewhere','{"name":"不在这台设备","scope":"inbox","accounts":["https://elsewhere.example.invalid/jmap#c","https://primary.example.invalid/jmap#@person"]}',0);

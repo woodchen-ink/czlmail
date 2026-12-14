@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>CZL Mail · 离线示例</title>
   <link rel="stylesheet" href="mail.css">
-  <script src="mail.js" defer></script>
+  <script type="module" src="mail-entry.mjs"></script>
 </head>
 <body>
   <header><strong>CZL Mail</strong><span>离线示例 · 仅显示虚构邮件</span></header>
@@ -33,6 +33,9 @@
         <small id="sender"></small>
         <p id="body"></p>
         <small id="attachments"></small>
+        <button id="thread-toggle" type="button" hidden>会话邮件</button>
+        <p id="thread-status" role="status"></p>
+        <ol id="thread-members"></ol>
       </article>
     </main>
   </div>
