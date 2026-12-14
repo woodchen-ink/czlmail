@@ -1670,5 +1670,7 @@
   "加入日历": "Add to calendar",
   "编辑后加入…": "Edit…",
   "识别邮件里的日程": "Detect events in messages",
-  "邮件提到会议的日期与时间时，在正文上方提示加入日历；只在本机识别": "When a message mentions the date and time of a meeting, offer to add it to the calendar above the body. Detection runs on this device only"
+  "邮件提到会议的日期与时间时，在正文上方提示加入日历；只在本机识别": "When a message mentions the date and time of a meeting, offer to add it to the calendar above the body. Detection runs on this device only",
+  "同步个人网盘超时，请稍后重试。": "Syncing with your personal files timed out. Try again in a moment.",
+  "没能用系统程序打开这个文件，请确认本机装有能打开这类文件的程序。": "The file could not be opened with a system app. Make sure an app that opens this type of file is installed."
 }
