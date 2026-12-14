@@ -1,0 +1,47 @@
+[package]
+name = "czlmail-mobile"
+version = "0.0.0"
+description = "CZL Mail 移动端 (iOS / Android 原生壳) 装载内核的 FFI 层: C ABI 与 JNI, 宿主请求的双向通道"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+# Android 按 System.loadLibrary("czlcore") 加载 libczlcore.so; iOS 链接静态库 libczlcore.a。
+name = "czlcore"
+crate-type = ["cdylib", "staticlib", "lib"]
+
+# 不继承 workspace 的 lints: workspace 对 unsafe 是 forbid, 本 crate 的用途就是把 FFI 关在这里。
+# 这里改为 deny, 只在确需 FFI 的模块上局部 allow, 每个 unsafe 块写明安全前提。
+[lints.rust]
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
+undocumented_unsafe_blocks = "warn"
+
+[dependencies]
+async-trait = "0.1.92"
+czlmail-core = { version = "0.0.0", path = "../rust-core" }
+libc = "0.2.191"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+thiserror = "2.0.21"
+tokio = { version = "1.54.2", default-features = false, features = ["rt-multi-thread", "sync", "time"] }
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "env-filter", "std"] }
+url = "2.5.9"
+
+[target.'cfg(not(target_os = "ios"))'.dependencies]
+jni = "0.22.4"
+
+[target.'cfg(target_os = "ios")'.dependencies]
+core-foundation = "0.10.1"
+core-foundation-sys = "0.8.7"
+security-framework-sys = "2.17.0"
+
+[dev-dependencies]
+tempfile = "3.27.0"
+tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread", "time"] }

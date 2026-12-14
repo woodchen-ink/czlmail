@@ -20,11 +20,11 @@ import net.czl.mail.core.Notifications;
 import net.czl.mail.core.SyncService;
 
 /**
- * 主窗口: 在 Capacitor 的基础上启动 Go 内核、注册内核插件、接管 /czl-* 本地路径与返回键,
+ * 主窗口: 在 Capacitor 的基础上启动内核、注册内核插件、接管 /czl-* 本地路径与返回键,
  * 并把系统交来的链接 (czlmail://、mailto:) 与通知点击转给内核。
  */
 public class MainActivity extends BridgeActivity {
-    /** OAuth 回调后浏览器跳回本程序用的地址 (desktop/host_android.go 的 auth.ReturnURL), 只需把窗口带到前台。 */
+    /** OAuth 回调后浏览器跳回本程序用的地址 (desktop/rust-mobile/src/host.rs 的 MobileBrowser::return_url), 只需把窗口带到前台。 */
     private static final String SIGNIN_RETURN = "czlmail://signin";
 
     private final ActivityResultLauncher<String[]> pickOne =

@@ -2,7 +2,7 @@
 //!
 //! 桌面端走各平台的原生密钥库 (Windows 凭据管理器 / macOS 钥匙串 / Secret Service), 条目的位置与
 //! 编码与 Go 版用的 go-keyring 相同, 升级后读得到旧版存的密码与令牌, 降级回 Go 版也读得到新存的。
-//! iOS / Android 的密钥库由原生壳提供, 尚未接入, 见 `keychain/mobile.rs`。
+//! iOS / Android 的密钥库由装载内核的一方 (`czlmail-mobile`) 经 `set_native` 登记, 见 `keychain/mobile.rs`。
 //!
 //! 凭据**没有明文回落路径**: 密钥库不可用时报错, 不写文件。
 //! 调用方只依赖本模块, 不直接用 keyring 系列 crate。
@@ -13,7 +13,8 @@ mod error;
 mod desktop;
 #[cfg(any(target_os = "macos", test))]
 mod go_keyring;
-#[cfg(any(target_os = "ios", target_os = "android"))]
+// 测试时在桌面上也编译, 登记与转发的逻辑在本机就能测。
+#[cfg(any(target_os = "ios", target_os = "android", test))]
 mod mobile;
 
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
@@ -22,6 +23,8 @@ use desktop as platform;
 use mobile as platform;
 
 pub use error::KeychainError;
+#[cfg(any(target_os = "ios", target_os = "android"))]
+pub use mobile::{NativeSecretError, NativeSecrets, set_native};
 
 /// 密钥库里一个服务名下的条目。服务名区分正式版与开发实例 (见 [`Keychain::app`]),
 /// 测试用自己的服务名, 不会碰到本机正式版的条目。
