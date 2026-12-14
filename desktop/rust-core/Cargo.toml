@@ -48,6 +48,8 @@ thiserror = "2.0.21"
 tokio = { version = "1.54.2", features = ["rt-multi-thread", "sync", "time", "macros", "net", "io-util"] }
 tracing = "0.1.44"
 url = "2.5.9"
+hyper = { version = "1.13.1", default-features = false, features = ["server", "http1"], optional = true }
+hyper-util = { version = "0.1.22", default-features = false, features = ["tokio"], optional = true }
 
 [dev-dependencies]
 tempfile = "3.27.0"
@@ -55,6 +57,8 @@ rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs"
 axum = "0.8.9"
 futures-util = { version = "0.3.34", default-features = false }
 tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "net"] }
+hyper = { version = "1.13.1", default-features = false, features = ["server", "http1"] }
+hyper-util = { version = "0.1.22", default-features = false, features = ["tokio"] }
 
 # 系统密钥库: 桌面各平台的原生后端, 条目格式与 Go 版 (go-keyring) 相同, 见 src/keychain/desktop.rs。
 # iOS / Android 的密钥库由原生壳提供。
@@ -62,10 +66,17 @@ tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "net"] }
 keyring-core = { version = "1.1.0", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
+tauri-winrt-notification = "0.8.1"
 windows-native-keyring-store = { version = "1.1.0", default-features = false }
+windows-registry = "0.101.0"
+windows-result = "0.101.0"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 apple-native-keyring-store = { version = "1.0.3", default-features = false, features = ["keychain"] }
 
 [target.'cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))'.dependencies]
 zbus-secret-service-keyring-store = { version = "1.0.1", default-features = false, features = ["crypto-rust"] }
+
+[features]
+# 测试辅助 (进程内假 JMAP 服务器 `jmaptest`), 供别的 crate 的测试使用, 不进发布产物。
+test-support = ["dep:hyper", "dep:hyper-util"]

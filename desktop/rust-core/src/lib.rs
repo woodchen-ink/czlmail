@@ -17,10 +17,14 @@ mod go_time;
 mod gojson;
 mod gostrings;
 pub mod htmltext;
+pub mod i18n;
 pub mod imgcache;
 pub mod jmap;
+#[cfg(any(test, feature = "test-support"))]
+pub mod jmaptest;
 pub mod keychain;
 pub mod notes;
+pub mod notify;
 pub mod otp;
 pub mod paths;
 pub mod pim;
@@ -29,6 +33,7 @@ pub mod sieve;
 pub mod smime;
 pub mod store;
 pub mod syncseal;
+pub mod update;
 pub mod upstream;
 
 pub use app::{App, AppOptions};
