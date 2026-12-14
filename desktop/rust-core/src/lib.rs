@@ -34,3 +34,22 @@ pub fn notification_body(subject: &str, preview: &str, fallback: &str) -> String
         text => format!("{title}\n{text}"),
     }
 }
+
+pub mod legacy_config;
+
+pub mod session_lifecycle;
+
+pub mod mail_store;
+
+pub mod mail_sync;
+
+pub mod mail_codec;
+
+pub mod mail_mutation;
+
+pub mod compose_plan;
+pub mod compose_flow;
+pub mod client_settings;
+
+#[cfg(test)]
+mod legacy_mail_contract_tests;

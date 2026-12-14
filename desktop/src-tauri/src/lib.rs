@@ -208,3 +208,5 @@ mod tests {
         }
     }
 }
+
+pub mod legacy_client;

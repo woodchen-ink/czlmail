@@ -6,21 +6,21 @@ use serde_json::{Value, json};
 use std::{cmp::Reverse, collections::HashMap};
 
 #[derive(Clone, Copy)]
-pub(super) struct SignIn {
-    pub prefix: &'static str,
-    pub endpoint: &'static str,
-    pub username: &'static str,
-    pub server: &'static str,
+pub(super) struct SignIn<'a> {
+    pub prefix: &'a str,
+    pub endpoint: &'a str,
+    pub username: &'a str,
+    pub server: &'a str,
 }
 
-const PRIMARY: SignIn = SignIn {
+const PRIMARY: SignIn<'static> = SignIn {
     prefix: "",
     endpoint: "https://primary.example.invalid/jmap",
     username: "offline-fixture@primary.example.invalid",
     server: "primary.example.invalid",
 };
 
-pub(super) const SIGN_INS: [SignIn; 2] = [
+pub(super) const SIGN_INS: [SignIn<'static>; 2] = [
     PRIMARY,
     SignIn {
         prefix: "s2",
@@ -46,6 +46,12 @@ pub(super) fn status() -> Value {
 }
 
 pub(super) fn accounts(db: &Connection) -> Result<Value, Error> {
+    accounts_for(db, &SIGN_INS)
+}
+
+/// Reuse the same merge and stable ranks, substituting a verified explicit
+/// owned config only for the production-candidate runtime.
+pub(super) fn accounts_for(db: &Connection, signs: &[SignIn<'_>]) -> Result<Value, Error> {
     let order: Option<String> = db
         .query_row(
             "SELECT value FROM app_settings WHERE key='accountOrder:list'",
@@ -78,7 +84,7 @@ pub(super) fn accounts(db: &Connection) -> Result<Value, Error> {
         let primary = row.get::<_, i64>(3)? != 0;
         let (features, upstream) = capabilities(&row.get::<_, String>(4)?);
         let (prefix, server_id) = split_id(&id);
-        let (group_rank, account_rank, host) = match SIGN_INS
+        let (group_rank, account_rank, host) = match signs
             .iter()
             .enumerate()
             .find(|(_, s)| s.prefix == prefix)
@@ -89,7 +95,7 @@ pub(super) fn accounts(db: &Connection) -> Result<Value, Error> {
                 s.server,
             ),
             None => (
-                positions.len() + SIGN_INS.len(),
+                positions.len() + signs.len(),
                 positions.len() + ranked.len(),
                 "",
             ),
