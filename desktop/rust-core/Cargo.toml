@@ -50,11 +50,9 @@ tracing = "0.1.44"
 url = "2.5.9"
 
 [dev-dependencies]
-tempfile = "3.27.0"
 rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs"] }
 axum = "0.8.9"
 futures-util = { version = "0.3.34", default-features = false }
-tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "net"] }
 
 # 系统密钥库: 桌面各平台的原生后端, 条目格式与 Go 版 (go-keyring) 相同, 见 src/keychain/desktop.rs。
 # iOS / Android 的密钥库由原生壳提供。
