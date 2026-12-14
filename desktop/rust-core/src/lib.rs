@@ -53,3 +53,19 @@ pub mod client_settings;
 
 #[cfg(test)]
 mod legacy_mail_contract_tests;
+
+pub mod native_oauth;
+
+pub mod profile_session;
+
+pub mod session_catalog;
+
+pub mod native_jmap;
+
+pub mod mail_body;
+
+pub mod mail_fill;
+
+pub mod native_auth_client;
+
+pub mod mail_push;

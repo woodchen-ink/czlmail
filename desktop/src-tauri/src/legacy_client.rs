@@ -201,3 +201,278 @@ fn coverage(db: &Connection, account: &str, mailbox: &str) -> Result<Option<(i64
         params![account,mailbox],|r| Ok((r.get(0)?,r.get(1)?)),
     ).optional()?)
 }
+
+/// Native production candidate only. This Rust path has no renderer invoke
+/// capability yet and returns no untrusted message bytes to its caller.
+pub enum BodyFetchError {
+    Route, Provider(WireError), Store(czlmail_core::mail_store::StoreError), Missing,
+}
+
+impl<H,R,F> AuthenticatedMailTransport for czlmail_core::native_jmap::NativeMailAdapter<'_,H,R,F>
+where H:czlmail_core::native_jmap::BoundHttp,
+    R:czlmail_core::native_jmap::ReconcileStore,
+    F:Fn(&str)->Option<i64>,
+{
+    fn submit_email_set(
+        &mut self, sign_in:&str, generation:u64, account:&str, wire:Value,
+    ) -> Result<Vec<u8>,WireError> {
+        self.email_set_ack(sign_in,generation,account,&wire)
+    }
+}
+
+impl LegacyClient {
+    /// Lazy original GetEmail body-fill counterpart; call only from a trusted
+    /// native session, pass an audited inert HTML-to-text converter. The caller
+    /// can subsequently reuse existing typed detail projection; no HTML is
+    /// surfaced through this method and detached mode never uses it.
+    pub fn populate_email_body<H,R,F>(
+        &self,db:&mut Connection,gate:&SessionWriteGate,account:&str,email:&str,
+        adapter:&mut czlmail_core::native_jmap::NativeMailAdapter<'_,H,R,F>,
+        converter:&impl czlmail_core::mail_body::InertHtmlText,fetched_at:i64,
+    ) -> Result<(),BodyFetchError>
+    where H:czlmail_core::native_jmap::BoundHttp, R:czlmail_core::native_jmap::ReconcileStore,
+        F:Fn(&str)->Option<i64>,
+    {
+        use czlmail_core::{split_id,mail_body::BodyRequest,mail_store::commit_body_batch};
+        let RoutePlan::Ready {sign_in,generation,..}=self.sessions.route(account,0)
+            else { return Err(BodyFetchError::Route); };
+        if !gate.matches_route(account,generation) { return Err(BodyFetchError::Route); }
+        // Check the same owned account and metadata first; no delegate can
+        // initiate an unscoped request just by supplying an Email/get ID.
+        Cache::new(db).map_err(|_| BodyFetchError::Store(czlmail_core::mail_store::StoreError::Schema))?;
+        { let mut fill=NativeReadFill {adapter,writer:db,gate};
+          fill.ensure_email_metadata(sign_in,generation,account,email).map_err(|_| BodyFetchError::Missing)?;
+        }
+        let fetched:Option<Option<i64>>=db.query_row(
+            "SELECT body_fetched_at FROM emails WHERE account_id=?1 AND id=?2",
+            params![account,email], |r| r.get(0),
+        ).optional().map_err(|_| BodyFetchError::Store(czlmail_core::mail_store::StoreError::Sql))?;
+        match fetched {
+            None=>return Err(BodyFetchError::Missing),
+            Some(_)=>{}
+        }
+        let ids=[email.to_owned()];
+        let request=BodyRequest::new(split_id(account).1,&ids).map_err(BodyFetchError::Provider)?;
+        let bodies=adapter.fetch_body(account,generation,&request,converter).map_err(BodyFetchError::Provider)?;
+        if bodies.is_empty() { return Err(BodyFetchError::Missing); }
+        commit_body_batch(db,gate,account,generation,bodies,fetched_at).map_err(BodyFetchError::Store)?;
+        Ok(())
+    }
+}
+
+
+/// Concrete owner-side counterpart to the original sparse history/GetEmail
+/// fallback. The write connection points at the same owned cache as the
+/// projection connection; the Rust app never discovers a path here.
+pub struct NativeReadFill<'a,'n,H,R,F> {
+    pub adapter:&'a mut czlmail_core::native_jmap::NativeMailAdapter<'n,H,R,F>,
+    pub writer:&'a mut Connection,
+    pub gate:&'a SessionWriteGate,
+}
+
+impl<H:czlmail_core::native_jmap::BoundHttp,R:czlmail_core::native_jmap::ReconcileStore,
+    F:Fn(&str)->Option<i64>> NativeReadFill<'_,'_,H,R,F>
+{
+    fn budget(start:std::time::Instant,max:u64)->Result<u64,FillError> {
+        let used=u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
+        max.checked_sub(used).filter(|remain| *remain>0).ok_or(FillError::Expired)
+    }
+    fn require_route(&self,sign_in:&str,generation:u64,account:&str)->Result<(),FillError> {
+        if czlmail_core::split_id(account).0!=sign_in || !self.gate.matches_route(account,generation) {
+            return Err(FillError::Refused);
+        }
+        Ok(())
+    }
+    fn fill_ids(
+        &mut self, account:&str,generation:u64,ids:&[String],started:std::time::Instant,max:u64,
+    )->Result<usize,FillError> {
+        use czlmail_core::mail_store::{insert_missing_metadata,missing_metadata};
+        let missing=missing_metadata(self.writer,self.gate,account,generation,ids)
+            .map_err(|_| FillError::Refused)?;
+        let mut rows=Vec::new();
+        for batch in missing.chunks(self.adapter.metadata_batch()) {
+            let got=self.adapter.get_uncached_metadata(account,generation,batch,Self::budget(started,max)?)
+                .map_err(|e| if e==WireError::Stopped {FillError::Refused} else {FillError::Unavailable})?;
+            rows.extend(got);
+        }
+        Self::budget(started,max)?;
+        insert_missing_metadata(self.writer,self.gate,account,generation,rows).map_err(|_| FillError::Unavailable)
+    }
+
+    pub fn fill_scope(
+        &mut self,sign_in:&str,generation:u64,account:&str,scope:czlmail_core::mail_fill::PageScope<'_>,
+        offset:i64,limit:i64,max_ms:u64,
+    )->Result<(),FillError> {
+        self.require_route(sign_in,generation,account)?;
+        let started=std::time::Instant::now();
+        let max=max_ms.min(czlmail_core::native_jmap::REQUEST_TIMEOUT_MS);
+        let limit=usize::try_from(limit).map_err(|_| FillError::Refused)?;
+        let ids=self.adapter.query_mail_page(account,generation,scope,offset,limit,Self::budget(started,max)?)
+            .map_err(|e| if e==WireError::Stopped {FillError::Refused} else {FillError::Unavailable})?;
+        self.fill_ids(account,generation,&ids,started,max)?;
+        Ok(())
+    }
+}
+
+impl<H:czlmail_core::native_jmap::BoundHttp,R:czlmail_core::native_jmap::ReconcileStore,
+    F:Fn(&str)->Option<i64>> LegacyReadFill for NativeReadFill<'_,'_,H,R,F>
+{
+    fn fill_mailbox_page(
+        &mut self,sign_in:&str,generation:u64,account:&str,mailbox:&str,offset:i64,limit:i64,deadline_ms:u64,
+    )->Result<(),FillError> {
+        self.fill_scope(sign_in,generation,account,czlmail_core::mail_fill::PageScope::Mailbox(mailbox),
+            offset,limit,deadline_ms)
+    }
+    fn ensure_email_metadata(
+        &mut self,sign_in:&str,generation:u64,account:&str,email:&str,
+    )->Result<(),FillError> {
+        self.require_route(sign_in,generation,account)?;
+        let max=czlmail_core::native_jmap::REQUEST_TIMEOUT_MS;
+        self.fill_ids(account,generation,&[email.to_owned()],std::time::Instant::now(),max)?;
+        // A well-formed Email/get can still say notFound. Only tell the
+        // caller the row is ready if an existing scoped metadata row exists.
+        let pending=czlmail_core::mail_store::missing_metadata(self.writer,self.gate,account,generation,
+            &[email.to_owned()]).map_err(|_| FillError::Unavailable)?;
+        if pending.is_empty() { Ok(()) } else { Err(FillError::Refused) }
+    }
+}
+
+
+pub enum NativeStartupError {
+    Session(SessionError), Store(czlmail_core::mail_store::StoreError), NoClient,
+}
+pub enum NativeRestoreState<P> {
+    Pending(czlmail_core::session_lifecycle::Transition),
+    Ready(NativeActiveSession<P>),
+}
+pub struct NativeActiveSession<P> {
+    pub transport:czlmail_core::native_auth_client::AuthenticatedNative<P>,
+    pub catalog:czlmail_core::session_catalog::SessionCatalog,
+    pub write_gate:SessionWriteGate,
+    pub push:czlmail_core::mail_push::PushLoop,
+}
+impl<P:czlmail_core::native_auth_client::NativeSecurePort> NativeActiveSession<P> {
+    /// Returns account diff only after the original cache projection is
+    /// written. Prune candidates remain advisory, not removals.
+    pub fn update_resource(
+        &mut self,db:&mut Connection,cached_accounts:&[String],now_ms:u64,unix:i64,
+    )->Result<Option<czlmail_core::session_catalog::AccountDiff>,NativeStartupError> {
+        use czlmail_core::mail_store::persist_session_accounts;
+        let generation=self.catalog.generation();
+        let Some(work)=self.catalog.begin_refresh(generation,now_ms).map_err(|_| NativeStartupError::NoClient)?
+            else { return Ok(None); };
+        let resource=match self.transport.probe_session() {
+            Ok(resource)=>resource,
+            Err(_)=>{
+                let _=self.catalog.failed_refresh(work.ticket);
+                return Err(NativeStartupError::NoClient);
+            }
+        };
+        let endpoint=self.transport.session_endpoint();
+        let gate=&self.write_gate;
+        let diff=self.catalog.finish_refresh_with(work.ticket,resource,cached_accounts,|catalog,new_resource|
+            persist_session_accounts(db,gate,catalog,endpoint,new_resource,unix))
+            .map_err(|problem| match problem {
+                czlmail_core::session_catalog::RefreshFailure::Store(error)=>NativeStartupError::Store(error),
+                _=>NativeStartupError::NoClient,
+            })?;
+        Ok(Some(diff))
+    }
+}
+
+impl LegacyClient {
+    /// Startup binding for an explicitly owned future Rust app. Not called by
+    /// the preview, bundled release, or old Go launcher. Never activates a
+    /// principal-mismatched legacy cache or resets it silently.
+    pub fn restore_native<K,F>(
+        &mut self,db:&mut Connection,scope:&czlmail_core::profile_session::ProfileNamespace,
+        allowed:&czlmail_core::native_oauth::ApprovedOrigins,sign_in:&str,
+        keyring:&mut K,login:&mut czlmail_core::native_auth_client::NativeLogin<F>,
+        now_ms:u64,unix:i64,
+    )->Result<NativeRestoreState<F::Port>,NativeStartupError>
+    where F:czlmail_core::native_auth_client::SecurePortFactory,
+        K:czlmail_core::profile_session::SystemKeyring<Secret=czlmail_core::native_auth_client::SavedCredential>,
+    {
+        use czlmail_core::{mail_store::{cached_account_ids,persist_session_accounts},
+            profile_session::restore_one,session_catalog::SessionCatalog};
+        login.keyring_service=scope.keyring_service().to_owned();
+        let restored=restore_one(&mut self.sessions,scope,allowed,sign_in,keyring,login)
+            .map_err(NativeStartupError::Session)?;
+        let Some(native)=restored.client else { return Ok(NativeRestoreState::Pending(restored.transition)); };
+        let generation=restored.generation;
+        let gate=SessionWriteGate::new(sign_in.to_owned(),generation);
+        let initialized=(|| {
+            let ids=cached_account_ids(db).map_err(NativeStartupError::Store)?;
+            let catalog=SessionCatalog::bootstrap(sign_in.to_owned(),generation,native.initial_resource,now_ms,&ids);
+            persist_session_accounts(db,&gate,&catalog,native.transport.session_endpoint(),catalog.current(),unix)
+                .map_err(NativeStartupError::Store)?;
+            Ok::<_,NativeStartupError>(catalog)
+        })();
+        let catalog=match initialized {
+            Ok(catalog)=>catalog,
+            Err(error)=>{
+                let _=self.sessions.finish_native_start(sign_in,generation,false);
+                gate.stop();
+                return Err(error);
+            }
+        };
+        if !self.sessions.finish_native_start(sign_in,generation,true) {
+            gate.stop();
+            return Err(NativeStartupError::NoClient);
+        }
+        Ok(NativeRestoreState::Ready(NativeActiveSession {transport:native.transport,catalog,write_gate:gate,
+            push:czlmail_core::mail_push::PushLoop::new(generation)}))
+    }
+}
+
+
+impl<P:czlmail_core::native_auth_client::NativeSecurePort> NativeActiveSession<P> {
+    pub fn catch_up_mail(
+        &mut self,db:&mut Connection,reconcile:&mut impl czlmail_core::native_jmap::ReconcileStore,
+        observer:&mut impl SyncObserver,decode_clock:impl Fn(&str)->Option<i64>,
+    )->Vec<(String,SyncError)> {
+        let mut ids=self.catalog.current().accounts.iter().filter(|(_,account)|
+            account.account_capabilities.contains_key("urn:ietf:params:jmap:mail"))
+            .map(|(server,account)|(!account.is_personal,czlmail_core::local_id(self.catalog.prefix(),server)))
+            .collect::<Vec<_>>();
+        ids.sort();
+        let max=Some(self.catalog.current().max_objects_in_get().clamp(1,500));
+        let mut adapter=czlmail_core::native_jmap::NativeMailAdapter::new(
+            &mut self.catalog,&mut self.transport,reconcile,decode_clock);
+        let mut outcome=Vec::new();
+        for (_,account) in ids {
+            if self.write_gate.is_stopped() { break; }
+            let mut sync=MailCoordinator::new(db,&self.write_gate,&mut adapter,observer,max);
+            if let Err(error)=sync.sync_mail(&account) { outcome.push((account,error)); }
+        }
+        outcome
+    }
+
+    pub fn accept_push_frame(
+        &mut self,db:&mut Connection,reconcile:&mut impl czlmail_core::native_jmap::ReconcileStore,
+        observer:&mut impl SyncObserver,serial:u64,frame:&[u8],decode_clock:impl Fn(&str)->Option<i64>,
+    )->Result<Vec<(String,SyncError)>,czlmail_core::mail_push::PushError> {
+        use czlmail_core::{mail_push::{PushError,notices},native_jmap::NativeMailAdapter};
+        let generation=self.catalog.generation();
+        self.push.allow_event(generation,serial)?;
+        if self.write_gate.is_stopped() { return Err(PushError::Stale); }
+        let work=notices(&mut self.catalog,generation,frame)?;
+        let max=Some(self.catalog.current().max_objects_in_get().clamp(1,500));
+        let mut adapter=NativeMailAdapter::new(&mut self.catalog,&mut self.transport,reconcile,decode_clock);
+        let mut outcome=vec![];
+        for notice in work {
+            let mut sync=MailCoordinator::new(db,&self.write_gate,&mut adapter,observer,max);
+            if let Err(error)=sync.sync_notice(&notice.account,notice.kind,&notice.state) {
+                outcome.push((notice.account,error));
+            }
+        }
+        Ok(outcome)
+    }
+
+    /// Retire cache/push authority before any teardown. The native owner
+    /// separately cancels the actual secure socket and joins task ownership.
+    pub fn retire_state(&mut self) -> Result<(),czlmail_core::mail_store::StoreError> {
+        self.push.retire();
+        self.write_gate.close_and_wait()
+    }
+}

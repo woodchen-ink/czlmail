@@ -89,6 +89,7 @@ pub struct SignInInfo {
 /// These tickets are native-only, not wire inputs. The state owner invalidates
 /// them when a slot is removed, newly authorized, or signed out.
 pub struct RestoreTicket { id: String, generation: u64 }
+impl RestoreTicket { pub fn generation(&self)->u64 { self.generation } }
 pub struct RestoreRequest { pub ticket: RestoreTicket, pub credential: CredentialKey }
 pub struct InteractiveTicket { id: String, generation: u64 }
 impl InteractiveTicket { pub fn id(&self) -> &str { &self.id } }
@@ -243,6 +244,16 @@ impl SessionSet {
             }
         }
     }
+    /// Only the selected native startup owner may publish a connected route
+    /// after its account/cache-owner transaction succeeded.
+    pub fn finish_native_start(&mut self,id:&str,generation:u64,ready:bool)->bool {
+        let Ok(index)=self.position(id) else { return false; };
+        let slot=&mut self.slots[index];
+        if !slot.connected || slot.live_generation!=Some(generation) { return false; }
+        if ready { slot.sync_ready=true; } else { slot.stop(); }
+        true
+    }
+
     pub fn route<'a>(&'a self, local_id: &'a str, elapsed_ms: u64) -> RoutePlan<'a> {
         let (sign_in, server_account) = split_id(local_id);
         if server_account.is_empty() { return RoutePlan::NotSignedIn; }

@@ -123,6 +123,21 @@ impl<'a, T: MailTransport, O: SyncObserver> MailCoordinator<'a, T, O> {
         Ok(())
     }
 
+    /// Apply a validated push hint only when it differs from the local
+    /// committed cursor; never advance state from an EventSource payload.
+    pub fn sync_notice(&mut self,account:&str,kind:DataKind,remote_state:&str)
+        ->Result<bool,SyncError>
+    {
+        if !self.gate.owns(account) { return Err(SyncError::WrongAccount); }
+        self.ensure_active()?;
+        if remote_state.is_empty() ||
+            read_state(self.database,account,kind)?==remote_state { return Ok(false); }
+        self.sync_kind(account,split_id(account).1,kind)?;
+        self.ensure_active()?;
+        self.observer.mail_round_committed(account);
+        Ok(true)
+    }
+
     fn ensure_active(&self) -> Result<(), SyncError> {
         if self.gate.is_stopped() { Err(WireError::Stopped.into()) } else { Ok(()) }
     }

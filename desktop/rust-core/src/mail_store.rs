@@ -14,7 +14,7 @@ impl DataKind {
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum StoreError { Stopped, Scope, Stale, Schema, Sql, Encode }
+pub enum StoreError { Stopped, Scope, Stale, Schema, Sql, Encode, CacheOwner }
 impl From<rusqlite::Error> for StoreError { fn from(_: rusqlite::Error) -> Self { Self::Sql } }
 
 #[derive(Default, Serialize)]
@@ -230,4 +230,185 @@ fn upsert_email(tx: &Transaction<'_>, account: &str, e: EmailMetadata) -> Result
         for value in values { stmt.execute(params![account,e.id,value])?; }
     }
     Ok(())
+}
+
+/// Apply only an authenticated, complete inventory for the current bootstrap
+/// state. No truncation, unscoped deletes, or cursor updates.
+pub fn apply_inventory(
+    db: &mut Connection, gate: &SessionWriteGate, proof: crate::native_jmap::ReconcileProof,
+) -> Result<usize, StoreError> {
+    let (account,generation,expected,existing,server_ids)=proof.into_parts();
+    if !gate.matches_route(&account,generation) { return Err(StoreError::Stopped); }
+    let _permit=gate.permit(&account)?;
+    Cache::new(db).map_err(|_| StoreError::Schema)?;
+    let tx=db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    require_existing_account(&tx,&account)?;
+    if expected.is_empty() || read_state(&tx,&account,DataKind::Email)? != expected {
+        return Err(StoreError::Stale);
+    }
+    let mut removed=0usize;
+    // Race with later page-fill cannot delete newly hydrated messages:
+    // candidates were captured before the provider inventory.
+    for id in existing.difference(&server_ids) {
+        if !jmap_id(id) { return Err(StoreError::Scope); }
+        tx.execute("DELETE FROM email_keywords WHERE account_id=?1 AND email_id=?2", params![account,id])?;
+        tx.execute("DELETE FROM email_mailboxes WHERE account_id=?1 AND email_id=?2", params![account,id])?;
+        removed+=tx.execute("DELETE FROM emails WHERE account_id=?1 AND id=?2",params![account,id])?;
+    }
+    tx.commit()?;
+    Ok(removed)
+}
+
+pub fn snapshot_inventory_candidates(
+    db: &mut Connection, gate: &SessionWriteGate, account: &str, generation:u64,
+) -> Result<(String,std::collections::BTreeSet<String>),StoreError> {
+    const MAX_LOCAL_ROWS:usize=1_000_000;
+    if !gate.matches_route(account,generation) { return Err(StoreError::Stopped); }
+    let _permit=gate.permit(account)?;
+    Cache::new(db).map_err(|_| StoreError::Schema)?;
+    let tx=db.transaction()?;
+    require_existing_account(&tx,account)?;
+    let state=read_state(&tx,account,DataKind::Email)?;
+    let ids = {
+        let mut stmt=tx.prepare("SELECT id FROM emails WHERE account_id=? LIMIT 1000001")?;
+        stmt.query_map([account],|row| row.get::<_,String>(0))?
+            .collect::<Result<std::collections::BTreeSet<_>,_>>()?
+    };
+    if ids.len()>MAX_LOCAL_ROWS { return Err(StoreError::Scope); }
+    tx.commit()?;
+    Ok((state,ids))
+}
+
+/// Preserve the existing v15 row shape/FTS triggers; no insert, sync-state
+/// updates or HTML rendering. Reject cross-account/missing metadata rows.
+pub fn commit_body_batch(
+    db: &mut Connection, gate: &SessionWriteGate, account:&str, generation:u64,
+    rows: Vec<crate::mail_body::CachedBody>, fetched_at:i64,
+) -> Result<usize,StoreError> {
+    if !gate.matches_route(account,generation) { return Err(StoreError::Stopped); }
+    let _permit=gate.permit(account)?;
+    if rows.len()>crate::mail_body::BODY_BATCH || fetched_at<=0 { return Err(StoreError::Scope); }
+    Cache::new(db).map_err(|_| StoreError::Schema)?;
+    let tx=db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    require_existing_account(&tx,account)?;
+    let mut dedup=std::collections::BTreeSet::new();
+    let count=rows.len();
+    for body in rows {
+        if !jmap_id(&body.id) || !dedup.insert(body.id.clone()) { return Err(StoreError::Scope); }
+        let structure=encode(&body.untrusted_structure)?;
+        let attachments=encode(&body.attachments)?;
+        let hints=if body.hints.is_empty() { String::new() } else { encode(&body.hints)? };
+        if tx.execute(
+            "UPDATE emails SET body_text=?1,body_html=?2,body_structure=?3,attachments_json=?4,
+                body_fetched_at=?5,list_unsubscribe=?6 WHERE account_id=?7 AND id=?8",
+            params![body.text,body.untrusted_html,structure,attachments,fetched_at,hints,account,body.id],
+        )? != 1 { return Err(StoreError::Scope); }
+    }
+    tx.commit()?;
+    Ok(count)
+}
+
+/// Query the current scoped metadata cache, never the message body. Call only
+/// after selecting a live owner route and only for bounded typed protocol IDs.
+pub fn missing_metadata(
+    db:&Connection,gate:&SessionWriteGate,account:&str,generation:u64,ids:&[String],
+)->Result<Vec<String>,StoreError> {
+    if !gate.matches_route(account,generation) { return Err(StoreError::Stopped); }
+    let _permit=gate.permit(account)?;
+    if ids.len()>500 || ids.iter().any(|id| !jmap_id(id)) { return Err(StoreError::Scope); }
+    Cache::new(db).map_err(|_| StoreError::Schema)?;
+    require_existing_account(db,account)?;
+    let mut stmt=db.prepare_cached("SELECT EXISTS(SELECT 1 FROM emails WHERE account_id=?1 AND id=?2)")?;
+    let mut missing=Vec::new();
+    for id in ids {
+        let present:bool=stmt.query_row(params![account,id],|r| r.get(0))?;
+        if !present { missing.push(id.clone()); }
+    }
+    Ok(missing)
+}
+
+/// Native history hydration never advances or resets the incremental state.
+pub fn insert_missing_metadata(
+    db:&mut Connection,gate:&SessionWriteGate,account:&str,generation:u64,rows:Vec<EmailMetadata>,
+)->Result<usize,StoreError> {
+    if !gate.matches_route(account,generation) { return Err(StoreError::Stopped); }
+    let _permit=gate.permit(account)?;
+    if rows.len()>500 { return Err(StoreError::Scope); }
+    Cache::new(db).map_err(|_| StoreError::Schema)?;
+    let tx=db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    require_existing_account(&tx,account)?;
+    let mut applied=0;
+    for row in rows {
+        let present:bool=tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM emails WHERE account_id=?1 AND id=?2)",
+            params![account,row.id],|r| r.get(0),
+        )?;
+        if !present {
+            upsert_email(&tx,account,row)?;
+            applied+=1;
+        }
+    }
+    tx.commit()?;
+    Ok(applied)
+}
+
+/// Persist the authentic session's account names/capabilities in original
+/// v15 tables before exposing ready routes. Existing message and cursor data
+/// are retained. Shared-account removal requires a different guarded owner.
+pub fn persist_session_accounts(
+    db:&mut Connection,gate:&SessionWriteGate,catalog:&crate::session_catalog::SessionCatalog,
+    session_endpoint:&str,resource:&crate::session_catalog::SessionResource,now:i64,
+) -> Result<(),StoreError> {
+    let prefix=catalog.prefix();
+    if now<=0 || gate.sign_in!=prefix || gate.generation!=catalog.generation() ||
+        gate.is_stopped() { return Err(StoreError::Stopped); }
+    let _permit=gate.writes.read().map_err(|_| StoreError::Stopped)?;
+    if gate.is_stopped() { return Err(StoreError::Stopped); }
+    Cache::new(db).map_err(|_| StoreError::Schema)?;
+    let tx=db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    if prefix.is_empty() {
+        if session_endpoint.is_empty() || resource.username.is_empty() { return Err(StoreError::CacheOwner); }
+        let user:String=resource.username.chars().map(|ch| ch.to_lowercase().next().unwrap_or(ch)).collect();
+        let expected=format!("{session_endpoint}\0{user}");
+        let observed:Option<String>=tx.query_row(
+            "SELECT value FROM app_settings WHERE key='cacheOwner'",[],|r| r.get(0),
+        ).optional()?;
+        if observed.as_deref().filter(|owner| !owner.is_empty())!=Some(expected.as_str()) {
+            if observed.as_ref().is_some_and(|owner| !owner.is_empty()) { return Err(StoreError::CacheOwner); }
+            let ids=cached_account_ids(&tx)?;
+            if ids.iter().any(|id| {
+                let (owner,server)=split_id(id);
+                owner.is_empty() && !resource.accounts.contains_key(server)
+            }) { return Err(StoreError::CacheOwner); }
+            tx.execute(
+                "INSERT INTO app_settings(key,value,updated_at) VALUES ('cacheOwner',?1,?2)
+                  ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at",
+                params![expected,now],
+            )?;
+        }
+    }
+    for (server,account) in &resource.accounts {
+        if !jmap_id(server) { return Err(StoreError::Scope); }
+        let local=crate::local_id(prefix,server);
+        if !gate.owns(&local) { return Err(StoreError::Scope); }
+        tx.execute(
+            "INSERT INTO accounts(id,name,is_personal,is_primary,account_capabilities,updated_at)
+               VALUES (?1,?2,?3,?4,?5,?6)
+             ON CONFLICT(id) DO UPDATE SET name=excluded.name,is_personal=excluded.is_personal,
+                is_primary=excluded.is_primary,account_capabilities=excluded.account_capabilities,
+                updated_at=excluded.updated_at",
+            params![local,account.name,account.is_personal,
+                resource.primary_mail()==Some(server.as_str()),encode(&account.account_capabilities)?,now],
+        )?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+
+pub fn cached_account_ids(db:&Connection)->Result<Vec<String>,StoreError> {
+    Cache::new(db).map_err(|_| StoreError::Schema)?;
+    let mut stmt=db.prepare("SELECT id FROM accounts ORDER BY id")?;
+    let rows=stmt.query_map([],|r| r.get::<_,String>(0))?.collect::<Result<Vec<_>,_>>()?;
+    Ok(rows)
 }
