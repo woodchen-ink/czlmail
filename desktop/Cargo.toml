@@ -23,3 +23,10 @@ debug = "line-tables-only"
 lto = "thin"
 codegen-units = 4
 strip = "symbols"
+
+# 同步口令的 Argon2id 推导 (64 MiB, 3 轮) 在未优化的调试构建里要十几秒, 测试与开发调试都等不起。
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3

@@ -1,0 +1,112 @@
+//! 读写系统密钥库里的凭据。
+//!
+//! 桌面端走各平台的原生密钥库 (Windows 凭据管理器 / macOS 钥匙串 / Secret Service), 条目的位置与
+//! 编码与 Go 版用的 go-keyring 相同, 升级后读得到旧版存的密码与令牌, 降级回 Go 版也读得到新存的。
+//! iOS / Android 的密钥库由原生壳提供, 尚未接入, 见 `keychain/mobile.rs`。
+//!
+//! 凭据**没有明文回落路径**: 密钥库不可用时报错, 不写文件。
+//! 调用方只依赖本模块, 不直接用 keyring 系列 crate。
+
+mod error;
+
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+mod desktop;
+#[cfg(any(target_os = "macos", test))]
+mod go_keyring;
+#[cfg(any(target_os = "ios", target_os = "android"))]
+mod mobile;
+
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+use desktop as platform;
+#[cfg(any(target_os = "ios", target_os = "android"))]
+use mobile as platform;
+
+pub use error::KeychainError;
+
+/// 密钥库里一个服务名下的条目。服务名区分正式版与开发实例 (见 [`Keychain::app`]),
+/// 测试用自己的服务名, 不会碰到本机正式版的条目。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Keychain {
+    service: String,
+}
+
+impl Keychain {
+    /// 本程序的服务名: `czlmail`, 开发实例 `czlmail-<实例>` (与数据目录名相同)。
+    pub fn app() -> Self {
+        Self::new(crate::paths::dir_name())
+    }
+
+    pub fn new(service: impl Into<String>) -> Self {
+        Self {
+            service: service.into(),
+        }
+    }
+
+    pub fn service(&self) -> &str {
+        &self.service
+    }
+
+    /// 读取 `user` 条目的内容。条目不存在时是 [`KeychainError::NotFound`],
+    /// 调用方据此区分"没存过"与"密钥库不可用"。
+    pub fn get(&self, user: &str) -> Result<String, KeychainError> {
+        platform::get(&self.service, user)
+    }
+
+    /// 写入或覆盖条目。
+    pub fn set(&self, user: &str, secret: &str) -> Result<(), KeychainError> {
+        platform::set(&self.service, user, secret)
+    }
+
+    /// 删除条目; 条目不存在时是 [`KeychainError::NotFound`]。
+    pub fn delete(&self, user: &str) -> Result<(), KeychainError> {
+        platform::delete(&self.service, user)
+    }
+
+    /// 删除条目, 不存在也算成功 (退出登录、清除数据时用)。
+    pub fn delete_if_exists(&self, user: &str) -> Result<(), KeychainError> {
+        match self.delete(user) {
+            Err(KeychainError::NotFound) => Ok(()),
+            other => other,
+        }
+    }
+}
+
+#[cfg(all(test, not(any(target_os = "ios", target_os = "android"))))]
+pub(crate) mod tests {
+    use super::*;
+
+    /// 测试专用的服务名, 绝不能是 `czlmail` 或开发实例的服务名:
+    /// 测试会真的读写系统密钥库, 用正式服务名会删掉本机正式版的凭据。
+    pub(crate) const TEST_SERVICE: &str = "czlmail-rust-test";
+
+    /// 结束时 (含断言失败) 删掉测试写的条目。
+    struct Cleanup<'a>(&'a Keychain, &'a str);
+
+    impl Drop for Cleanup<'_> {
+        fn drop(&mut self) {
+            let _ = self.0.delete(self.1);
+        }
+    }
+
+    /// 真实系统密钥库的写入、读取、覆盖与删除。条目名带进程号, 并行的测试进程互不干扰。
+    #[test]
+    fn round_trip_in_system_keyring() {
+        let keychain = Keychain::new(TEST_SERVICE);
+        assert_ne!(keychain.service(), Keychain::app().service());
+        assert!(!TEST_SERVICE.eq("czlmail") && !crate::paths::dir_name().eq(TEST_SERVICE));
+        let user = format!("keychain-test-{}", std::process::id());
+        let _cleanup = Cleanup(&keychain, &user);
+
+        assert!(matches!(keychain.get(&user), Err(KeychainError::NotFound)));
+        keychain.set(&user, "first 密码").unwrap();
+        keychain.set(&user, "second 密码").unwrap();
+        assert_eq!(keychain.get(&user).unwrap(), "second 密码");
+        keychain.delete(&user).unwrap();
+        assert!(matches!(keychain.get(&user), Err(KeychainError::NotFound)));
+        assert!(matches!(
+            keychain.delete(&user),
+            Err(KeychainError::NotFound)
+        ));
+        keychain.delete_if_exists(&user).unwrap();
+    }
+}
