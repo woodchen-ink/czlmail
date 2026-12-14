@@ -35,6 +35,10 @@
 mod account_looks;
 mod account_order;
 mod args;
+mod drive_sync;
+mod drive_sync_ai;
+mod drive_sync_settings;
+mod drive_sync_templates;
 mod eml;
 mod filters;
 pub mod hooks;
@@ -46,6 +50,7 @@ mod search_scope;
 mod session;
 mod settings;
 mod signature_library;
+mod signin_sync;
 mod smart_folders;
 mod state;
 mod system;
@@ -138,7 +143,7 @@ impl App {
             locale_save: Mutex::new(()),
             emls: eml::Registry::default(),
             unread: unread::Badge::default(),
-            hooks: hooks::Hooks::default(),
+            hooks: hooks::Hooks::new(this.clone()),
         })
     }
 
@@ -168,6 +173,12 @@ impl App {
             return Some(result);
         }
         if let Some(result) = unified::dispatch(self, method, args).await {
+            return Some(result);
+        }
+        if let Some(result) = drive_sync::dispatch(self, method, args).await {
+            return Some(result);
+        }
+        if let Some(result) = signin_sync::dispatch(self, method, args).await {
             return Some(result);
         }
         search_scope::dispatch(self, method, args).await
@@ -251,4 +262,6 @@ pub(crate) fn implemented(name: &str) -> bool {
         || mail_local::ASYNC_METHODS.contains(&name)
         || unified::ASYNC_METHODS.contains(&name)
         || search_scope::ASYNC_METHODS.contains(&name)
+        || drive_sync::ASYNC_METHODS.contains(&name)
+        || signin_sync::ASYNC_METHODS.contains(&name)
 }

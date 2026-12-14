@@ -79,7 +79,7 @@ impl AccountLook {
 }
 
 /// 去掉首尾空白, 名字最多 64 个字符, 不认识的颜色丢掉。
-fn normalize_account_look(mut l: AccountLook) -> AccountLook {
+pub(super) fn normalize_account_look(mut l: AccountLook) -> AccountLook {
     l.name = truncate_chars(l.name.trim(), 64);
     if !ACCOUNT_COLORS.contains(&l.color.as_str()) {
         l.color.clear();
@@ -93,14 +93,14 @@ pub(super) fn truncate_chars(s: &str, max: usize) -> String {
 }
 
 /// 一条设置的存储值: 空的写空串 (墓碑), 否则是 JSON。
-fn encode_account_look(l: &AccountLook) -> String {
+pub(super) fn encode_account_look(l: &AccountLook) -> String {
     if l.is_empty() {
         return String::new();
     }
     crate::gojson::to_string(l).unwrap_or_default()
 }
 
-fn decode_account_look(v: &str) -> AccountLook {
+pub(super) fn decode_account_look(v: &str) -> AccountLook {
     let l = if v.is_empty() {
         AccountLook::default()
     } else {
@@ -110,7 +110,7 @@ fn decode_account_look(v: &str) -> AccountLook {
 }
 
 /// 同步键里的会话地址: 大小写与结尾斜杠不同的写法视为同一个。
-fn look_endpoint(cfg: &Config) -> String {
+pub(super) fn look_endpoint(cfg: &Config) -> String {
     gostrings::to_lower(cfg.session_endpoint.trim())
         .trim_end_matches('/')
         .to_owned()

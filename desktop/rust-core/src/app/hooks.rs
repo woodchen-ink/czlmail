@@ -58,24 +58,40 @@ pub(crate) fn fill_placeholders(template: &str, values: &[&str]) -> String {
 }
 
 /// 个人网盘里的同步文件 (Go 的 `drive_sync.go` 及各 `sync*Once`)。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum DriveFile {
     /// `email-templates.json`
     Templates,
+    /// `ai-settings.json` (AI、MCP 与日记设置, 含 API Key)
+    AiSettings,
     /// `account-settings.json` (账号名与颜色、先后、收藏的文件夹)
     AccountSettings,
     /// `message-tags.json`
     MessageTags,
+    /// `sign-ins.json` (附加登录)
+    SignIns,
     /// `signatures.json`
     Signatures,
     /// `smart-folders.json`
     SmartFolders,
 }
 
+impl DriveFile {
+    /// 全部同步文件, 网盘有变化时各合并一次 (Go 的 `syncDriveSoon`)。
+    pub(crate) const ALL: [DriveFile; 7] = [
+        DriveFile::Templates,
+        DriveFile::AiSettings,
+        DriveFile::AccountSettings,
+        DriveFile::MessageTags,
+        DriveFile::SignIns,
+        DriveFile::SmartFolders,
+        DriveFile::Signatures,
+    ];
+}
+
 /// 本机改了要同步到服务器的数据时调用 (由会话侧实现)。
+/// 网盘同步文件的合并由内核自己做 ([`super::drive_sync`]), 不经这里。
 pub(crate) trait ServerHooks: Send + Sync {
-    /// 本机改了某个同步文件里的设置, 稍后在后台与网盘合并 (Go 的 `sync*Soon`), 失败只记日志。
-    fn drive_file_changed(&self, file: DriveFile);
     /// 信任或撤销了一个发件人: 在后台写进个人账号的「Trusted Senders」通讯录 (Go 的 `syncTrustToServer`)。
     /// 本机名单已经生效。
     fn trust_changed(&self, address: &str, trusted: bool);
@@ -96,9 +112,19 @@ pub(crate) trait HostHooks: Send + Sync {
 pub(crate) struct Hooks {
     server: RwLock<Option<Arc<dyn ServerHooks>>>,
     host: RwLock<Option<Arc<dyn HostHooks>>>,
+    /// 网盘同步文件的后台合并与附加登录同步要用的会话能力。
+    pub(crate) drive: super::drive_sync::DriveSync,
 }
 
 impl Hooks {
+    /// `app` 是 App 自己的弱引用: 本机改了同步文件时由这里在后台合并。
+    pub(crate) fn new(app: std::sync::Weak<super::App>) -> Self {
+        Self {
+            drive: super::drive_sync::DriveSync::new(app),
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn set_server(&self, hooks: Arc<dyn ServerHooks>) {
         *self.server.write().unwrap_or_else(PoisonError::into_inner) = Some(hooks);
     }
@@ -121,12 +147,9 @@ impl Hooks {
             .clone()
     }
 
-    /// 本机改了同步文件里的设置。
+    /// 本机改了同步文件里的设置: 稍后在后台与网盘合并 (Go 的 `sync*Soon`), 失败只记日志。
     pub(crate) fn drive_file_changed(&self, file: DriveFile) {
-        match self.server() {
-            Some(h) => h.drive_file_changed(file),
-            None => tracing::debug!(?file, "drive sync skipped: no session hooks"),
-        }
+        self.drive.changed(file);
     }
 }
 

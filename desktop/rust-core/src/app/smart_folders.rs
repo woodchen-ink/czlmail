@@ -33,7 +33,7 @@ use crate::{
 };
 
 /// 本机 app_settings 里筛选文件夹的键前缀, 后接 id。
-const SMART_FOLDER_PREFIX: &str = "smartFolder:";
+pub(super) const SMART_FOLDER_PREFIX: &str = "smartFolder:";
 /// 统一视图里筛选文件夹的 view: "smart:" + id。
 pub(super) const SMART_VIEW_PREFIX: &str = "smart:";
 
@@ -106,7 +106,7 @@ pub(super) struct SmartFolderCount {
 /// 一条定义的存储值 (也是同步文件里的一条); 名字为空是墓碑。字段顺序同 Go, 存出来的 JSON 逐字节一致。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-struct SmartFolderValue {
+pub(super) struct SmartFolderValue {
     #[serde(
         deserialize_with = "null_default",
         skip_serializing_if = "String::is_empty"
@@ -159,7 +159,7 @@ fn is_zero(v: &i64) -> bool {
 }
 
 /// 去掉首尾空白、限制长度, 不认识的取值丢掉, 标签去重排序。
-fn normalize_smart_folder(mut v: SmartFolderValue) -> SmartFolderValue {
+pub(super) fn normalize_smart_folder(mut v: SmartFolderValue) -> SmartFolderValue {
     v.name = truncate_chars(&collapse_spaces(&v.name), 64);
     v.position = v.position.max(0);
     if v.flag != "flagged" && v.flag != "completed" {
@@ -189,14 +189,14 @@ fn normalize_smart_folder(mut v: SmartFolderValue) -> SmartFolderValue {
     v
 }
 
-fn encode_smart_folder(v: &SmartFolderValue) -> String {
+pub(super) fn encode_smart_folder(v: &SmartFolderValue) -> String {
     if v.name.is_empty() {
         return String::new();
     }
     crate::gojson::to_string(v).unwrap_or_default()
 }
 
-fn decode_smart_folder(s: &str) -> SmartFolderValue {
+pub(super) fn decode_smart_folder(s: &str) -> SmartFolderValue {
     let v = if s.is_empty() {
         SmartFolderValue::default()
     } else {
