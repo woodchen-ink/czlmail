@@ -45,3 +45,8 @@ mod native_notes;
 mod original_contact_edits;
 
 mod mobile_host;
+
+// Only the candidate mobile ABI's FFI shims may handle raw pointers.
+#[cfg(all(target_os = "android", feature = "android-candidate-ffi"))]
+#[allow(unsafe_code)]
+mod mobile_android_ffi;

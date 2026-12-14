@@ -14,13 +14,14 @@ const MAX_SECRET:usize=64<<10;
 const LOCAL_LIMIT:Duration=Duration::from_secs(20);
 const PICKER_LIMIT:Duration=Duration::from_secs(120);
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-pub(crate) enum MobileError { Setup, Busy, Retired, HostMissing, Malformed, Timeout, Refused }
+pub(crate) enum MobileError { Setup, Busy, Retired, HostMissing, Malformed, Timeout, Refused, App(&'static str) }
 impl MobileError{
     pub(crate) fn wire(self)->&'static str {
         match self{
             Self::Setup|Self::HostMissing|Self::Retired=>"2261 native shell not ready",
             Self::Busy=>"2261 native shell busy",Self::Malformed=>"2262 malformed native reply",
             Self::Timeout=>"2261 native shell timed out",Self::Refused=>"2261 native operation was refused",
+            Self::App(message)=>message,
         }
     }
 }
@@ -66,7 +67,7 @@ pub(crate) trait NativeCallbacks:Send+Sync{
     /// Handles callbacks on a native non-renderer queue. No logging or
     /// forwarding a secret payload to JS.
     fn host(&self,id:i64,action:&str,payload:&Value)->Result<(),MobileError>;
-    fn event(&self,name:&str,args:&[Value])->Result<(),MobileError>;
+    fn event(&self,epoch:u64,name:&str,args:&[Value])->Result<(),MobileError>;
 }
 struct Waiting {generation:u64,result:mpsc::SyncSender<Result<Value,MobileError>>}
 struct State {active:Option<u64>,pending:BTreeMap<i64,Waiting>}
@@ -131,11 +132,11 @@ impl<C:NativeCallbacks> MobileHost<C>{
             }
         }
     }
-    pub(crate) fn emit(&self,generation:u64,name:&'static str,args:&[Value])->Result<(),MobileError>{
+    pub(crate) fn emit(&self,generation:u64,epoch:u64,name:&'static str,args:&[Value])->Result<(),MobileError>{
         if self.state.lock().map_err(|_|MobileError::Retired)?.active!=Some(generation){return Err(MobileError::Retired);}
         match name{
             "mail:changed"|"pim:changed"|"session:accounts-changed"|"notes:changed"|
-            "notes:config-changed"=>self.native.event(name,args),
+            "notes:config-changed"=>self.native.event(epoch,name,args),
             _=>Err(MobileError::Refused),
         }
     }
@@ -153,6 +154,13 @@ impl<C:NativeCallbacks> MobileHost<C>{
             return Err(MobileError::Malformed);
         }
         Ok(paths)
+    }
+    pub(crate) fn open_web_url(&self,generation:u64,url:&str)->Result<(),MobileError>{
+        if url.len()>8192||url.contains(['\0','\r','\n']){return Err(MobileError::Malformed);}
+        let parsed=reqwest::Url::parse(url).map_err(|_|MobileError::Malformed)?;
+        if !matches!(parsed.scheme(),"https"|"http")||parsed.host_str().is_none()||
+            !parsed.username().is_empty()||parsed.password().is_some(){return Err(MobileError::Refused);}
+        self.request(generation,"openURL",&json!({"url":url}),LOCAL_LIMIT).map(|_|())
     }
     pub(crate) fn auth_session(&self,generation:u64,url:&str,
         approved:&czlmail_core::native_oauth::ApprovedOrigins)->Result<(),MobileError>{
@@ -314,8 +322,24 @@ impl<C:NativeCallbacks+'static> AndroidOwner<C>{
         if !self.package.load(Ordering::Acquire){return Err(MobileError::Retired);}
         let document=frame.original_document_lease().ok_or(MobileError::Refused)?;
         if !document.load(Ordering::Acquire){return Err(MobileError::Refused);}
+        if method=="BrowserOpenURL"{
+            let target:[String;1]=serde_json::from_slice(args).map_err(|_|MobileError::Malformed)?;
+            self.host.open_web_url(self.generation,&target[0])?;
+            return Ok(b"null".to_vec());
+        }
+        if method=="Environment"{
+            if args!=b"[]"{return Err(MobileError::Malformed);}
+            let arch=match std::env::consts::ARCH {"aarch64"=>"arm64","arm"=>"arm","x86_64"=>"amd64",other=>other};
+            return serde_json::to_vec(&json!({"buildType":"production","platform":"android","arch":arch}))
+                .map_err(|_|MobileError::Malformed);
+        }
         let parsed=super::original_abi::OriginalCommand::parse(method,args).map_err(|_|MobileError::Malformed)?;
-        let value=parsed.dispatch(&self.worker,document.clone()).map_err(|_|MobileError::Refused)?;
+        let value=parsed.dispatch(&self.worker,document.clone()).map_err(|e|match e {
+            super::original_abi::BridgeError::Note(error)=>MobileError::App(error.wire()),
+            super::original_abi::BridgeError::WriteUnconfirmed=>MobileError::App("服务器未确认，请勿重复提交"),
+            super::original_abi::BridgeError::NoTrashMailbox=>MobileError::App("account has no trash mailbox"),
+            _=>MobileError::Refused,
+        })?;
         if !document.load(Ordering::Acquire)||!self.package.load(Ordering::Acquire){return Err(MobileError::Retired);}
         serde_json::to_vec(&value).map_err(|_|MobileError::Malformed)
     }
@@ -340,7 +364,7 @@ impl<C:NativeCallbacks+'static> AndroidOwner<C>{
                 _=>continue,
             };
             let args=event["args"].as_array().ok_or(MobileError::Malformed)?;
-            self.host.emit(self.generation,name,args)?;
+            self.host.emit(self.generation,frame.original_document_epoch(),name,args)?;
         }
         Ok(())
     }
@@ -352,6 +376,7 @@ impl<C:NativeCallbacks+'static> AndroidOwner<C>{
 }
 #[cfg(target_os="android")]
 pub(crate) trait AndroidDocumentEvidence {
+    fn original_document_epoch(&self)->u64;
     fn original_document_lease(&self)->Option<std::sync::Arc<std::sync::atomic::AtomicBool>>;
 }
 
@@ -419,5 +444,55 @@ impl super::platform_keyring::MobileVault for IosVault {
             Err(error) if error.code()==-25300=>Ok(()),
             Err(_)=>Err(ProfileError::Credential),
         }
+    }
+}
+
+#[cfg(target_os="android")]
+struct AndroidDocument {
+    epoch:u64,
+    digest:[u8;32],
+    lease:std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+#[cfg(target_os="android")]
+impl AndroidDocumentEvidence for AndroidDocument {
+    fn original_document_epoch(&self)->u64{self.epoch}
+    fn original_document_lease(&self)->Option<std::sync::Arc<std::sync::atomic::AtomicBool>>{
+        self.lease.load(Ordering::Acquire).then(||self.lease.clone())
+    }
+}
+#[cfg(target_os="android")]
+#[derive(Default)]
+pub(crate) struct AndroidDocuments(Mutex<(u64,Option<AndroidDocument>)>);
+#[cfg(target_os="android")]
+impl AndroidDocuments {
+    /// Called by the trusted Java package transport before loading its
+    /// audited main document, never from a Capacitor renderer bridge.
+    pub(crate) fn bind(&self,epoch:u64,nonce:&[u8])->Result<(),MobileError>{
+        use sha2::{Digest,Sha256};
+        if epoch==0||nonce.len()!=32{return Err(MobileError::Malformed);}
+        let mut docs=self.0.lock().map_err(|_|MobileError::Retired)?;
+        if epoch<=docs.0{return Err(MobileError::Retired);}
+        if let Some(old)=docs.1.take(){old.lease.store(false,Ordering::Release);}
+        docs.0=epoch;
+        docs.1=Some(AndroidDocument{epoch,digest:Sha256::digest(nonce).into(),
+            lease:std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true))});
+        Ok(())
+    }
+    pub(crate) fn revoke(&self,epoch:u64){
+        if let Ok(mut all)=self.0.lock(){
+            if all.1.as_ref().is_some_and(|doc|doc.epoch==epoch){
+                if let Some(doc)=all.1.take(){doc.lease.store(false,Ordering::Release);}
+            }
+        }
+    }
+    pub(crate) fn proven(&self,epoch:u64,nonce:&[u8])->Option<impl AndroidDocumentEvidence+use<>>{
+        use sha2::{Digest,Sha256};
+        use subtle::ConstantTimeEq;
+        if nonce.len()!=32{return None;}
+        let docs=self.0.lock().ok()?;
+        let doc=docs.1.as_ref().filter(|doc|doc.epoch==epoch&&doc.lease.load(Ordering::Acquire))?;
+        let digest:[u8;32]=Sha256::digest(nonce).into();
+        if !bool::from(doc.digest.ct_eq(&digest)){return None;}
+        Some(AndroidDocument{epoch,digest,lease:doc.lease.clone()})
     }
 }

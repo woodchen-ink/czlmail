@@ -7,6 +7,7 @@ publish = false
 description = "Owned native mail service for the CZLMail Rust migration"
 
 [features]
+android-candidate-ffi = []
 original-tauri = ["dep:tauri"]
 
 [dependencies]
@@ -54,4 +55,4 @@ dbus = "0.9"
 security-framework = "=3.7.1"
 
 [lints.rust]
-unsafe_code = "forbid"
+unsafe_code = "deny"
