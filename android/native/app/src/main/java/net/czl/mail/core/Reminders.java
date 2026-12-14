@@ -11,7 +11,7 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 /**
- * 日程提醒的系统定时 (desktop/reminders_schedule.go 的 scheduleReminders 请求)。
+ * 日程提醒的系统定时 (内核的 scheduleReminders 请求)。
  * 内核把未来的提醒整表交过来, 这里逐条设成闹钟, 到点由 ReminderReceiver 弹通知 —— 进程被系统回收后照样会响。
  *
  * 每条提醒占一个槽位, 槽位号就是 PendingIntent 的 requestCode: 整表替换时前几个槽位覆盖、其余取消,

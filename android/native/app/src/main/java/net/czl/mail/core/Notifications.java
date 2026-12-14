@@ -20,7 +20,7 @@ import net.czl.mail.R;
 public final class Notifications {
     static final String CHANNEL_MAIL = "mail";
     static final String CHANNEL_SYNC = "sync";
-    /** 点通知打开程序时带上 Go 给的 ActionID (email:/event:/update: 前缀), 交回内核分派。 */
+    /** 点通知打开程序时带上内核给的 ActionID (email:/event:/update: 前缀), 交回内核分派。 */
     public static final String EXTRA_ACTION_ID = "net.czl.mail.ACTION_ID";
     static final int SYNC_NOTIFICATION_ID = 1;
     /**

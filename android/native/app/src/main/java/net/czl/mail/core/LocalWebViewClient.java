@@ -15,7 +15,7 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 /**
- * 把页面同源下的 /czl-* 请求 (头像、附件预览、正文图片、笔记资源) 交给 Go 的本地路径处理器,
+ * 把页面同源下的 /czl-* 请求 (头像、附件预览、正文图片、笔记资源) 交给内核的本地路径处理器,
  * 即桌面端 AssetServer 的同一个 Handler。其余请求照旧由 Capacitor 提供页面文件。
  *
  * 页面源是 https://localhost, 本地路径与页面同源, 不需要 iOS 那样另开 scheme 与 CORS。

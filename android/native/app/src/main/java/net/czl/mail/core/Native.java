@@ -1,13 +1,13 @@
 package net.czl.mail.core;
 
 /**
- * Go 内核的 JNI 入口, 实现在 desktop/mobile_jni_android.c。
+ * 内核的 JNI 入口, 实现在 desktop/rust-mobile/src/jni_glue.rs (libczlcore.so)。
  * 字符串一律以 UTF-8 字节数组传递 (JNI 的 modified UTF-8 处理不了 emoji)。
  */
 final class Native {
     private Native() {}
 
-    /** 在 start 之前设置 Go 看到的环境变量 (Go 运行时不读加载之后 setenv 的值)。 */
+    /** 在 start 之前设置内核看到的环境变量。 */
     static native void setenv(byte[] key, byte[] value);
 
     static native void start();
@@ -26,7 +26,7 @@ final class Native {
     /** 程序回到前台。 */
     static native void resume();
 
-    // 以下由 Go 线程回调, 线程不固定。
+    // 以下由内核线程回调, 线程不固定。
 
     static void onEvent(byte[] name, byte[] args) {
         Core.emit(Core.text(name), Core.text(args));
