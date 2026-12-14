@@ -90,3 +90,8 @@ rustix = { version = "1.1.6", default-features = false, features = ["std", "proc
 [features]
 # 进程内的假 JMAP 服务器, 只给测试用。
 test-support = ["dep:hyper", "dep:hyper-util"]
+
+# 界面冒烟测试用的假 JMAP 服务器, 见 desktop/scripts/ui-smoke。
+[[example]]
+name = "fake_server"
+required-features = ["test-support"]

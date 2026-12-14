@@ -48,3 +48,8 @@ AGENTS.md
 # Rust 构建产物
 /desktop/target/
 /desktop/src-tauri/gen/
+
+# 界面冒烟测试 (desktop/scripts/ui-smoke)
+/desktop/scripts/ui-smoke/node_modules/
+/desktop/scripts/ui-smoke/out/
+/desktop/scripts/ui-smoke/package-lock.json
