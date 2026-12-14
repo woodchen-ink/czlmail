@@ -520,6 +520,26 @@ mod tests {
         );
     }
 
+    /// 新建 Notes 时网盘里别的文件刚好变了 (state 不符): 重读再建, 不把整个网盘的版本变化报成失败。
+    #[tokio::test]
+    async fn bind_retries_when_drive_state_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Service::open(dir.path(), None).unwrap();
+        let fake = FakeRemote::new();
+        fake.destroy("root");
+        let r = crate::notes::testing::FlakyRemote::new(fake.clone());
+        {
+            let mut k = r.knobs();
+            k.set_err = Some(NoteError::StateChanged);
+            k.set_err_name = "Notes".into();
+        }
+        s.set_remote(Some(r.clone()));
+        let v = s.bind("a", "").await.unwrap();
+        assert_eq!(v.name, "Notes");
+        assert!(fake.node(&v.root_id).is_some_and(|n| n.directory));
+        assert_eq!(r.knobs().sets.get("Notes"), Some(&2));
+    }
+
     /// 同步与远端调用的 future 能交给多线程运行时。
     #[test]
     fn futures_are_send() {

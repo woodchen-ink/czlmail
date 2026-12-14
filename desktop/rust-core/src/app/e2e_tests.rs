@@ -181,9 +181,20 @@ async fn sign_in_read_compose_calendar_notes_sign_out() {
         ],
     )
     .await;
-    assert_eq!(call(&t, "SyncNotes", vec![]).await, json!(0));
-    let stored = call(&t, "ReadNote", vec![vault_id.into(), note["id"].clone()]).await;
-    assert_eq!(stored["status"], json!("synced"), "{stored}");
+    // 刚登录时设置、模板的同步也在写网盘, 笔记的条件写入可能撞上 state 变化而留到下一轮
+    // (调度器稍后自己会再试): 一直同步到上传完, 期间不能出现问题。
+    let note_id = note["id"].clone();
+    eventually("note synced", async || {
+        assert_eq!(call(&t, "SyncNotes", vec![]).await, json!(0));
+        let stored = call(
+            &t,
+            "ReadNote",
+            vec![vault_id.clone().into(), note_id.clone()],
+        )
+        .await;
+        stored["status"] == json!("synced")
+    })
+    .await;
 
     // 退出: 会话停掉, 凭据删掉, 界面回到登录页。
     call(&t, "SignOut", vec![]).await;

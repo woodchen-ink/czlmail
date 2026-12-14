@@ -51,22 +51,18 @@ impl Service {
         let Some(r) = r.filter(|_| !account.is_empty()) else {
             return Err(NoteError::Unavailable);
         };
-        let snap = r.snapshot(account).await?;
-        let found = snap.nodes.iter().find(|n| {
-            !root_id.is_empty() && n.id == root_id
-                || root_id.is_empty() && n.parent_id.is_empty() && n.name == "Notes"
-        });
-        let root = match found {
-            Some(n) => n.clone(),
-            None if root_id.is_empty() => {
-                let folder = Node {
-                    name: "Notes".into(),
-                    directory: true,
-                    ..Node::default()
-                };
-                r.set(account, &snap.state, "", folder).await?
+        // 快照前后核对 state、新建 Notes 带 ifInState, 都以整个网盘的版本号为准: 读与写之间账号里别的文件变了
+        // (刚登录时设置、模板的同步正在写网盘) 也会撞上。这不是冲突, 稍等重读再试几次 (同笔记的上传)。
+        let mut attempt: u32 = 0;
+        let root = loop {
+            match self.find_or_create_root(r.as_ref(), account, root_id).await {
+                Err(NoteError::StateChanged) if attempt < 3 => {
+                    attempt += 1;
+                    tokio::time::sleep(std::time::Duration::from_millis(100 * u64::from(attempt)))
+                        .await;
+                }
+                other => break other?,
             }
-            None => Node::default(),
         };
         if root.id.is_empty()
             || !root.directory
@@ -96,6 +92,32 @@ impl Service {
         g.vaults.insert(v.id.clone(), v.clone());
         g.notify();
         Ok(v)
+    }
+
+    /// 找到笔记库的根目录; `root_id` 为空时没有就在网盘根下新建 `Notes`。找不到指定的目录时返回空节点。
+    async fn find_or_create_root(
+        &self,
+        r: &dyn super::Remote,
+        account: &str,
+        root_id: &str,
+    ) -> NoteResult<Node> {
+        let snap = r.snapshot(account).await?;
+        let found = snap.nodes.iter().find(|n| {
+            !root_id.is_empty() && n.id == root_id
+                || root_id.is_empty() && n.parent_id.is_empty() && n.name == "Notes"
+        });
+        match found {
+            Some(n) => Ok(n.clone()),
+            None if root_id.is_empty() => {
+                let folder = Node {
+                    name: "Notes".into(),
+                    directory: true,
+                    ..Node::default()
+                };
+                r.set(account, &snap.state, "", folder).await
+            }
+            None => Ok(Node::default()),
+        }
     }
 
     /// 一个库里排好序的元数据, 或按字面子串的搜索结果。
