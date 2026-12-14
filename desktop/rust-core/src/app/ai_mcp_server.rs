@@ -49,7 +49,7 @@ pub(crate) struct McpTool {
 /// `addCalendarTools` / `addContactFileTools` / `addNoteTools` (`mcp_tools_*.go`) 移植后在这里逐个调用,
 /// 每个往 `tools` 里加自己的 [`McpTool`]。新增或改名工具后同步更新 AI 助手页的工具清单。
 pub(crate) fn register_tools(tools: &mut Vec<McpTool>) {
-    let _ = tools;
+    super::mcp_tools::register(tools);
 }
 
 /// 端点背后的 MCP 服务: 每个会话一个, 共享同一份工具表。
