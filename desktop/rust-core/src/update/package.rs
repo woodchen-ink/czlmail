@@ -1,14 +1,15 @@
 //! 与安装包形态有关的全部假设: CI 产物的文件名、安装程序的参数、macOS 的更新包格式。
 //!
-//! 现在的安装包由 Wails 的 NSIS 脚本生成。安装器换成 Tauri 时只改这里 (以及 CI 的产物命名):
-//! - Windows: 文件名 `czlmail-<架构>-installer.exe`, 以 `/S` 静默运行; NSIS 脚本在安装与卸载前
-//!   `taskkill` 结束托盘里的旧进程 (不能带 `/T`: 更新器是安装器的父进程), 静默安装完成后
-//!   `.onInstSuccess` 重新打开程序。Tauri 的 NSIS 安装包同样认 `/S`, 但「装完重新打开」与
-//!   「结束旧进程」要在新的安装脚本 (hooks) 里重新做, 否则静默更新后程序不会回来;
-//!   改用 MSI 则参数完全不同 (`msiexec /i <包> /qn`)。
-//! - macOS: 在线更新下载 `czlmail-darwin-universal.zip` (里面是签名并钉过公证票据的 .app),
-//!   解压后原地替换正在运行的 .app; DMG 只给首次安装的用户下载。Tauri 打的 .app 结构相同,
-//!   只要 CI 继续产出同名 zip 就不用改。
+//! 安装包由 Tauri 打出, `build.ps1` 与 `.github/workflows/release.yml` 把它们改成下面的名字。形态与
+//! Wails 版相同, 旧版 (Go) 的更新器也按这些约定安装新版; 改动任何一条都会让旧版用户升级不上来:
+//! - Windows: 文件名 `czlmail-<架构>-installer.exe` (架构沿用 Go 的写法 amd64 / arm64), 以 `/S` 静默运行,
+//!   不带别的参数。自定义的 NSIS 模板 (`src-tauri/windows/installer.nsi`) 在安装与卸载前按完整路径结束
+//!   正在运行的 czlmail.exe (不结束进程树: 更新器是安装器的父进程), 静默安装成功后 `.onInstSuccess`
+//!   重新打开程序 —— 上游模板要另带 `/R` 才打开, 这里不能依赖它。
+//!   改用 MSI 则参数完全不同 (`msiexec /i <包> /qn`), 不要换。
+//! - macOS: 在线更新下载 `czlmail-darwin-universal.zip` (里面是签名并钉过公证票据的 `czlmail.app`:
+//!   CI 把 Tauri 打出的 `CZL Mail.app` 改回 Wails 版的包名), 解压后原地替换正在运行的 .app;
+//!   DMG 只给首次安装的用户下载。
 //! - Android: 一个 APK 内含 arm64 与 x86_64 两套内核, 系统按设备取用; 安装由宿主交给系统安装器。
 
 use std::path::Path;

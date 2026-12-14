@@ -3,6 +3,7 @@
   "productName": "CZL Mail",
   "identifier": "net.czl.mail",
   "version": "0.0.0",
+  "mainBinaryName": "czlmail",
   "build": {
     "frontendDist": "../frontend/out"
   },
@@ -29,7 +30,31 @@
     }
   },
   "bundle": {
-    "active": false,
-    "icon": ["../build/appicon.png", "../build/windows/icon.ico"]
+    "active": true,
+    "targets": ["nsis", "app"],
+    "publisher": "CZL",
+    "copyright": "Copyright © 2026 CZL",
+    "category": "Productivity",
+    "shortDescription": "JMAP desktop mail client",
+    "icon": ["../build/appicon.png", "../build/windows/icon.ico"],
+    "windows": {
+      "webviewInstallMode": {
+        "type": "embedBootstrapper",
+        "silent": true
+      },
+      "nsis": {
+        "template": "windows/installer.nsi",
+        "installMode": "currentUser",
+        "installerIcon": "../build/windows/icon.ico",
+        "languages": ["English", "SimpChinese"],
+        "displayLanguageSelector": false,
+        "compression": "lzma"
+      }
+    },
+    "macOS": {
+      "minimumSystemVersion": "10.15",
+      "hardenedRuntime": true,
+      "entitlements": "entitlements.plist"
+    }
   }
 }

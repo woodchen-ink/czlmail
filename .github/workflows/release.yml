@@ -1,5 +1,13 @@
 # 打 v* tag 时构建 Windows 安装包、macOS 应用(DMG) 与 Android APK, 生成 SHA256SUMS 并发布 GitHub Release。
 # 桌面端与 Android 的在线更新读取这里发布的 Release, 并用 SHA256SUMS 校验下载的安装包。
+#
+# 资产名是与已安装客户端的约定, 旧版 (Go) 的更新器也按它们找包, 不能改:
+#   czlmail-amd64-installer.exe   Windows NSIS 安装包, 更新器以 /S 静默运行
+#   czlmail-darwin-universal.zip  macOS 在线更新用 (钉过公证票据的 czlmail.app)
+#   czlmail-darwin-universal.dmg  macOS 首次安装
+#   czlmail-android.apk           Android
+#   SHA256SUMS                    没有它或哈希不符, 客户端一律拒装
+# 见 desktop/rust-core/src/update/package.rs。
 name: release
 
 on:
@@ -8,27 +16,28 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "版本号 (如 v0.1.0), 仅构建不发布"
+        description: "版本号 (如 v2026.12.0), 仅构建不发布"
         required: true
 
 permissions:
   contents: write
 
 env:
-  WAILS_VERSION: v2.17.1
+  # 与 desktop/src-tauri/windows/installer.nsi 所依据的上游模板同版本, 也与 build.ps1 一致; 升级时一起改。
+  TAURI_CLI_VERSION: 2.13.1
 
 jobs:
-  notes-regression:
+  checks:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      # 工具链版本取自 desktop/rust-toolchain.toml, 首次调用 cargo 时由 rustup 安装。
+      - uses: Swatinem/rust-cache@v2
         with:
-          go-version-file: desktop/go.mod
-          cache-dependency-path: desktop/go.sum
-      - name: Test notes persistence and directory moves
+          workspaces: desktop
+      - name: Test core
         working-directory: desktop
-        run: go test ./internal/notes
+        run: cargo test -p czlmail-core --locked
       - uses: pnpm/action-setup@v4
         with:
           package_json_file: desktop/frontend/package.json
@@ -46,23 +55,12 @@ jobs:
       - name: Lint notes changes
         working-directory: desktop/frontend
         run: pnpm exec eslint components/notes lib/notes components/settings/notes-section.tsx
-      # Generated Wails bindings are absent on a clean checkout. Platform builds generate
-      # them before Next.js performs its type check; do not run bare tsc in this job.
 
   windows:
-    needs: notes-regression
+    needs: checks
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: desktop/go.mod
-          cache-dependency-path: desktop/go.sum
-
-      - name: Test MCP bridge
-        working-directory: desktop
-        run: go test ./internal/mcpbridge
 
       - uses: pnpm/action-setup@v4
         with:
@@ -74,38 +72,32 @@ jobs:
           cache: pnpm
           cache-dependency-path: desktop/frontend/pnpm-lock.yaml
 
-      - name: Install Wails CLI and NSIS
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          go install github.com/wailsapp/wails/v2/cmd/wails@${{ env.WAILS_VERSION }}
-          if ($LASTEXITCODE -ne 0) { throw 'Wails CLI installation failed' }
-          if (-not (Get-Command makensis -ErrorAction SilentlyContinue)) {
-            choco install nsis -y --no-progress
-            # choco 源不可用 (如 503) 时可能装了 0 个包却返回 0: 按 makensis.exe 是否存在判断, 不看退出码。
-            $nsisDirs = @("${env:ProgramFiles(x86)}\NSIS", "$env:ProgramFiles\NSIS")
-            if (-not ($nsisDirs | Where-Object { Test-Path (Join-Path $_ 'makensis.exe') })) {
-              # Fixed upstream installer and checksum from microsoft/winget-pkgs NSIS.NSIS 3.13.
-              $installer = Join-Path $env:RUNNER_TEMP 'nsis-3.13-setup.exe'
-              curl.exe --fail --location --retry 3 --output $installer 'https://sourceforge.net/projects/nsis/files/NSIS%203/3.13/nsis-3.13-setup.exe/download'
-              if ($LASTEXITCODE -ne 0) { throw 'NSIS download failed' }
-              if ((Get-FileHash $installer -Algorithm SHA256).Hash -ne 'DB9A1038BBC0E53FEF24F423FD609979BD578E942F1BE1198DB186D1C42652A3') { throw 'NSIS checksum mismatch' }
-              $process = Start-Process $installer -ArgumentList '/S' -Wait -PassThru
-              if ($process.ExitCode -ne 0) { throw 'NSIS installation failed' }
-            }
-            $paths = @("${env:ProgramFiles(x86)}\NSIS", "$env:ProgramFiles\NSIS")
-            foreach ($path in $paths) {
-              if (Test-Path (Join-Path $path 'makensis.exe')) {
-                $env:PATH = "$path;$env:PATH"
-                $path | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-              }
-            }
-          }
-          if (-not (Get-Command makensis -ErrorAction SilentlyContinue)) { throw 'NSIS compiler unavailable' }
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
 
+      # 前端静态导出 + tauri build (NSIS 由 Tauri CLI 自己下载) + 按发版约定改名, 产物在 desktop/build/bin。
       - name: Build
         shell: pwsh
         run: ./build.ps1 ${{ github.event.inputs.version || github.ref_name }}
+
+      # 核对安装器脚本里与旧版更新器的约定还在 (自定义模板被上游合并冲掉时在这里失败, 而不是发出去才发现)。
+      - name: Check installer contract
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $nsi = Get-Content desktop/target/release/nsis/x64/installer.nsi -Raw
+          foreach ($needle in @(
+              'StrCpy $INSTDIR "$LOCALAPPDATA\CZL\${PRODUCTNAME}"',
+              '!insertmacro CzlStopRunning',
+              'Exec ''"$INSTDIR\${MAINBINARYNAME}.exe"''',
+              'ExecWait ''"$INSTDIR\${MAINBINARYNAME}.exe" purge''',
+              '!define MAINBINARYNAME "czlmail"',
+              '!define INSTALLMODE "currentUser"')) {
+            if (-not $nsi.Contains($needle)) { throw "installer.nsi 缺少: $needle" }
+          }
+          $code = ($nsi -split "`r?`n") | Where-Object { $_ -notmatch '^\s*;' }
+          if ($code -match 'taskkill') { throw 'installer.nsi 不能按进程名 taskkill (更新器是安装器的父进程, 也会误杀别的实例)' }
 
       - uses: actions/upload-artifact@v4
         with:
@@ -113,7 +105,7 @@ jobs:
           path: desktop/build/bin/czlmail-amd64-installer.exe
           if-no-files-found: error
 
-      # Android 用同一份界面: 静态导出依赖 Wails 生成的绑定 (wailsjs), 这里已经生成好, 直接交给 android 任务。
+      # Android 用同一份界面静态导出, 直接交给 android 任务。
       - uses: actions/upload-artifact@v4
         with:
           name: frontend-out
@@ -121,19 +113,10 @@ jobs:
           if-no-files-found: error
 
   macos:
-    needs: notes-regression
+    needs: checks
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
-
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: desktop/go.mod
-          cache-dependency-path: desktop/go.sum
-
-      - name: Test MCP bridge
-        working-directory: desktop
-        run: go test ./internal/mcpbridge
 
       - uses: pnpm/action-setup@v4
         with:
@@ -145,20 +128,39 @@ jobs:
           cache: pnpm
           cache-dependency-path: desktop/frontend/pnpm-lock.yaml
 
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+
+      - name: Build frontend
+        working-directory: desktop/frontend
+        run: pnpm install --frozen-lockfile && pnpm build
+
+      # universal = arm64 + x86_64 两份 lipo 合并。不让 Tauri 签名: 下一步先把包名改回 czlmail.app 再签。
+      # tauri.conf.json 的 version (Info.plist 的 CFBundleShortVersionString) 只能是纯数字 x.y.z,
+      # 完整的 tag 经 CZLMAIL_VERSION 编进程序。
       - name: Build
-        working-directory: desktop
+        working-directory: desktop/src-tauri
         env:
           VERSION: ${{ github.event.inputs.version || github.ref_name }}
         run: |
-          go install github.com/wailsapp/wails/v2/cmd/wails@${{ env.WAILS_VERSION }}
-          PRODUCT_VERSION="${VERSION#v}"; PRODUCT_VERSION="${PRODUCT_VERSION%%-*}"
-          sed -i '' -E "s/\"productVersion\": *\"[^\"]*\"/\"productVersion\": \"${PRODUCT_VERSION}\"/" wails.json
-          "$(go env GOPATH)/bin/wails" build -platform darwin/universal -ldflags "-X main.version=${VERSION}"
+          set -euo pipefail
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          PRODUCT_VERSION="${VERSION#v}"; PRODUCT_VERSION="${PRODUCT_VERSION%%-*}"; PRODUCT_VERSION="${PRODUCT_VERSION%%+*}"
+          CZLMAIL_VERSION="$VERSION" npx --yes "@tauri-apps/cli@${TAURI_CLI_VERSION}" build --ci \
+            --target universal-apple-darwin --bundles app --no-sign \
+            --config "{\"version\":\"${PRODUCT_VERSION}\"}"
+          # Tauri 按产品名出 "CZL Mail.app"; Wails 版的包名是 czlmail.app (首次安装的 DMG 拖进去要覆盖旧版,
+          # 开机自启的 LaunchAgent 也指向它), 这里改回去。bundle id net.czl.mail 不变, WKWebView 数据随之延续。
+          mkdir -p ../build/bin
+          rm -rf ../build/bin/czlmail.app
+          ditto "../target/universal-apple-darwin/release/bundle/macos/CZL Mail.app" ../build/bin/czlmail.app
+          lipo -archs ../build/bin/czlmail.app/Contents/MacOS/czlmail
 
       # 有 Developer ID 证书与公证 Key (仓库 secrets CZL_MACOS_* / CZL_APPLE_*) 时: hardened runtime 由内向外签名 .app,
       # 打 DMG 并签名, 提交公证后把票据钉到 DMG 与 .app 上, 再用公证过的 .app 打在线更新用的 zip。
-      # secrets 不全(fork 仓库等)时退回 ad-hoc 签名: Apple Silicon 不运行无签名代码, lipo 合并与写入 Info.plist
-      # 会让链接器给的签名失效; 这样的包首次打开要右键放行。
+      # secrets 不全(fork 仓库等)时退回 ad-hoc 签名: Apple Silicon 不运行无签名代码, lipo 合并会让链接器给的签名失效;
+      # 这样的包首次打开要右键放行。
       # DMG 给首次安装(拖进「应用程序」), zip 给在线更新(解压后原地替换 .app)。
       - name: Package
         working-directory: desktop/build/bin
@@ -171,10 +173,14 @@ jobs:
           TEAM_ID: ${{ secrets.CZL_APPLE_TEAM_ID }}
         run: |
           set -euo pipefail
-          app=$(ls -d *.app | head -n1)
+          app=czlmail.app
           dmg=czlmail-darwin-universal.dmg
           zip=czlmail-darwin-universal.zip
           plutil -lint "$app/Contents/Info.plist"
+          # 协议与文件类型声明来自 src-tauri/Info.plist, 并入失败时这里就会发现。
+          [ "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")" = "net.czl.mail" ]
+          plutil -extract CFBundleURLTypes xml1 -o - "$app/Contents/Info.plist" | grep -q '<string>mailto</string>'
+          plutil -extract CFBundleDocumentTypes xml1 -o - "$app/Contents/Info.plist" | grep -q '<string>eml</string>'
 
           make_dmg() {
             rm -rf dmg && mkdir dmg && ditto "$app" "dmg/$app" && ln -s /Applications dmg/Applications
@@ -207,7 +213,7 @@ jobs:
           [ -n "$identity" ] || { echo "::error::钥匙串里没有 Team $TEAM_ID 的 Developer ID Application 证书"; exit 1; }
 
           # 由内向外: 先签包内其他 Mach-O(目前没有, 以后加 helper / dylib 时自动覆盖), 最后签 .app 本身。
-          entitlements="$GITHUB_WORKSPACE/desktop/build/darwin/entitlements.plist"
+          entitlements="$GITHUB_WORKSPACE/desktop/src-tauri/entitlements.plist"
           main_exe="$app/Contents/MacOS/$(plutil -extract CFBundleExecutable raw "$app/Contents/Info.plist")"
           sign() { codesign --force --options runtime --timestamp --entitlements "$entitlements" --sign "$identity" "$@"; }
           find "$app/Contents" -type f ! -path "$main_exe" -print0 | while IFS= read -r -d '' f; do
@@ -260,11 +266,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: desktop/go.mod
-          cache-dependency-path: desktop/go.sum
-
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -276,16 +277,34 @@ jobs:
           cache: npm
           cache-dependency-path: android/package-lock.json
 
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+
       - uses: actions/download-artifact@v4
         with:
           name: frontend-out
           path: desktop/frontend/out
 
-      - name: Build Go core
+      # TODO(rust-mobile): 接入点。Go 删掉后 Android 内核由 desktop/rust-mobile 提供 (另有任务在做)。
+      # 约定沿用原来的 android/scripts/build-core.sh: 读 VERSION (完整 tag) 与 ANDROID_NDK_HOME,
+      # 把内核编成 native/app/src/main/jniLibs/<abi>/libczlcore.so (arm64-v8a 与 x86_64, 16KB 页对齐)。
+      # 该脚本改成编 Rust 之前这一步直接失败: 三端共用一个版本号, 缺了 APK 的 Release 会让已装的
+      # Android 用户看到新版本却装不上, 宁可整个发版停下。
+      - name: Build core
         working-directory: android
         env:
           VERSION: ${{ github.event.inputs.version || github.ref_name }}
-        run: ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME" bash scripts/build-core.sh
+        run: |
+          set -euo pipefail
+          if [ ! -f ../desktop/rust-mobile/Cargo.toml ]; then
+            echo "::error::Android 内核 (desktop/rust-mobile) 尚未接入, 见本步骤上方的说明"; exit 1
+          fi
+          (cd ../desktop && rustup target add aarch64-linux-android x86_64-linux-android)
+          ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME" bash scripts/build-core.sh
+          for abi in arm64-v8a x86_64; do
+            test -s "native/app/src/main/jniLibs/$abi/libczlcore.so" || { echo "::error::缺少 $abi 的 libczlcore.so"; exit 1; }
+          done
 
       # 签名密钥只在 secrets 里 (base64 的 .jks)。发版必须签名: 未签名或换了密钥的 APK 无法覆盖安装已有版本。
       - name: Build signed APK
@@ -323,7 +342,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      # 版本说明写在带注释的 tag 里(git tag -a vX.Y.Z -F notes.md), 这里取出作为 Release 正文,
+      # 版本说明写在带注释的 tag 里(git tag -a --cleanup=verbatim vX.Y.Z -F notes.md), 这里取出作为 Release 正文,
       # 桌面端「发现新版本」里展示的也是它。
       # 误打了轻量 tag 时退回到上个版本以来的提交说明, 不让 Release 只剩一行 Full Changelog。
       - name: Release notes from tag message
@@ -347,9 +366,15 @@ jobs:
           pattern: release-*
           merge-multiple: true
 
+      # 格式同 sha256sum (哈希 + 两个空格 + 文件名), 客户端按文件名逐行找。缺任何一个资产都不发。
       - name: Checksums
         working-directory: dist
-        run: sha256sum czlmail-* > SHA256SUMS && cat SHA256SUMS
+        run: |
+          set -euo pipefail
+          for f in czlmail-amd64-installer.exe czlmail-darwin-universal.zip czlmail-darwin-universal.dmg czlmail-android.apk; do
+            test -s "$f" || { echo "::error::缺少发版资产 $f"; exit 1; }
+          done
+          sha256sum czlmail-* > SHA256SUMS && cat SHA256SUMS
 
       - uses: softprops/action-gh-release@v2
         with:
