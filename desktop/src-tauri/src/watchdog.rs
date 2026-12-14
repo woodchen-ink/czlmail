@@ -116,8 +116,18 @@ mod tests {
         (dog, reloads)
     }
 
+    /// 给看门狗足够的时间 (不该重载的情形: 等过了期限仍没有重载)。
     fn wait() {
         std::thread::sleep(Duration::from_millis(150));
+    }
+
+    /// 等到重载了 `n` 次; 慢机器上计时线程可能晚醒, 不按固定时长判断。
+    fn wait_reloads(reloads: &AtomicU32, n: u32) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(60);
+        while reloads.load(Ordering::SeqCst) < n {
+            assert!(std::time::Instant::now() < deadline, "never reloaded");
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 
     #[test]
@@ -150,7 +160,7 @@ mod tests {
     fn navigated_to_an_error_page() {
         let (dog, reloads) = watchdog();
         dog.navigated();
-        wait();
+        wait_reloads(&reloads, 1);
         assert_eq!(reloads.load(Ordering::SeqCst), 1);
         // 一分钟内再跳走不再重载。
         dog.navigated();

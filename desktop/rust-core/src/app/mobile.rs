@@ -235,14 +235,11 @@ mod tests {
     }
 
     async fn wait_for(native: &FakeNative, kind: &str) -> Vec<Value> {
-        for _ in 0..400 {
-            let got = native.requests(kind);
-            if !got.is_empty() {
-                return got;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        panic!("no {kind} request");
+        crate::wait::until(&format!("{kind} request"), || {
+            !native.requests(kind).is_empty()
+        })
+        .await;
+        native.requests(kind)
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -312,13 +309,10 @@ mod tests {
         let first = wait_for(&native, "scheduleReminders").await;
         assert_eq!(first[0], json!({"items": []}));
         t.app.resume();
-        for _ in 0..400 {
-            if native.requests("scheduleReminders").len() >= 2 {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        panic!("resume did not re-register reminders");
+        crate::wait::until("resume to re-register reminders", || {
+            native.requests("scheduleReminders").len() >= 2
+        })
+        .await;
     }
 
     #[tokio::test(flavor = "multi_thread")]

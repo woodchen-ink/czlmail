@@ -43,6 +43,8 @@ pub mod syncseal;
 pub mod tray_badge;
 pub mod update;
 pub mod upstream;
+#[cfg(test)]
+mod wait;
 pub mod window_state;
 
 pub use app::{App, AppOptions, NativeHost};

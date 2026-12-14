@@ -2,8 +2,6 @@
 //! 登录 → 引导同步 → 读信 → 标已读 → 存草稿 / 发信 → 日程 → 笔记 → 退出。各领域之间的接线
 //! (会话连上后笔记挂上远端、正文预取、网盘同步文件、提醒) 都走正式路径, 不挂任何假会话。
 
-use std::time::Duration;
-
 use serde_json::{Value, json};
 
 use super::testing::TestApp;
@@ -28,14 +26,8 @@ async fn call(t: &TestApp, method: &str, args: Vec<Value>) -> Value {
     }
 }
 
-async fn eventually(what: &str, mut ok: impl AsyncFnMut() -> bool) {
-    for _ in 0..200 {
-        if ok().await {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    panic!("timed out waiting for {what}");
+async fn eventually(what: &str, ok: impl AsyncFnMut() -> bool) {
+    crate::wait::until_async(what, ok).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

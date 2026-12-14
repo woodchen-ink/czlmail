@@ -329,14 +329,7 @@ mod tests {
             tokio::spawn(async move { post_api(&c).await })
         };
         // 等第一个请求占上名额。
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
-        while c.limiter_counts().0 != 1 {
-            assert!(
-                tokio::time::Instant::now() < deadline,
-                "first request never started"
-            );
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+        crate::wait::until("first request to start", || c.limiter_counts().0 == 1).await;
 
         let up = c
             .upload("a", "text/plain", Bytes::from_static(b"x"), Some(1))

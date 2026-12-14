@@ -1272,7 +1272,7 @@ mod tests {
         let mut w2 = t.app.push.wake.subscribe();
         t.app.wake_push();
         for w in [&mut w1, &mut w2] {
-            tokio::time::timeout(Duration::from_secs(1), w.changed())
+            tokio::time::timeout(crate::wait::PATIENCE, w.changed())
                 .await
                 .unwrap()
                 .unwrap();

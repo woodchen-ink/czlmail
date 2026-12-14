@@ -1337,14 +1337,8 @@ mod tests {
         }
     }
 
-    async fn wait_for(what: &str, mut ok: impl FnMut() -> bool) {
-        for _ in 0..100 {
-            if ok() {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-        panic!("timed out waiting for {what}");
+    async fn wait_for(what: &str, ok: impl FnMut() -> bool) {
+        crate::wait::until(what, ok).await;
     }
 
     // 两台设备: A 有附加登录并开启同步; B 只登录主账号, 输入同步口令后附加登录自动加上并去连接;

@@ -114,6 +114,8 @@ pub(crate) struct DriveSync {
     mu: tokio::sync::Mutex<()>,
     /// 已排上、还没开始的后台合并; 开始前又有改动的不再另排一次。
     pending: Mutex<HashSet<DriveFile>>,
+    /// 排上或正在跑的后台合并数; 测试据此等后台合并做完, 不按时间猜。
+    in_flight: Arc<std::sync::atomic::AtomicUsize>,
     /// 附加登录同步要用的会话能力, 由接会话的一方挂上。
     connector: RwLock<Option<Arc<dyn SignInConnector>>>,
 }
@@ -130,6 +132,7 @@ impl DriveSync {
             app,
             mu: tokio::sync::Mutex::new(()),
             pending: Mutex::new(HashSet::new()),
+            in_flight: Arc::default(),
             connector: RwLock::new(None),
         }
     }
@@ -167,7 +170,9 @@ impl DriveSync {
         if !lock(&self.pending).insert(file) {
             return;
         }
+        let in_flight = InFlight::start(&self.in_flight);
         rt.spawn(async move {
+            let _in_flight = in_flight;
             tokio::time::sleep(DEBOUNCE).await;
             // 开始前取下标记: 合并进行中又有改动的, 再排一次。
             lock(&app.hooks.drive.pending).remove(&file);
@@ -179,6 +184,37 @@ impl DriveSync {
                 Err(err) => tracing::warn!(?file, %err, "drive sync"),
             }
         });
+    }
+}
+
+/// 一次排上的后台合并, 做完 (含任务被中止) 时计数减一。
+struct InFlight(Arc<std::sync::atomic::AtomicUsize>);
+
+impl InFlight {
+    fn start(count: &Arc<std::sync::atomic::AtomicUsize>) -> Self {
+        count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Self(Arc::clone(count))
+    }
+}
+
+impl Drop for InFlight {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+#[cfg(test)]
+impl DriveSync {
+    /// 等排上的后台合并全部做完 (测试用; 慢机器上不按固定时间猜)。
+    pub(crate) async fn settled(&self) {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while self.in_flight.load(std::sync::atomic::Ordering::SeqCst) > 0 {
+            assert!(
+                Instant::now() < deadline,
+                "background drive sync never finished"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
     }
 }
 

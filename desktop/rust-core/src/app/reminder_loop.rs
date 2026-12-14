@@ -867,12 +867,7 @@ mod tests {
         );
         let r = t.app.start_reminders(notifier.clone(), None);
         // 启动时立即查一次。
-        for _ in 0..50 {
-            if lock(&notifier.0).len() >= 2 {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
+        crate::wait::until("reminders at start", || lock(&notifier.0).len() >= 2).await;
         r.check(now.timestamp()).await;
         let got = lock(&notifier.0).clone();
         let actions: Vec<&str> = got.iter().map(|n| n.action_id.as_str()).collect();

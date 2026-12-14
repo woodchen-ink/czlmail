@@ -583,7 +583,6 @@ fn random_id() -> AppResult<String> {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Instant;
 
     use axum::{Router, http::header, response::IntoResponse, routing::post};
     use serde_json::json;
@@ -815,21 +814,22 @@ mod tests {
         assert_eq!(chunks.last().unwrap()["error"], "context canceled");
     }
 
+    /// 等这个任务的结束块。全量并行跑时 (密钥库读写、建连接都在排队) 一个流式请求可能要好几秒,
+    /// 上限放宽到 [`crate::wait::PATIENCE`], 正常情况照样立即返回。
     async fn wait_done(t: &TestApp, id: &str) -> Vec<Value> {
-        let start = Instant::now();
-        loop {
-            let chunks = t.events.payloads(EVENT_AI_STREAM);
-            let mine: Vec<Value> = chunks
+        let mine = || -> Vec<Value> {
+            t.events
+                .payloads(EVENT_AI_STREAM)
                 .into_iter()
                 .filter_map(|mut args| args.pop())
                 .filter(|c| c["id"] == id)
-                .collect();
-            if mine.last().is_some_and(|c| c["done"] == true) {
-                return mine;
-            }
-            assert!(start.elapsed() < Duration::from_secs(10), "no done chunk");
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
+                .collect()
+        };
+        crate::wait::until("AI done chunk", || {
+            mine().last().is_some_and(|c| c["done"] == true)
+        })
+        .await;
+        mine()
     }
 
     #[tokio::test]

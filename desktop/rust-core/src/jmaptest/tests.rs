@@ -152,16 +152,11 @@ async fn syncer_against_mock() {
         .event_source(&EventSourceOptions::default())
         .await
         .unwrap();
-    for _ in 0..100 {
-        if srv.stream_count(Some(&u)) > 0 {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+    crate::wait::until("push stream", || srv.stream_count(Some(&u)) > 0).await;
     assert_eq!(srv.stream_count(Some(&u)), 1);
     let mut initial = Vec::new();
     for _ in 0..2 {
-        match tokio::time::timeout(Duration::from_secs(5), es.next()).await {
+        match tokio::time::timeout(crate::wait::PATIENCE, es.next()).await {
             Ok(Ok(Some(PushEvent::State(c)))) => initial.extend(c.changed.into_keys()),
             other => panic!("initial state: {other:?}"),
         }
@@ -172,7 +167,7 @@ async fn syncer_against_mock() {
         subject: "pushed".into(),
         ..Email::default()
     });
-    match tokio::time::timeout(Duration::from_secs(5), es.next()).await {
+    match tokio::time::timeout(crate::wait::PATIENCE, es.next()).await {
         Ok(Ok(Some(PushEvent::State(c)))) => {
             assert!(
                 c.changed["a"].contains_key("Email"),
@@ -190,7 +185,7 @@ async fn syncer_against_mock() {
         Err(JmapError::Http { status: 401, .. })
     ));
     assert!(matches!(
-        tokio::time::timeout(Duration::from_secs(5), es.next()).await,
+        tokio::time::timeout(crate::wait::PATIENCE, es.next()).await,
         Ok(Ok(None))
     ));
     assert_eq!(srv.stream_count(Some(&u)), 0);

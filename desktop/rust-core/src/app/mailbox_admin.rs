@@ -217,7 +217,6 @@ async fn run_pull(app: &App, s: &Syncer, account: String, mailbox: String) {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
 
     use serde_json::json;
 
@@ -315,13 +314,11 @@ mod tests {
                 .await,
             Ok(json!(null))
         );
-        for _ in 0..100 {
+        crate::wait::until("pull to finish", || {
             let idle = m.t.app.mail.pulls.lock().unwrap().is_empty();
-            if idle && m.t.events.names().iter().any(|n| n == "mail:changed") {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
+            idle && m.t.events.names().iter().any(|n| n == "mail:changed")
+        })
+        .await;
         let names = m.t.events.names();
         assert!(
             names.contains(&"mail:pull-progress".to_owned()),

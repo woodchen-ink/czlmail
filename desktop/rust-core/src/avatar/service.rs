@@ -577,14 +577,12 @@ mod tests {
             })
             .unwrap();
 
-        let start = Instant::now();
-        let img = svc.lookup("g:old").await;
+        // 上游一直卡着 (等 release), 查询要是等它就永远回不来。
+        let img = tokio::time::timeout(crate::wait::PATIENCE, svc.lookup("g:old"))
+            .await
+            .expect("lookup waited for the upstream");
         assert!(img.is_some_and(|i| !i.missing), "stale image not served");
-        assert!(
-            start.elapsed() < Duration::from_secs(1),
-            "lookup waited for the upstream"
-        );
-        let key = tokio::time::timeout(Duration::from_secs(2), fetched.recv())
+        let key = tokio::time::timeout(crate::wait::PATIENCE, fetched.recv())
             .await
             .expect("no background refresh");
         assert_eq!(key.as_deref(), Some("g:old"));
@@ -616,8 +614,9 @@ mod tests {
                 Some(png())
             }
         });
+        // 低优先级的候选一直卡着, 等它就永远回不来。
         let hit = tokio::time::timeout(
-            Duration::from_secs(2),
+            crate::wait::PATIENCE,
             svc.first_hit(vec!["g:a".to_owned(), "f:b".to_owned()]),
         )
         .await
