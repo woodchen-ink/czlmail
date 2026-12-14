@@ -1053,6 +1053,8 @@ version = "0.0.0"
 dependencies = [
  "core-foundation",
  "core-foundation-sys",
+ "security-framework",
+ "security-framework-sys",
  "windows 0.101.0",
 ]
 
