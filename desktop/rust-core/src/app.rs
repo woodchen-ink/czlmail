@@ -35,12 +35,23 @@
 mod account_looks;
 mod account_order;
 mod args;
+mod calendar;
+mod calendar_import;
+mod calendar_invite;
+mod calendar_support;
+mod calendar_write;
+mod contacts;
+mod contacts_form;
+mod contacts_patch;
 mod eml;
+mod files;
+mod files_local;
 mod filters;
 pub mod hooks;
 mod mail_local;
 mod message_tags;
 mod pim_local;
+mod reminder_loop;
 mod reminders;
 mod search_scope;
 mod session;
@@ -49,12 +60,15 @@ mod signature_library;
 mod smart_folders;
 mod state;
 mod system;
+mod tasks;
 mod templates;
 mod trust;
 mod unified;
 mod unread;
 mod unread_folders;
 
+#[cfg(test)]
+mod calendar_tests;
 #[cfg(test)]
 mod coverage;
 #[cfg(test)]
@@ -170,6 +184,9 @@ impl App {
         if let Some(result) = unified::dispatch(self, method, args).await {
             return Some(result);
         }
+        if let Some(result) = calendar::dispatch(self, method, args).await {
+            return Some(result);
+        }
         search_scope::dispatch(self, method, args).await
     }
 
@@ -241,6 +258,7 @@ fn local_method(name: &str) -> Option<LocalMethod> {
         .or_else(|| eml::method(name))
         .or_else(|| unread::method(name))
         .or_else(|| pim_local::method(name))
+        .or_else(|| calendar::method(name))
 }
 
 /// 已经接入的全部方法名 (测试列出 Go 方法的覆盖情况用)。
@@ -251,4 +269,5 @@ pub(crate) fn implemented(name: &str) -> bool {
         || mail_local::ASYNC_METHODS.contains(&name)
         || unified::ASYNC_METHODS.contains(&name)
         || search_scope::ASYNC_METHODS.contains(&name)
+        || calendar::ASYNC_METHODS.contains(&name)
 }
