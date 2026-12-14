@@ -15,11 +15,19 @@ fn ui_methods() -> Vec<&'static str> {
 #[test]
 fn ui_methods_dispatched() {
     let all = ui_methods();
-    assert!(all.len() >= 246, "App.d.ts lists only {} methods", all.len());
+    assert!(
+        all.len() >= 246,
+        "App.d.ts lists only {} methods",
+        all.len()
+    );
     let todo: Vec<&str> = all
         .iter()
         .copied()
         .filter(|m| !super::implemented(m))
         .collect();
-    assert!(todo.is_empty(), "not dispatched by the kernel: {}", todo.join(" "));
+    assert!(
+        todo.is_empty(),
+        "not dispatched by the kernel: {}",
+        todo.join(" ")
+    );
 }
