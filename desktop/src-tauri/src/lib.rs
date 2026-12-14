@@ -24,10 +24,15 @@ pub fn run() {
         ])
         .setup(|app| {
             let data_dir = czlmail_core::paths::data_dir()?;
-            let core = App::new(AppOptions {
+            let core = App::new(AppOptions::new(
                 data_dir,
-                version: VERSION.to_owned(),
-                events: Arc::new(bridge::WebviewEvents::new(app.handle().clone())),
+                VERSION.to_owned(),
+                Arc::new(bridge::WebviewEvents::new(app.handle().clone())),
+            ));
+            // 读配置、开缓存库放在窗口之外; 界面查会话状态时会等它就绪。要恢复的会话等接上同步器后再连。
+            let starting = Arc::clone(&core);
+            tauri::async_runtime::spawn_blocking(move || {
+                starting.startup();
             });
             app.manage(core);
             // 窗口在这里建而不写进配置: 绑定脚本要赶在页面脚本之前注入。
