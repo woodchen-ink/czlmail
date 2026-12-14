@@ -28,8 +28,7 @@ Thumbs.db
 .idea/
 .vscode/
 
-# Wails 生成物 (每次 build 重新生成)
-/desktop/frontend/wailsjs/
+# 本地构建产物 (build.ps1)
 /desktop/build/bin/
 
 # Wails 生成的依赖指纹

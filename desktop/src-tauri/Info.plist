@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Tauri 打包 .app 时把这份并入它生成的 Info.plist (bundle id、可执行文件名、版本号、图标、最低系统版本由 tauri.conf.json 给出)。
+  这里只放 Tauri 配置表达不了的: 协议与文件类型声明, 照搬 Wails 版的 build/darwin/Info.plist。
+  不要改用 tauri.conf.json 的 fileAssociations / deep link 插件: 那会连带 Windows 安装器改注册表抢默认。
+-->
+<plist version="1.0">
+    <dict>
+        <key>CFBundleDisplayName</key>
+        <string>CZL Mail</string>
+
+        <!-- 默认邮件应用: 系统「邮件 → 设置 → 默认电子邮件阅读程序」只列出声明了 mailto 的应用。
+             czlmail:// 是「复制邮件链接」, webcal 是日历订阅。 -->
+        <key>CFBundleURLTypes</key>
+        <array>
+            <dict>
+                <key>CFBundleURLName</key>
+                <string>Email Address URL</string>
+                <key>CFBundleURLSchemes</key>
+                <array>
+                    <string>mailto</string>
+                </array>
+                <key>CFBundleTypeRole</key>
+                <string>Editor</string>
+            </dict>
+            <dict>
+                <key>CFBundleURLName</key>
+                <string>Calendar Subscription URL</string>
+                <key>CFBundleURLSchemes</key>
+                <array>
+                    <string>webcal</string>
+                    <string>webcals</string>
+                </array>
+                <key>CFBundleTypeRole</key>
+                <string>Viewer</string>
+            </dict>
+            <dict>
+                <key>CFBundleURLName</key>
+                <string>CZL Mail Link</string>
+                <key>CFBundleURLSchemes</key>
+                <array>
+                    <string>czlmail</string>
+                </array>
+                <key>CFBundleTypeRole</key>
+                <string>Viewer</string>
+            </dict>
+        </array>
+
+        <!-- .ics / .eml 进「打开方式」列表; Alternate 表示不抢系统默认程序, 由用户在设置里指定。 -->
+        <key>CFBundleDocumentTypes</key>
+        <array>
+            <dict>
+                <key>CFBundleTypeName</key>
+                <string>iCalendar</string>
+                <key>CFBundleTypeRole</key>
+                <string>Viewer</string>
+                <key>LSHandlerRank</key>
+                <string>Alternate</string>
+                <key>LSItemContentTypes</key>
+                <array>
+                    <string>com.apple.ical.ics</string>
+                </array>
+                <key>CFBundleTypeExtensions</key>
+                <array>
+                    <string>ics</string>
+                </array>
+            </dict>
+            <!-- .eml 同样只进「打开方式」, 不抢「邮件」的默认。 -->
+            <dict>
+                <key>CFBundleTypeName</key>
+                <string>Email Message</string>
+                <key>CFBundleTypeRole</key>
+                <string>Viewer</string>
+                <key>LSHandlerRank</key>
+                <string>Alternate</string>
+                <key>LSItemContentTypes</key>
+                <array>
+                    <string>com.apple.mail.email</string>
+                </array>
+                <key>CFBundleTypeExtensions</key>
+                <array>
+                    <string>eml</string>
+                </array>
+            </dict>
+        </array>
+    </dict>
+</plist>
