@@ -144,3 +144,22 @@ test("offline tree retains legacy role order, hierarchy, labels and badge policy
   assert.throws(() => orderOfflineMailboxes([node("a","A",{unreadEmails:-1})]),/invalid/);
   assert.deepEqual(orderOfflineMailboxes(null),[]);
 });
+
+test("built-in local views keep the same scope when switching from list to search", async () => {
+  const seen = [];
+  const reader = createOfflineReader(async (_, {request}) => {
+    seen.push(request);
+    if (request.method === "OfflineFixtureStatus") return {mode:"synthetic-read-only"};
+    return null;
+  });
+  await reader.ready();
+  await reader.page(null,25,"unread");
+  assert.deepEqual(seen.at(-1),{method:"ListUnified",args:["unread",26,25]});
+  await reader.search(null,"hello","unread");
+  assert.deepEqual(seen.at(-1),{method:"SearchCurrent",args:{target:{kind:"unified",view:"unread"},query:"hello"}});
+  await assert.rejects(reader.page(null,0,"inbox@c"),/1003/);
+  await assert.rejects(reader.search(null,"hello","smart:blue"),/1003/);
+  const folder = {accountId:"c",id:"in"};
+  await reader.page(folder,0);
+  assert.deepEqual(seen.at(-1),{method:"ListEmails",args:["c","in",26,0]});
+});

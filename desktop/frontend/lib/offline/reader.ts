@@ -1,7 +1,8 @@
 // Closed local reading surface. It never installs window.go or window.runtime.
 type Method = "OfflineFixtureStatus" | "ListAccounts" | "ListMailboxes" |
   "ListUnified" | "ListEmails" | "GetOfflineEmail" | "ThreadEmails" | "SearchCurrent";
-type SearchTarget = { kind: "inbox" } | { kind: "folder"; accountId: string; mailboxId: string };
+type SearchTarget = { kind: "inbox" } | { kind: "unified"; view: UnifiedView } |
+  { kind: "folder"; accountId: string; mailboxId: string };
 type SearchArgs = { target: SearchTarget; query: string };
 export type Invoke = (command: "mail_preview", envelope: {
   request: { method: Method; args: readonly unknown[] | SearchArgs };
@@ -9,7 +10,7 @@ export type Invoke = (command: "mail_preview", envelope: {
 export type Key = { accountId: string; id: string };
 export type Folder = { accountId: string; id: string };
 export type Header = Key & {
-  subject: string; preview: string; threadId: string; receivedAt: string;
+  subject: string; preview: string; threadId: string; receivedAt: string; isUnread?: boolean;
 };
 type Attachment = { name: string; mime: string; sizeBytes: string };
 export type Detail = Omit<Header, "receivedAt"> & {
@@ -78,6 +79,13 @@ export function orderOfflineMailboxes(value: unknown): MailboxRow[] {
   return rows;
 }
 
+export const UNIFIED_VIEWS = ["inbox", "unread", "drafts", "scheduled", "sent", "archive", "junk", "trash"] as const;
+export type UnifiedView = (typeof UNIFIED_VIEWS)[number];
+export function unifiedLabel(view: UnifiedView): string {
+  return view === "unread" ? "未读" : LABELS[ROLES.findIndex(role => role === view)] ?? view;
+}
+export type Destination = { type: "folder"; folder: Folder } | { type: "unified"; view: UnifiedView };
+
 export const PAGE = 25;
 const MAX_OFFSET = 10_000;
 
@@ -128,24 +136,26 @@ export function createOfflineReader(invoke: Invoke) {
     async mailboxes(account: string) {
       return orderOfflineMailboxes(await call("ListMailboxes", account));
     },
-    async page(folder: Folder | null, offset: number) {
+    async page(folder: Folder | null, offset: number, view: UnifiedView = "inbox") {
+      if (!UNIFIED_VIEWS.includes(view)) throw new Error("1003 invalid unified view");
       if (!Number.isSafeInteger(offset) || offset < 0 || offset > MAX_OFFSET || offset % PAGE !== 0) {
         throw new Error("1003 invalid page");
       }
       const rows = list<Header>(await (folder
         ? call("ListEmails", folder.accountId, folder.id, PAGE + 1, offset)
-        : call("ListUnified", "inbox", PAGE + 1, offset)));
+        : call("ListUnified", view, PAGE + 1, offset)));
       if (folder && rows.some((row) => row.accountId !== folder.accountId)) {
         throw new Error("1003 mismatched mailbox account");
       }
       return { rows: rows.slice(0, PAGE), more: rows.length > PAGE && offset + PAGE <= MAX_OFFSET };
     },
-    async search(folder: Folder | null, query: string) {
+    async search(folder: Folder | null, query: string, view: UnifiedView = "inbox") {
+      if (!UNIFIED_VIEWS.includes(view)) throw new Error("1003 invalid unified view");
       const text = query.trim();
       if (!text || [...text].length > 128) throw new Error("1003 invalid search");
       const target: SearchTarget = folder
         ? {kind: "folder", accountId: folder.accountId, mailboxId: folder.id}
-        : {kind: "inbox"};
+        : view === "inbox" ? {kind: "inbox"} : {kind: "unified", view};
       const rows = list<Header>(await send("SearchCurrent", {target, query: text}));
       if (folder && rows.some((row) => row.accountId !== folder.accountId)) {
         throw new Error("1003 mismatched mailbox account");

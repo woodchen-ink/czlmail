@@ -18,11 +18,39 @@ enum OfflineRequest {
     OfflineFixtureStatus([(); 0]),
     ListAccounts([(); 0]),
     ListMailboxes((String,)),
-    ListUnified(String, i64, i64),
+    ListUnified(UnifiedView, i64, i64),
     ListEmails(String, String, i64, i64),
     GetOfflineEmail(String, String),
     SearchCurrent(OfflineSearch),
     ThreadEmails(String, String),
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum UnifiedView {
+    Inbox,
+    Unread,
+    Drafts,
+    Scheduled,
+    Sent,
+    Archive,
+    Junk,
+    Trash,
+}
+
+impl UnifiedView {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Inbox => "inbox",
+            Self::Unread => "unread",
+            Self::Drafts => "drafts",
+            Self::Scheduled => "scheduled",
+            Self::Sent => "sent",
+            Self::Archive => "archive",
+            Self::Junk => "junk",
+            Self::Trash => "trash",
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -36,6 +64,7 @@ struct OfflineSearch {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum SearchTarget {
     Inbox,
+    Unified { view: UnifiedView },
     Folder {
         #[serde(rename = "accountId")]
         account_id: String,
@@ -54,6 +83,9 @@ impl OfflineSearch {
         // mailbox can otherwise select a broader account or unified scope.
         let scope = match self.target {
             SearchTarget::Inbox => serde_json::json!({"kind": "folder", "view": "inbox"}),
+            SearchTarget::Unified { view } => {
+                serde_json::json!({"kind": "folder", "view": view.name()})
+            }
             SearchTarget::Folder { account_id, mailbox_id }
                 if !account_id.trim().is_empty() && !mailbox_id.trim().is_empty() =>
             {
@@ -157,10 +189,8 @@ impl FixtureHost {
             _ if !self.ready => return Err(DENIED.into()),
             OfflineRequest::ListAccounts(args) => Request::ListAccounts(args),
             OfflineRequest::ListMailboxes(args) => Request::ListMailboxes(args),
-            OfflineRequest::ListUnified(view, limit, offset)
-                if view == "inbox" && safe_page(limit, offset) =>
-            {
-                Request::ListUnified(view, limit, offset)
+            OfflineRequest::ListUnified(view, limit, offset) if safe_page(limit, offset) => {
+                Request::ListUnified(view.name().to_owned(), limit, offset)
             }
             OfflineRequest::ListEmails(account, mailbox, limit, offset)
                 if safe_page(limit, offset) =>
@@ -226,7 +256,9 @@ fn allowed_synthetic_reader_does_not_expose_session_network_or_writes() {
         r#"{"method":"GetEmail","args":["c","1"]}"#,
         r#"{"method":"ListEmails","args":["c","in",27,0]}"#,
         r#"{"method":"ListEmails","args":["c","in",26,-1]}"#,
-        r#"{"method":"ListUnified","args":["junk",26,0]}"#,
+        r#"{"method":"ListUnified","args":["junk@c",26,0]}"#,
+        r#"{"method":"ListUnified","args":["smart:blue",26,0]}"#,
+        r#"{"method":"ListUnified","args":["unread",27,0]}"#,
         r#"{"method":"GetSessionStatus","args":[]}"#,
         r#"{"method":"MarkRead","args":["c",["1"],true]}"#,
         r#"{"method":"FetchBody","args":["c","1"]}"#,
@@ -280,4 +312,33 @@ fn search_reuses_scoped_dispatch_and_never_accepts_a_broader_scope() {
     }
     host.invalidate();
     assert!(host.handle(WINDOW, HOME, request).is_err());
+}
+
+#[test]
+fn bounded_built_in_views_reuse_the_actual_local_dispatcher() {
+    let mut host = FixtureHost::for_contract_test(Some([1; 32]), [1; 32]).unwrap();
+    host.handle(WINDOW, HOME, r#"{"method":"OfflineFixtureStatus","args":[]}"#).unwrap();
+    for view in ["inbox", "unread", "drafts", "scheduled", "sent", "archive", "junk", "trash"] {
+        let list = serde_json::json!({"method":"ListUnified","args":[view,26,0]});
+        assert_eq!(
+            host.handle(WINDOW, HOME, &list.to_string()).unwrap(),
+            host.preview.dispatch(Request::ListUnified(view.to_owned(), 26, 0)).unwrap()
+        );
+        let search = serde_json::json!({
+            "method":"SearchCurrent","args":{"target":{"kind":"unified","view":view},"query":"样例"}
+        });
+        let expected = serde_json::json!({
+            "method":"SearchEmailsScoped","args":[{"kind":"folder","view":view},"样例",26]
+        });
+        assert_eq!(
+            host.handle(WINDOW, HOME, &search.to_string()).unwrap(),
+            host.preview.dispatch(serde_json::from_value(expected).unwrap()).unwrap()
+        );
+    }
+    for view in ["inbox@c", "smart:blue", "all", ""] {
+        let query = serde_json::json!({
+            "method":"SearchCurrent","args":{"target":{"kind":"unified","view":view},"query":"样例"}
+        });
+        assert!(host.handle(WINDOW, HOME, &query.to_string()).is_err());
+    }
 }

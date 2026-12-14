@@ -3,8 +3,8 @@
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
-  createOfflineReader, PAGE,
-  type Account, type Detail, type Folder, type Header, type Invoke, type MailboxRow,
+  createOfflineReader, PAGE, UNIFIED_VIEWS, unifiedLabel,
+  type Account, type Detail, type Header, type Invoke, type MailboxRow, type Destination,
 } from "@/lib/offline/reader";
 
 type Reader = ReturnType<typeof createOfflineReader>;
@@ -78,44 +78,53 @@ export default function OfflinePage() {
 }
 
 function OfflineMailbox({ reader, groups }: { reader: Reader; groups: Group[] }) {
-  const [position, setPosition] = useState<{ folder: Folder | null; offset: number; query: string; revision: number }>({
-    folder: null, offset: 0, query: "", revision: 0,
+  const [position, setPosition] = useState<{ destination: Destination; offset: number; query: string; revision: number }>({
+    destination: { type: "unified", view: "inbox" }, offset: 0, query: "", revision: 0,
   });
-  function navigate(folder: Folder | null, offset: number) {
-    setPosition((previous) => ({ folder, offset, query: "", revision: previous.revision + 1 }));
+  function navigate(destination: Destination, offset: number) {
+    setPosition((previous) => ({ destination, offset, query: "", revision: previous.revision + 1 }));
   }
   function submitQuery(query: string) {
     setPosition((previous) => ({ ...previous, query, revision: previous.revision + 1 }));
   }
-  const { folder, offset, query, revision } = position;
+  const { destination, offset, query, revision } = position;
+  const activeFolder = destination.type === "folder" ? destination.folder : null;
   return (
     <div className="grid min-h-0 flex-1 gap-3 overflow-auto p-3 md:grid-cols-[minmax(10rem,1fr)_minmax(12rem,2fr)_minmax(15rem,3fr)]">
       <nav aria-label="文件夹" className="min-w-0">
-        <Button aria-pressed={!folder} variant="ghost" onClick={() => navigate(null, 0)}>全部账号 · 收件箱</Button>
+        <section aria-label="统一视图">
+          <h2 className="px-2 text-sm font-medium">全部账号</h2>
+          <ul>{UNIFIED_VIEWS.map((view) => <li key={view}>
+            <Button aria-pressed={destination.type === "unified" && destination.view === view}
+              variant="ghost" onClick={() => navigate({type: "unified", view}, 0)}>
+              {unifiedLabel(view)}
+            </Button>
+          </li>)}</ul>
+        </section>
         {groups.map(({ account, folders }) => <section key={account.id} className="py-2">
           <h2 className="px-2 text-sm font-medium">{account.name}</h2>
           <ul>{folders.map((item) => <li key={item.id}>
             <Button variant="ghost" className="max-w-full"
-              aria-pressed={folder?.accountId === account.id && folder.id === item.id}
-              onClick={() => navigate({ accountId: account.id, id: item.id }, 0)}>
+              aria-pressed={activeFolder?.accountId === account.id && activeFolder.id === item.id}
+              onClick={() => navigate({type: "folder", folder: { accountId: account.id, id: item.id }}, 0)}>
               <span aria-hidden>{ "　".repeat(Math.min(item.depth, 6)) }</span>
               <span className="truncate">{item.label}</span>
               {item.count > 0 && <span className="tabular-nums text-muted-foreground"
-                aria-label={item.countKind === "drafts" ? \`草稿 ${item.count} 封\` : \`未读 ${item.count} 封\`}>
+                aria-label={(item.countKind === "drafts" ? "草稿 " : "未读 ") + item.count + " 封"}>
                 {item.count}
               </span>}
             </Button>
           </li>)}</ul>
         </section>)}
       </nav>
-      <OfflinePageSelection key={revision} reader={reader} folder={folder} offset={offset}
-        query={query} submitQuery={submitQuery} navigate={(next) => navigate(folder, next)} />
+      <OfflinePageSelection key={revision} reader={reader} destination={destination} offset={offset}
+        query={query} submitQuery={submitQuery} navigate={(next) => navigate(destination, next)} />
     </div>
   );
 }
 
-function OfflinePageSelection({ reader, folder, offset, query, submitQuery, navigate }: {
-  reader: Reader; folder: Folder | null; offset: number; query: string;
+function OfflinePageSelection({ reader, destination, offset, query, submitQuery, navigate }: {
+  reader: Reader; destination: Destination; offset: number; query: string;
   submitQuery: (query: string) => void; navigate: (offset: number) => void;
 }) {
   // Navigation remounts this entire subtree, including any selected message.
@@ -129,17 +138,19 @@ function OfflinePageSelection({ reader, folder, offset, query, submitQuery, navi
   function select(message: Header | null) {
     setSelection((previous) => ({ message, revision: previous.revision + 1 }));
   }
+  const folder = destination.type === "folder" ? destination.folder : null;
+  const view = destination.type === "unified" ? destination.view : "inbox";
   useEffect(() => {
     let stale = false;
     const load = query
-      ? reader.search(folder, query).then((result) => ({ ...result, more: false }))
-      : reader.page(folder, offset);
+      ? reader.search(folder, query, view).then((result) => ({ ...result, more: false }))
+      : reader.page(folder, offset, view);
     void load.then(
       (next) => { if (!stale) setPage(next); },
       () => { if (!stale) setFailed(true); },
     );
     return () => { stale = true; };
-  }, [reader, folder, offset, query]);
+  }, [reader, folder, offset, query, view]);
 
   return <>
     <section aria-label={query ? "本地搜索结果" : "邮件列表"}>
@@ -149,8 +160,8 @@ function OfflinePageSelection({ reader, folder, offset, query, submitQuery, navi
         if (text && [...text].length <= 128) submitQuery(text);
       }}>
         <input className="min-w-0 flex-1 rounded border px-2"
-          aria-label={folder ? "搜索当前文件夹缓存" : "搜索收件箱缓存"}
-          placeholder={folder ? "搜索当前文件夹缓存" : "搜索收件箱缓存"}
+          aria-label={"搜索" + (folder ? "当前文件夹" : unifiedLabel(view)) + "缓存"}
+          placeholder={"搜索" + (folder ? "当前文件夹" : unifiedLabel(view)) + "缓存"}
           value={input} maxLength={256} onChange={(event) => setInput(event.target.value)} />
         <Button type="submit" variant="outline"
           disabled={!input.trim() || [...input.trim()].length > 128}>搜索</Button>
@@ -164,9 +175,12 @@ function OfflinePageSelection({ reader, folder, offset, query, submitQuery, navi
         page.rows.length === 0 ? <p>{query ? "没有匹配的本地邮件。" : "没有本地邮件。"}</p> :
         <ol className="space-y-1">
           {page.rows.map((row) => <li key={JSON.stringify([row.accountId, row.id])}>
-            <Button variant="ghost" className="max-w-full truncate"
+            <Button variant="ghost" className={"max-w-full truncate" + (row.isUnread === true ? " font-semibold" : "")}
               aria-pressed={selection.message?.id === row.id && selection.message.accountId === row.accountId}
-              onClick={() => select(row)}>{row.subject || "（无主题）"}</Button>
+              onClick={() => select(row)}>
+              {row.isUnread === true && <span className="sr-only">未读：</span>}
+              {row.subject || "（无主题）"}
+            </Button>
           </li>)}
         </ol>}
       {page?.limited && <p role="status">仅显示前 {PAGE} 封匹配邮件，请缩小搜索范围。</p>}
