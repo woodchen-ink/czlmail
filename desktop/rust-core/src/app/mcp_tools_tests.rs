@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use super::{
     App,
-    ai_mcp_server::{McpTool, register_tools},
+    ai_mcp_server::{McpTool, NoteAccess, register_tools},
     compose_testing::{PASSWORD, sign_in_primary},
     mcp_tools::{SETTING_ALLOW_MODIFY, SETTING_ALLOW_SEND},
     state::SignIn,
@@ -24,8 +24,12 @@ use crate::{
 const GO_TOOLS: &str = include_str!("testdata/mcp_tools_go.json");
 
 fn tools() -> Vec<McpTool> {
+    tools_with(NoteAccess::ReadWrite)
+}
+
+fn tools_with(notes: NoteAccess) -> Vec<McpTool> {
     let mut tools = Vec::new();
-    register_tools(&mut tools);
+    register_tools(&mut tools, notes);
     tools
 }
 
@@ -89,6 +93,69 @@ fn tool_list_matches_go() {
     for (g, w) in got.iter().zip(&want) {
         assert_eq!(g, w, "tool {} differs from Go", w["name"]);
     }
+}
+
+/// Go `addNoteTools`: 模块关着 (或没开读权限) 时一个笔记工具都不列, 只读时只列到 `if !c.AllowWrite { return }`
+/// 之前登记的读工具。其余工具与 Go 的全量清单逐项相同。
+const GO_NOTE_READ_TOOLS: [&str; 7] = [
+    "list_note_vaults",
+    "list_notes",
+    "search_notes",
+    "read_note",
+    "get_note_diff",
+    "get_note_operation",
+    "read_note_attachment",
+];
+const GO_NOTE_WRITE_TOOLS: [&str; 10] = [
+    "bind_note_vault",
+    "create_note",
+    "create_note_folder",
+    "update_note",
+    "move_note_item",
+    "trash_note_item",
+    "restore_note_item",
+    "add_note_attachment",
+    "import_note_files",
+    "resolve_note_conflict",
+];
+
+#[test]
+fn note_tools_listed_by_note_settings() {
+    let go: Vec<Value> = serde_json::from_str(GO_TOOLS).unwrap();
+    let expect = |hide: &[&str]| -> Vec<Value> {
+        go.iter()
+            .filter(|t| !hide.contains(&t["name"].as_str().unwrap()))
+            .cloned()
+            .collect()
+    };
+    let got = |notes| -> Vec<Value> {
+        tools_with(notes)
+            .iter()
+            .map(|t| serde_json::to_value(&t.tool).unwrap())
+            .collect()
+    };
+    let all_notes: Vec<&str> = GO_NOTE_READ_TOOLS
+        .iter()
+        .chain(&GO_NOTE_WRITE_TOOLS)
+        .copied()
+        .collect();
+    assert_eq!(all_notes.len(), 17);
+    assert_eq!(got(NoteAccess::ReadWrite), expect(&[]));
+    assert_eq!(got(NoteAccess::Read), expect(&GO_NOTE_WRITE_TOOLS));
+    assert_eq!(got(NoteAccess::Hidden), expect(&all_notes));
+
+    let cfg = |enabled, allow_read, allow_write| {
+        Some(crate::notes::Config {
+            enabled,
+            allow_read,
+            allow_write,
+        })
+    };
+    assert_eq!(NoteAccess::of(None), NoteAccess::Hidden);
+    assert_eq!(NoteAccess::of(cfg(false, true, true)), NoteAccess::Hidden);
+    assert_eq!(NoteAccess::of(cfg(true, false, true)), NoteAccess::Hidden);
+    assert_eq!(NoteAccess::of(cfg(true, true, false)), NoteAccess::Read);
+    assert_eq!(NoteAccess::of(cfg(true, true, true)), NoteAccess::ReadWrite);
 }
 
 /// 同 Go 的 TestMCPToolList: 名称齐全、嵌入的批量参数展开到顶层、每个工具都带风险注解。

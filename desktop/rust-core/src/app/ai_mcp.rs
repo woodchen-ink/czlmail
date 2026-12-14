@@ -194,6 +194,10 @@ impl App {
             return Ok(());
         }
         let token = self.blocking(|a| mcp_token(&*a.store()?)).await?;
+        // 笔记工具按此刻的笔记设置列出 (Go 同); 改笔记设置会重启端点。
+        let notes = self
+            .blocking(|a| Ok(ai_mcp_server::NoteAccess::current(a)))
+            .await?;
 
         let listener = match TcpListener::bind(("127.0.0.1", MCP_DEFAULT_PORT)).await {
             Ok(l) => l,
@@ -206,8 +210,12 @@ impl App {
             tracing::error!(%err, "listen mcp");
             AppError::new(2140, "listen mcp")
         })?;
-        let (router, sessions) =
-            ai_mcp_server::router(Arc::downgrade(self), token.clone(), self.version.clone());
+        let (router, sessions) = ai_mcp_server::router(
+            Arc::downgrade(self),
+            token.clone(),
+            self.version.clone(),
+            notes,
+        );
         let task = tokio::spawn(async move {
             if let Err(err) = axum::serve(listener, router).await {
                 tracing::error!(%err, "mcp server");

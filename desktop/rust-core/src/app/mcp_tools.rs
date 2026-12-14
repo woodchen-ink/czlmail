@@ -26,15 +26,15 @@ pub(super) const SETTING_ALLOW_MODIFY: &str = "mcpAllowModify";
 /// 本机时间的写法 (Go 的 `pim.LocalDateTime`)。
 pub(super) const LOCAL_DATE_TIME: &str = "%Y-%m-%dT%H:%M:%S";
 
-/// 登记全部工具。列出的顺序同 Go 版 (按名称排序)。
-pub(super) fn register(tools: &mut Vec<McpTool>) {
+/// 登记全部工具, 笔记工具按 `notes` 列出。列出的顺序同 Go 版 (按名称排序)。
+pub(super) fn register(tools: &mut Vec<McpTool>, notes: super::mcp_tools_notes::NoteAccess) {
     super::mcp_tools_mail::add(tools);
     super::mcp_tools_organize::add(tools);
     super::mcp_tools_smart::add(tools);
     super::mcp_tools_compose::add(tools);
     super::mcp_tools_calendar::add(tools);
     super::mcp_tools_contacts::add(tools);
-    super::mcp_tools_notes::add(tools);
+    super::mcp_tools_notes::add(tools, notes);
     tools.sort_by(|a, b| a.tool.name.cmp(&b.tool.name));
 }
 
