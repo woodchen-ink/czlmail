@@ -434,7 +434,6 @@ mod tests {
 
     /// 附件名随元数据落库并出现在摘要里; 后续没带结构的更新 (None) 不能把它清掉。
     /// 没取过的 (NULL) 由补齐流程找出, 补齐时服务器没返回的写空数组, 不再被找出。
-    /// (Go 用例里还断言了 d 的验证码; 验证码识别在 otp 模块, 未移植, 见 EmailSummary::fill_code。)
     #[test]
     fn attachment_names() {
         let (s, _dir) = testing::open();
@@ -466,6 +465,8 @@ mod tests {
         let list = s.emails_by_mailbox("acc", "inbox", 10, 0).unwrap();
         let a = list.iter().find(|e| e.id == "a").unwrap();
         assert_eq!(a.attachment_names.join(","), "invoice.pdf,photo.jpg");
+        let d = list.iter().find(|e| e.id == "d").unwrap();
+        assert_eq!(d.code, "482913", "d code");
 
         let missing = s.emails_missing_attachment_names("acc", 10).unwrap();
         assert_eq!(missing.join(","), "b,c");

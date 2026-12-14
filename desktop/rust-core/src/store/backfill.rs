@@ -11,7 +11,8 @@ pub const SETTING_BODY_TEXT_BACKFILLED: &str = "bodyTextBackfilled";
 /// 会把写锁攥得太久, 挡住正在进行的同步。
 const BACKFILL_BATCH: usize = 200;
 
-/// HTML 正文转纯文本 (Go 的 `internal/htmltext.Convert`), 由另一个模块提供。
+/// HTML 正文转纯文本 (Go 的 `internal/htmltext.Convert`)。
+/// 实际用 [`crate::htmltext::convert`] (函数本身就实现了这个 trait): `store.backfill_body_text(&htmltext::convert)`。
 pub trait HtmlToText {
     fn convert(&self, html: &str) -> String;
 }
@@ -108,37 +109,13 @@ impl Store {
 
 #[cfg(test)]
 mod tests {
+    use crate::htmltext;
     use crate::store::{
         StoreError,
         email::{Email, set_email_body, upsert_emails},
         test_util::{at, ids, mail},
         testing,
     };
-
-    /// 测试用的 HTML 转文本: 块级元素结束处换行, 其余标签去掉。
-    /// 真实的转换在 htmltext 模块 (另一子任务), 这里只需覆盖用例里的这段 HTML。
-    fn strip_tags(html: &str) -> String {
-        let mut out = String::new();
-        let mut in_tag = false;
-        let mut tag = String::new();
-        for c in html.chars() {
-            match (in_tag, c) {
-                (false, '<') => {
-                    in_tag = true;
-                    tag.clear();
-                }
-                (true, '>') => {
-                    in_tag = false;
-                    if tag == "/div" || tag == "/p" {
-                        out.push('\n');
-                    }
-                }
-                (true, c) => tag.push(c),
-                (false, c) => out.push(c),
-            }
-        }
-        out.trim().to_owned()
-    }
 
     /// 旧缓存把只有 text/html 部件的邮件的 HTML 源码存进了 body_text。
     /// 回填要把它转成纯文本, 并且不碰另外两种邮件。
@@ -167,7 +144,11 @@ mod tests {
         })
         .unwrap();
 
-        assert_eq!(s.backfill_body_text(&strip_tags).unwrap(), 1, "改写的封数");
+        assert_eq!(
+            s.backfill_body_text(&htmltext::convert).unwrap(),
+            1,
+            "改写的封数"
+        );
 
         for (id, want) in [
             ("html-only", "订单已发出\n单号 SF123"),
@@ -192,6 +173,6 @@ mod tests {
         assert_eq!(ids(&got), ["html-only"], "搜正文应命中 html-only");
 
         // 跑过一次之后不再重复扫描。
-        assert_eq!(s.backfill_body_text(&strip_tags).unwrap(), 0);
+        assert_eq!(s.backfill_body_text(&htmltext::convert).unwrap(), 0);
     }
 }
