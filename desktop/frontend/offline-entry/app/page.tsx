@@ -1,0 +1,203 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { Button } from "@/components/ui/button";
+import {
+  createOfflineReader, PAGE,
+  type Account, type Detail, type Folder, type Header, type Invoke,
+} from "@/lib/offline/reader";
+
+type Reader = ReturnType<typeof createOfflineReader>;
+type OfflineFolder = { id: string; name: string };
+type Group = { account: Account; folders: OfflineFolder[] };
+
+function injectedTransport() {
+  // A dedicated native-host injection only. Do not probe Go, Capacitor,
+  // general IPC globals, saved sessions, an HTTP endpoint, or a profile.
+  const host = (window as Window & {
+    __CZLMAIL_OFFLINE_FIXTURE__?: Readonly<{ invoke: Invoke }>;
+  }).__CZLMAIL_OFFLINE_FIXTURE__;
+  return host && typeof host.invoke === "function" ? host.invoke : null;
+}
+
+export default function OfflinePage() {
+  const [reader, setReader] = useState<Reader | null>(null);
+  const [groups, setGroups] = useState<Group[]>([]);
+  const [startup, setStartup] = useState("正在检查离线示例…");
+  useEffect(() => {
+    let stale = false;
+    const invoke = injectedTransport();
+    if (!invoke) {
+      setStartup("仅限专用离线示例窗口。");
+      return;
+    }
+    const next = createOfflineReader(invoke);
+    const close = () => {
+      stale = true;
+      next.close();
+      setReader(null);
+      setGroups([]);
+      setStartup("离线窗口已关闭。请重新打开离线示例。");
+    };
+    // Also discard a renderer restored from history; cached JS state is not
+    // a fresh document authorization. Never attempt to reconnect on restore.
+    const restored = (event: PageTransitionEvent) => { if (event.persisted) close(); };
+    window.addEventListener("pagehide", close);
+    window.addEventListener("pageshow", restored);
+    void (async () => {
+      await next.ready();
+      const accounts = await next.accounts();
+      const result = await Promise.all(accounts.map(async (account) => ({
+        account, folders: await next.mailboxes<OfflineFolder>(account.id),
+      })));
+      if (stale) return;
+      setGroups(result);
+      setReader(next);
+    })().catch(() => {
+      if (!stale) {
+        next.close();
+        setStartup("无法读取此离线示例。");
+      }
+    });
+    return () => {
+      stale = true;
+      next.close();
+      window.removeEventListener("pagehide", close);
+      window.removeEventListener("pageshow", restored);
+    };
+  }, []);
+
+  return (
+    <main className="flex h-full flex-col overflow-hidden">
+      <header className="border-b px-4 py-3">
+        <h1 className="font-semibold">CZL Mail · 只读离线示例</h1>
+        <p className="text-sm text-muted-foreground">仅显示虚构邮件，不会登录、同步或修改邮件。</p>
+      </header>
+      {reader ? <OfflineMailbox reader={reader} groups={groups} /> : <p role="status" className="p-4">{startup}</p>}
+    </main>
+  );
+}
+
+function OfflineMailbox({ reader, groups }: { reader: Reader; groups: Group[] }) {
+  const [position, setPosition] = useState<{ folder: Folder | null; offset: number; revision: number }>({
+    folder: null, offset: 0, revision: 0,
+  });
+  function navigate(folder: Folder | null, offset: number) {
+    setPosition((previous) => ({ folder, offset, revision: previous.revision + 1 }));
+  }
+  const { folder, offset, revision } = position;
+  return (
+    <div className="grid min-h-0 flex-1 gap-3 overflow-auto p-3 md:grid-cols-[minmax(10rem,1fr)_minmax(12rem,2fr)_minmax(15rem,3fr)]">
+      <nav aria-label="文件夹" className="min-w-0">
+        <Button aria-pressed={!folder} variant="ghost" onClick={() => navigate(null, 0)}>全部账号 · 收件箱</Button>
+        {groups.map(({ account, folders }) => <section key={account.id} className="py-2">
+          <h2 className="px-2 text-sm font-medium">{account.name}</h2>
+          <ul>{folders.map((item) => <li key={item.id}>
+            <Button variant="ghost"
+              aria-pressed={folder?.accountId === account.id && folder.id === item.id}
+              onClick={() => navigate({ accountId: account.id, id: item.id }, 0)}>
+              {item.name}
+            </Button>
+          </li>)}</ul>
+        </section>)}
+      </nav>
+      <OfflinePageSelection key={revision} reader={reader} folder={folder} offset={offset}
+        navigate={(next) => navigate(folder, next)} />
+    </div>
+  );
+}
+
+function OfflinePageSelection({ reader, folder, offset, navigate }: {
+  reader: Reader; folder: Folder | null; offset: number; navigate: (offset: number) => void;
+}) {
+  // Navigation remounts this entire subtree, including any selected message.
+  // Answers from a previous page cannot fill or reopen the current panel.
+  const [page, setPage] = useState<{ rows: Header[]; more: boolean } | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [selection, setSelection] = useState<{ message: Header | null; revision: number }>({
+    message: null, revision: 0,
+  });
+  function select(message: Header | null) {
+    setSelection((previous) => ({ message, revision: previous.revision + 1 }));
+  }
+  useEffect(() => {
+    let stale = false;
+    void reader.page(folder, offset).then(
+      (next) => { if (!stale) setPage(next); },
+      () => { if (!stale) setFailed(true); },
+    );
+    return () => { stale = true; };
+  }, [reader, folder, offset]);
+
+  return <>
+    <section aria-label="邮件列表">
+      {failed ? <div role="alert">
+        <p>无法读取文件夹。</p>
+        <Button variant="outline" onClick={() => navigate(offset)}>重试此页</Button>
+        {offset > 0 && <Button variant="ghost" onClick={() => navigate(offset - PAGE)}>上一页</Button>}
+      </div> : !page ? <p role="status">正在读取…</p> :
+        page.rows.length === 0 ? <p>没有本地邮件。</p> :
+        <ol className="space-y-1">
+          {page.rows.map((row) => <li key={JSON.stringify([row.accountId, row.id])}>
+            <Button variant="ghost" className="max-w-full truncate"
+              aria-pressed={selection.message?.id === row.id && selection.message.accountId === row.accountId}
+              onClick={() => select(row)}>{row.subject || "（无主题）"}</Button>
+          </li>)}
+        </ol>}
+      {page && (offset > 0 || page.more) && <div className="flex gap-2 py-2">
+        <Button variant="outline" disabled={offset === 0} onClick={() => navigate(offset - PAGE)}>上一页</Button>
+        <Button variant="outline" disabled={!page.more} onClick={() => navigate(offset + PAGE)}>下一页</Button>
+      </div>}
+    </section>
+    {selection.message && <section aria-label="阅读面板" className="min-w-0">
+      <Button variant="ghost" onClick={() => select(null)}>关闭邮件</Button>
+      <OfflineDetail key={selection.revision} reader={reader} message={selection.message} select={select} />
+    </section>}
+  </>;
+}
+
+function OfflineDetail({ reader, message, select }: {
+  reader: Reader; message: Header; select: (key: Header) => void;
+}) {
+  const [detail, setDetail] = useState<Detail | null>(null);
+  const [error, setError] = useState(false);
+  const [thread, setThread] = useState<Header[]>([]);
+  const [threadFailed, setThreadFailed] = useState(false);
+  useEffect(() => {
+    let stale = false;
+    void reader.detail(message).then(
+      (value) => {
+        if (stale) return;
+        setDetail(value);
+        void reader.thread(value).then(
+          (rows) => { if (!stale) setThread(rows); },
+          () => { if (!stale) setThreadFailed(true); },
+        );
+      },
+      () => { if (!stale) setError(true); },
+    );
+    return () => { stale = true; };
+  }, [reader, message]);
+  if (error) return <p role="alert">无法读取本地邮件。</p>;
+  if (!detail) return <p role="status">正在读取邮件…</p>;
+
+  return <article aria-label="只读邮件" className="min-w-0">
+    <h2 className="font-medium">{detail.subject || "（无主题）"}</h2>
+    <time className="text-sm text-muted-foreground">{message.receivedAt}</time>
+    <p>{detail.sender}</p>
+    {detail.attachments.length > 0 && <ul aria-label="附件信息">
+      {detail.attachments.map((item, i) =>
+        <li key={i}>{item.name} · {item.mime} · {item.sizeBytes} 字节</li>)}
+    </ul>}
+    {!detail.bodyFetched && <p>正文未缓存，仅显示摘要。</p>}
+    <p className="whitespace-pre-wrap break-words">{detail.bodyText || detail.preview}</p>
+    {threadFailed && <p role="status">无法读取本地会话。</p>}
+    {thread.length > 1 && <ol aria-label="会话邮件" className="py-2">
+      {thread.map((row) => <li key={row.id}>
+        <Button variant="ghost" disabled={row.id === detail.id} onClick={() => select(row)}>
+          {row.subject || "（无主题）"}
+        </Button>
+      </li>)}
+    </ol>}
+  </article>;
+}

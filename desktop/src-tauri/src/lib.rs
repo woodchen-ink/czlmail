@@ -1,7 +1,10 @@
 //! Small, typed, read-only bridge. No arbitrary path, SQL or dynamic method names.
 mod detail;
+#[cfg(any(test, feature = "offline-next-host"))]
+pub mod offline_fixture_host;
 #[cfg(all(test, target_os = "linux"))]
 mod disk_test;
+mod offline_reader;
 #[cfg(any(feature = "desktop", test))]
 pub mod page_lifecycle;
 mod scoped;
@@ -24,6 +27,7 @@ use serde_json::Value;
 #[serde(tag = "method", content = "args", deny_unknown_fields)]
 pub enum Request {
     GetSessionStatus([(); 0]),
+    OfflineFixtureStatus([(); 0]),
     ListAccounts([(); 0]),
     ReportPageLoad(String, String),
     ReportPageLeave((String,)),
@@ -31,6 +35,8 @@ pub enum Request {
     SearchEmailsScoped(Box<SearchScope>, String, i64),
     SearchEmails(String, String, i64),
     GetEmail(String, String),
+    IsSenderTrusted(String, String),
+    GetOfflineEmail(String, String),
     ThreadEmails(String, String),
     LatestInThread(String, String),
     FetchBody(String, String),
@@ -58,6 +64,12 @@ impl Preview {
     pub fn dispatch(&self, request: Request) -> Result<Value, Error> {
         let cache = Cache::new(&self.0)?;
         let keys = match request {
+            // In the old UI, true enables remote content. A historical
+            // record cannot grant that permission in this isolated host.
+            Request::IsSenderTrusted(..) => return Ok(Value::Bool(false)),
+            Request::OfflineFixtureStatus([]) => {
+                return Ok(serde_json::json!({"mode": "synthetic-read-only"}));
+            }
             Request::GetSessionStatus([]) => return Ok(startup::status()),
             Request::ListAccounts([]) => return startup::accounts(&self.0),
             // The synthetic host has no watchdog/log sink. Accept the old
@@ -75,6 +87,9 @@ impl Preview {
                 search::keys(&self.0, &account, &query, limit)?
             }
             Request::GetEmail(account, id) => return detail::read(&self.0, account, id),
+            Request::GetOfflineEmail(account, id) => {
+                return offline_reader::read(&self.0, &account, &id);
+            }
             Request::ThreadEmails(account, id) => return thread::members(&self.0, &account, &id),
             Request::LatestInThread(account, id) => return thread::latest(&self.0, &account, &id),
             // Real Go must route these operations through a connected syncer;
@@ -104,6 +119,28 @@ impl Preview {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn offline_reader_projects_the_scoped_snapshot_and_keeps_get_email_unchanged() {
+        let preview = Preview::synthetic().unwrap();
+        let read = |account: &str| Request::GetOfflineEmail(account.to_owned(), "1".to_owned());
+        let personal = preview.dispatch(read("c")).unwrap();
+        let shared = preview.dispatch(read("s2~c")).unwrap();
+        assert_eq!(personal["attachments"][0]["name"], "计划.pdf");
+        assert_eq!(shared["attachments"], serde_json::json!([]));
+        assert!(!shared.to_string().contains("计划.pdf"));
+        assert!(matches!(
+            preview.dispatch(read("unknown")),
+            Err(Error::NotFound)
+        ));
+        for denied in ["bodyHtml", "blobId", "unsubscribe", "structure"] {
+            assert!(personal.get(denied).is_none());
+        }
+        let old = preview
+            .dispatch(Request::GetEmail("c".into(), "1".into()))
+            .unwrap();
+        assert_eq!(old["attachments"][0]["blobId"], "demo-pdf");
+    }
+
     #[test]
     fn original_v15_schema_matches_sample_projection() {
         let schema = [

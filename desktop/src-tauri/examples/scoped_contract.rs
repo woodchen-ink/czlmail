@@ -12,6 +12,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 | Request::GetSessionStatus(..)
                 | Request::ListAccounts(..)
                 | Request::GetEmail(..)
+            | Request::IsSenderTrusted(..)
+            | Request::ListEmails(..)
                 | Request::ThreadEmails(..)
                 | Request::LatestInThread(..)
                 | Request::FetchBody(..)

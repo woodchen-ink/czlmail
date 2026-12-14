@@ -44,18 +44,18 @@ async function read(row) {
   byId("reader").hidden = false;
   byId("body").textContent = "正在读取本地示例…";
   try {
-    const detail = await readCall("GetEmail", row.accountId, row.id);
+    const detail = await call("GetOfflineEmail", row.accountId, row.id);
     if (token !== detailRevision) return;
     if (detail?.accountId !== row.accountId || detail?.id !== row.id) throw new Error();
     byId("subject").textContent = detail.subject || "(无主题)";
-    byId("sender").textContent = (detail.from ?? []).map((address) => address.name || address.email).join("、");
+    byId("sender").textContent = detail.sender || "";
     // No HTML parsing, link activation, inline image decoding or remote fetch.
     byId("body").textContent = detail.bodyFetched
       ? (detail.bodyText || detail.preview || "此示例没有可显示的纯文本")
       : "此示例正文未缓存，仅显示摘要。\n" + (detail.preview || "");
     byId("attachments").textContent = (detail.attachments ?? [])
-      .filter((file) => !file.inline && !file.cid)
-      .map((file) => file.name).join(" · ");
+      .map(({name, mime, sizeBytes}) => `${name || "(无文件名)"} · ${mime || "(未知类型)"} · ${sizeBytes} B`)
+      .join("\n");
     if (detail.threadId) {
       const toggle = byId("thread-toggle");
       toggle.hidden = false;

@@ -25,6 +25,10 @@ export function installOfflineStartupBindings(target, invoke, subscribe) {
     FetchBody: (account, id) => call("FetchBody", [account, id]),
     MarkRead: (account, ids, read) => call("MarkRead", [account, ids, read]),
     ListMailboxes: (id) => call("ListMailboxes", [id]),
+    ListEmails: (account, mailbox, limit, offset) => call("ListEmails", [account, mailbox, limit, offset]),
+    // No native value can enable remote content in this binding.
+    IsSenderTrusted: (account, address) =>
+      call("IsSenderTrusted", [account, address]).then(() => false, () => false),
     ListUnified: (view, limit, offset) => call("ListUnified", [view, limit, offset]),
     ReportPageLoad: (navigation, url) => call("ReportPageLoad", [navigation, url]),
     ReportPageLeave: (url) => call("ReportPageLeave", [url]),

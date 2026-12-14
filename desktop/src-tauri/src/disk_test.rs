@@ -36,7 +36,7 @@ fn restart() {
     assert_eq!(file(".synthetic"), b"czlmail-fixture-v15");
     let before = file("synthetic.db");
     let cases: Vec<Value> = serde_json::from_slice(&file("oracle.json")).unwrap();
-    assert_eq!(cases.len(), 52);
+    assert_eq!(cases.len(), 58);
     // A checkpointed, closed fixture only. Never use immutable for a live WAL.
     let db = Connection::open_with_flags(
         "file:synthetic.db?immutable=1&mode=ro",
@@ -46,7 +46,13 @@ fn restart() {
     db.pragma_update(None, "query_only", true).unwrap();
     assert!(db.is_readonly(rusqlite::MAIN_DB).unwrap());
     let preview = Preview(db);
+    let mut fixture_cases = Vec::new();
     for case in cases {
+        if matches!(case["request"]["method"].as_str(),
+            Some("ListMailboxes" | "ListEmails" | "GetOfflineEmail" | "ThreadEmails"))
+        {
+            fixture_cases.push(case.clone());
+        }
         let request = serde_json::from_value(case["request"].clone()).unwrap();
         assert_eq!(
             preview.dispatch(request).unwrap(),
@@ -56,7 +62,9 @@ fn restart() {
         );
     }
     assert!(preview.0.execute("DELETE FROM emails", []).is_err());
-    drop(preview);
+    // Two accounts × (1 mailbox + 3 pages + 3 display details + 6 threads).
+    assert_eq!(fixture_cases.len(), 26);
+    offline_fixture_host::replay_snapshot(preview, &fixture_cases);
     assert_eq!(file("synthetic.db"), before);
     assert_eq!(fs::read_dir(".").unwrap().count(), 3);
 }

@@ -6,6 +6,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"os"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/woodchen-ink/czlmail/desktop/internal/store"
@@ -62,7 +64,12 @@ func main() {
 			if id != "local" {
 				body = "另一个账户的内容"
 			}
-			check(store.SetEmailContent(ctx, tx, id, "1", body, "<p>"+body+"</p>", "{}", []store.Attachment{{BlobID: "sample", PartID: "2", Name: "报价.pdf", Type: "application/pdf", Size: 80}}))
+			visible := store.Attachment{BlobID: "sample", PartID: "2", Name: "报价.pdf", Type: "application/pdf", Size: 80}
+			if id != "local" {
+				visible = store.Attachment{BlobID: "shared", PartID: "3", Name: "共享.csv", Type: "text/csv", Size: 9007199254740993, CID: "standalone-cid"}
+			}
+			inline := store.Attachment{BlobID: "inline", Name: "内嵌.png", Type: "image/png", CID: "inline-cid", Inline: true}
+			check(store.SetEmailContent(ctx, tx, id, "1", body, "<p>"+body+"</p>", "{}", []store.Attachment{visible, inline}))
 			check(store.SetEmailUnsubscribe(ctx, tx, id, "1", store.Unsubscribe{ReceiptTo: "a@example.invalid"}))
 			text := "旧版缓存\n第二行"
 			check(store.SetEmailBody(ctx, tx, id, "2", text, text, "{}"))
@@ -82,7 +89,31 @@ func main() {
 			record("SearchEmails", result(db.SearchEmails(ctx, id, q, 50)), id, q, 50)
 		}
 		for _, uid := range []string{"1", "2", "5"} {
-			record("GetEmail", result(db.Email(ctx, id, uid)), id, uid)
+			detail := result(db.Email(ctx, id, uid))
+			record("GetEmail", detail, id, uid)
+			senders := []string{}
+			for _, addr := range detail.From {
+				label := addr.Name
+				if label == "" {
+					label = addr.Email
+				}
+				senders = append(senders, label)
+			}
+			attachments := []map[string]string{}
+			for _, att := range detail.Attachments {
+				// Original desktop AttachmentList filters by inline, not by CID.
+				if detail.BodyFetched && !att.Inline {
+					attachments = append(attachments, map[string]string{
+						"name": att.Name, "mime": att.Type, "sizeBytes": strconv.FormatInt(att.Size, 10),
+					})
+				}
+			}
+			record("GetOfflineEmail", map[string]any{
+				"accountId": detail.AccountID, "id": detail.ID, "threadId": detail.ThreadID,
+				"subject": detail.Subject, "sender": strings.Join(senders, "、"),
+				"preview": detail.Preview, "bodyText": detail.BodyText, "bodyFetched": detail.BodyFetched,
+				"attachments": attachments,
+			}, id, uid)
 		}
 		for _, anchor := range []string{"1", "3", "4", "5", "missing", ""} {
 			var members []store.EmailSummary

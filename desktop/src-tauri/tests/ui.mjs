@@ -74,10 +74,11 @@ test("two-row lookahead does not skip rows; back restores the current page", asy
   const rows = ["1","2","3"].map((id) => ({ accountId:"s2~c",id,subject:id }));
   const ui = setup(async (_, {request:{method,args}}) => {
     if (method === "ListMailboxes") return [];
-    if (method === "GetEmail") {
+    if (method === "GetOfflineEmail") {
       assert.deepEqual([...args],["s2~c","3"]);
       return { ...rows[2], bodyText:"<img>\ntext", bodyHtml:"unused", bodyFetched:true,
-        attachments:[{name:"plan.pdf"},{name:"inline.png",cid:"x"}] };
+        attachments:[{name:"plan.pdf",mime:"application/pdf",sizeBytes:"80"},
+          {name:"<img src=https://example.invalid>",mime:"text/plain",sizeBytes:"9007199254740993"}] };
     }
     return rows.slice(args[2], args[2]+args[1]);
   });
@@ -92,7 +93,8 @@ test("two-row lookahead does not skip rows; back restores the current page", asy
   await third.onclick();
   assert.equal(ui.reader.hidden,false);
   assert.equal(ui.body.textContent,"<img>\ntext");
-  assert.equal(ui.attachments.textContent,"plan.pdf");
+  assert.equal(ui.attachments.textContent,"plan.pdf · application/pdf · 80 B\n<img src=https://example.invalid> · text/plain · 9007199254740993 B");
+  assert.equal(ui.attachments.children.length,0);
   ui.back.onclick();
   assert.equal(ui.messages.hidden,false);
   assert.equal(ui.messages.children[0].children[0].textContent,"3");
@@ -105,7 +107,7 @@ test("a late detail cannot reopen or populate the previous folder", async () => 
   const row = {accountId:"c",id:"1",subject:"A"};
   const ui = setup(async (_, {request}) => {
     if (request.method === "ListMailboxes") return [];
-    if (request.method === "GetEmail") return new Promise((resolve) => { finish=resolve; });
+    if (request.method === "GetOfflineEmail") return new Promise((resolve) => { finish=resolve; });
     return [row];
   });
   await tick();
@@ -124,13 +126,13 @@ test("uncached bodies stay offline, reads never mark or fetch", async () => {
   const ui = setup(async (_, {request}) => {
     requests.push(request.method);
     if (request.method === "ListMailboxes") return [];
-    if (request.method === "GetEmail") return { ...item, bodyFetched:false, bodyHtml:"<p>hidden</p>" };
+    if (request.method === "GetOfflineEmail") return { ...item, bodyFetched:false, bodyHtml:"<p>hidden</p>" };
     return [item];
   });
   await tick();
   await ui.messages.children[0].children[0].onclick();
   assert.match(ui.body.textContent, /未缓存.*\nsummary/);
-  assert.deepEqual(requests,["ListMailboxes","ListMailboxes","ListUnified","GetEmail"]);
+  assert.deepEqual(requests,["ListMailboxes","ListMailboxes","ListUnified","GetOfflineEmail"]);
 });
 
 test("offline document reports readiness, sends no hide event when visible, then leaves", async () => {
@@ -161,7 +163,7 @@ test("thread reader uses the packaged bridge, ignores sibling accounts and opens
   const ui = setup(async (_, {request}) => {
     calls.push(JSON.parse(JSON.stringify(request)));
     if (request.method === "ListUnified") return [anchor];
-    if (request.method === "GetEmail") {
+    if (request.method === "GetOfflineEmail") {
       const selected = request.args[1] === "2" ? member : anchor;
       return {...selected, bodyText:selected.subject, bodyFetched:true};
     }
@@ -177,7 +179,7 @@ test("thread reader uses the packaged bridge, ignores sibling accounts and opens
   assert.equal(ui["thread-members"].children.length, 2);
   assert.equal(ui["thread-members"].children[1].children[0].textContent, "<b>Reply</b>");
   await ui["thread-members"].children[1].children[0].onclick();
-  assert.deepEqual(calls.at(-1), {method:"GetEmail",args:["c","2"]});
+  assert.deepEqual(calls.at(-1), {method:"GetOfflineEmail",args:["c","2"]});
   assert.equal(ui.body.textContent, "<b>Reply</b>");
 });
 
@@ -186,7 +188,7 @@ test("a stale thread response cannot replace a later folder view", async () => {
   const anchor = { accountId: "c", id: "1", threadId: "t", subject: "Original" };
   const ui = setup(async (_, {request}) => {
     if (request.method === "ListUnified") return [anchor];
-    if (request.method === "GetEmail") return {...anchor, bodyText:"demo",bodyFetched:true};
+    if (request.method === "GetOfflineEmail") return {...anchor, bodyText:"demo",bodyFetched:true};
     if (request.method === "ThreadEmails") return new Promise((resolve) => { finish = resolve; });
     return [];
   }, undefined, true);

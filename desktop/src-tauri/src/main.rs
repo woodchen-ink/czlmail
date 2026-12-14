@@ -1,6 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod native_page_lifecycle;
+#[cfg(feature = "offline-next-host")]
+mod native_next_fixture;
 
 use czlmail_preview::{Preview, Request, page_lifecycle::is_home};
 use native_page_lifecycle::NativeWatchdog;
@@ -43,7 +45,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .any(|arg| arg == "--offline-watchdog");
     let lifecycle = enabled.then(|| Arc::new(NativeWatchdog::new()));
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(feature = "offline-next-host")]
+    let builder = native_next_fixture::attach_disabled_boundary(builder)?;
+
+    builder
         .manage(model)
         .manage(Lifecycle(lifecycle.clone()))
         .plugin(

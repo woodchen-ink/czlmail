@@ -42,5 +42,5 @@ with tempfile.TemporaryDirectory(dir="/tmp", prefix="czlmail-v15-") as tmp:
     for restart in (1, 2):
         log = run(binary, "--ignored", "--exact", "disk_test::restart", cwd=folder)
         assert "1 passed" in log and original == snapshot(folder)
-        print("process", restart, "52 cases; unchanged SHA256:",
+        print("process", restart, "58 cases; unchanged SHA256:",
               hashlib.sha256(original["synthetic.db"]).hexdigest())

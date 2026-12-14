@@ -9,6 +9,7 @@ publish = false
 default = ["desktop", "custom-protocol"]
 desktop = ["dep:tauri", "dep:tauri-build", "dep:tokio"]
 custom-protocol = ["desktop", "tauri/custom-protocol"]
+offline-next-host = ["desktop"]
 
 [[bin]]
 name = "czlmail-preview"

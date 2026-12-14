@@ -12,7 +12,7 @@ const virtual = (source) => ({
   url: "data:text/javascript," + encodeURIComponent(source), shortCircuit: true,
 });
 const methods = [
-  "GetSessionStatus", "ListAccounts", "ListMailboxes", "ListUnified",
+  "GetSessionStatus", "ListAccounts", "ListMailboxes", "ListEmails", "ListUnified", "IsSenderTrusted",
   "ReportPageLoad", "ReportPageLeave", "SearchEmailsScoped", "SearchEmailsScopedOnServer",
   "SignIn", "SignOut", "GetEmail", "ThreadEmails", "LatestInThread", "FetchBody", "MarkRead",
 ];
@@ -86,6 +86,9 @@ test("existing Next startup bindings open configured offline accounts without si
     const sets = await Promise.all(accounts.map((a) => api.listMailboxes(a.id)));
     assert.deepEqual(sets.map((boxes) => boxes.find((b) => b.kind === "inbox").id), ["in", "in"]);
     assert.deepEqual((await api.listUnified("inbox", 100, 0)).map((m) => m.accountId), ["c", "s2~c", "c"]);
+    assert.deepEqual((await api.listEmails("c", "in", 1, 0)).map((m) => [m.accountId, m.id]), [["c", "2"]]);
+    assert.deepEqual((await api.listEmails("s2~c", "in", 1, 0)).map((m) => [m.accountId, m.id]), [["s2~c", "1"]]);
+    assert.equal(await api.isSenderTrusted("c", "team@example.invalid"), false);
     const detail = await api.getEmail("c", "1");
     assert.equal(detail.bodyFetched, true);
     assert.deepEqual((await api.threadEmails(detail.accountId, detail.id)).map((m) =>
@@ -149,4 +152,13 @@ test("offline startup binder preserves real runtimes and releases a once listene
   off();
   assert.equal(calls, 1);
   assert.equal(releases, 1);
+});
+
+test("offline trust binding never turns injected positive data into permission", async () => {
+  const previous = {};
+  assert.equal(installOfflineStartupBindings(previous, () => true, () => () => {}), true);
+  assert.equal(await previous.go.main.App.IsSenderTrusted("c", "team@example.invalid"), false);
+  const error = {};
+  assert.equal(installOfflineStartupBindings(error, () => Promise.reject("1003"), () => () => {}), true);
+  assert.equal(await error.go.main.App.IsSenderTrusted("s2~c", "team@example.invalid"), false);
 });

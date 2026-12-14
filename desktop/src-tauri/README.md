@@ -221,3 +221,114 @@ empty-anchor and empty-thread behavior. It is not a test of a connected
 provider, external EML handling, OTP extraction, fetching/downloading,
 rendering HTML with the original Next UI, or the native WebView. No app
 bootstrap or normal launch configuration of the production client changes.
+
+### Folder and trust preflight (source only)
+
+The isolated bridge now routes original four-argument ListEmails calls to
+the existing read-only mailbox query, preserving account and pagination.
+IsSenderTrusted implements only a deny decision in this host. A positive
+historical Go trust record is not a safe permission to render remote
+content, so no trust list, contacts, or user profile is opened and no
+promotion or write is available. No true decision can reach the original
+UI through this bridge, even if later native behavior changes or errors.
+This intentionally does not replace Go trust policy. No changes are made
+to CSP, the legacy frontend assets, or either default launcher.
+
+### Separate Next offline reader entry
+
+The source under frontend/offline-entry/app is deliberately outside the
+registered frontend/app route tree. It must be exported as the entire app
+root of a separate, disposable Next project, never copied underneath the
+production layout. The isolated layout has no legacy native bootstrap,
+LocaleProvider, WindowControls, auth, scripts or event setup. It uses a
+pure list and the existing button primitive, not the original MailboxTree
+dependency graph. The production root and Capacitor boot are unchanged.
+
+Only a future manifest-verified local fixture host may inject
+__CZLMAIL_OFFLINE_FIXTURE__.invoke before this app mounts. The page otherwise
+fails closed without requesting a backend. The handshake identifies a
+synthetic read-only fixture, not an authenticated session. Its adapter loads
+folders, paginates cached mail, and reads text-only details and thread
+members; it never invokes trust, fetch, files, auth, sync or mutation.
+
+For a future isolated export, copy only offline-entry/app as app, the pure
+lib/offline/reader adapter, and components/ui/button; resolve the @ alias to
+that isolated source root and use the pinned frontend dependencies. Never
+import or alias the legacy app layout, desktop runtime, or a writable cache.
+No asset build, trusted injection, CSP change, browser execution or launch
+switch is supplied by this source patch. Run node --test
+desktop/frontend/lib/offline/reader.test.mjs
+desktop/frontend/offline-entry/safety.test.mjs for the small source/adapter
+contract.
+
+For the isolated export handoff, tools/prepare.mjs stages a closed source
+set and exact production lockfile inputs in a fresh offline-entry directory.
+It makes no network request and executes no package command. In the future
+approved build environment use the pinned package manager with the frozen
+lockfile, then pnpm exec next build in that isolated directory. Do not invoke
+the production pnpm build script: its settings/notes generators are absent
+and intentionally outside this fixture. Production TypeScript excludes the
+isolated directory; the staged root verifies only its own source set.
+
+An export manifest must be trusted and pinned by SHA256 independently of
+the asset directory. The verifier checks the exact file set and bytes, the
+local index and Next static assets, and rejects symlinks. It is an input
+contract, not a native capability or a mount. A subsequent host must embed
+the same verified immutable bytes (not verify then serve a mutable path);
+review the actual export against the existing CSP. In particular any
+generated inline hydration bootstrap that fails the strict CSP is still a
+blocking integration issue, not permission to widen that policy. Only then
+may a separate named local fixture window register an exact read-only
+command allowlist and its synthetic handshake. The current Tauri settings,
+capabilities and mounts remain unchanged. No export, CSP compatibility or
+native injection has been verified by this patch.
+
+### Native fixture gate status
+
+offline_fixture_host is compiled in Rust unit tests or with the non-default
+offline-next-host feature. It documents the
+future private window label, exact local home, bounded methods, and required
+per-document handshake. The synthetic status does not claim a connected
+session. A plain request cannot carry the source window, document URL,
+profile or trust override. The candidate contract checks those first two
+values from its native caller and rejects reads before handshake; native
+navigation/close must invalidate that handshake at eventual integration.
+
+No command, protocol, fixture window, webview injection or capability is
+registered. The optional Tauri lifecycle plugin cannot authorize the
+fixture window: it blocks its navigation and clears fixture readiness on
+native page start and close. The normal builder is unchanged without the
+feature. Even with the feature, shipped_asset() returns None; if a later
+patch supplies a proof before transport wiring exists, startup fails closed.
+ The test-only digest parameters are synthetic stand-ins,
+not a native proof API; do not expose them to the webview. The still-missing
+prerequisite is a reviewed Next export embedded as exact immutable bytes
+with its independent pinned manifest, and verified script execution under
+the strict CSP. No asset or new invoke permission is activated without it.
+
+The exact activation gates are shipped_asset(), the private VerifiedCommandFrame
+constructor, and the native attach guard. The packaged asset owner must
+verify and serve the same immutable bytes atomically. A future dedicated
+ACL/invoke adapter must prove per-request frame origin, not rely solely on
+the top-level WebView URL or a string from IPC. Actual native event ordering,
+per-document invalidation and strict CSP on the reviewed export must then
+be demonstrated before installing a capability. No speculative inject
+script or default-off mount is shipped by this source patch.
+
+### Isolated reader and asset handoff
+
+The isolated Next entry and disabled host use GetOfflineEmail, never the
+unrestricted GetEmail detail result. Only cached text, sender labels and
+non-inline attachment display fields are used. Timestamp comes from the
+selected header. This does not alter the Go/Wails entry or its wire contract.
+The Linux tests/disk.py rehearsal replays the original synthetic Go v15
+folder, page, display detail and thread results through the same restricted
+Rust request handler, separately from the general preview comparison. It does
+not attest an actual native frame or run the Next renderer.
+
+snapshotOfflineAssets is for a private, quiescent build directory only. It
+retains checked bytes and supplies copies for a future compiled asset owner;
+do not re-read mutable export paths or accept manifest pins through IPC.
+Neither a trusted Next export, its independently approved digest, per-frame
+native origin proof nor local script policy is shipped here. The host remains
+off; the snapshot object does not authorize navigation, injection or startup.
