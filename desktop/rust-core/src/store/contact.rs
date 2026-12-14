@@ -1,0 +1,498 @@
+//! 通讯录容器、联系人, 以及收件人补全的两个来源 (通讯录与最近往来)。
+
+use std::collections::HashMap;
+
+use rusqlite::{Transaction, params, params_from_iter, types::Value};
+use serde::{Deserialize, Serialize};
+
+use super::{
+    Store, StoreError, StoreResult,
+    like::escape_like,
+    pim_objects::{MyRights, decode_rights, encode_rights},
+};
+
+/// 通讯录容器。
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AddressBook {
+    pub account_id: String,
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub sort_order: i64,
+    pub is_subscribed: bool,
+    pub is_default: bool,
+    pub my_rights: MyRights,
+}
+
+/// 联系人落库的形态。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ContactRow {
+    pub id: String,
+    pub address_book_ids: Vec<String>,
+    pub uid: String,
+    pub kind: String,
+    pub display_name: String,
+    pub sort_name: String,
+    /// 按偏好排序。
+    pub emails: Vec<ContactEmailRow>,
+    pub phones: Vec<String>,
+    pub organization: String,
+    pub keywords: Vec<String>,
+    pub has_photo: bool,
+    pub raw: String,
+    pub updated_at: i64,
+}
+
+/// 与 `is_in_address_book` 的 `$.email` 路径对应。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContactEmailRow {
+    #[serde(default)]
+    pub email: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub label: String,
+}
+
+/// 联系人列表的一行。数组字段读不出时为 `null`, 与 Go 的 nil 切片相同。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContactSummary {
+    pub account_id: String,
+    pub id: String,
+    pub address_book_ids: Option<Vec<String>>,
+    pub display_name: String,
+    pub organization: String,
+    pub email: String,
+    pub phone: String,
+    pub kind: String,
+    pub keywords: Option<Vec<String>>,
+    pub has_photo: bool,
+}
+
+/// 收件人补全的候选。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Recipient {
+    pub name: String,
+    pub email: String,
+}
+
+/// 用全量列表替换某账号的通讯录。
+pub fn replace_address_books(
+    tx: &Transaction<'_>,
+    account_id: &str,
+    list: &[AddressBook],
+) -> StoreResult<()> {
+    tx.execute(
+        "DELETE FROM address_books WHERE account_id = ?",
+        params![account_id],
+    )
+    .map_err(StoreError::query)?;
+    let mut stmt = tx
+        .prepare(
+            "INSERT INTO address_books (account_id, id, name, description, sort_order, is_subscribed, is_default, my_rights)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .map_err(StoreError::query)?;
+    for b in list {
+        stmt.execute(params![
+            account_id,
+            b.id,
+            b.name,
+            b.description,
+            b.sort_order,
+            i64::from(b.is_subscribed),
+            i64::from(b.is_default),
+            encode_rights(&b.my_rights)?,
+        ])
+        .map_err(StoreError::query)?;
+    }
+    Ok(())
+}
+
+/// 写入联系人。
+pub fn upsert_contacts(
+    tx: &Transaction<'_>,
+    account_id: &str,
+    list: &[ContactRow],
+) -> StoreResult<()> {
+    if list.is_empty() {
+        return Ok(());
+    }
+    let mut stmt = tx
+        .prepare(
+            "INSERT INTO contacts (account_id, id, address_book_ids, uid, kind, display_name, sort_name,
+                                   emails_json, phones_json, organization, raw_json, updated_at, search_text,
+                                   keywords_json, has_photo)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT (account_id, id) DO UPDATE SET
+                address_book_ids = excluded.address_book_ids, uid = excluded.uid, kind = excluded.kind,
+                display_name = excluded.display_name, sort_name = excluded.sort_name,
+                emails_json = excluded.emails_json, phones_json = excluded.phones_json,
+                organization = excluded.organization, raw_json = excluded.raw_json,
+                updated_at = excluded.updated_at, search_text = excluded.search_text,
+                keywords_json = excluded.keywords_json, has_photo = excluded.has_photo",
+        )
+        .map_err(StoreError::query)?;
+    for c in list {
+        let books = serde_json::to_string(&c.address_book_ids).map_err(StoreError::Encode)?;
+        let emails = serde_json::to_string(&c.emails).map_err(StoreError::Encode)?;
+        let phones = serde_json::to_string(&c.phones).map_err(StoreError::Encode)?;
+        let keywords = serde_json::to_string(&c.keywords).map_err(StoreError::Encode)?;
+
+        let search: Vec<&str> = [c.display_name.as_str(), c.organization.as_str()]
+            .into_iter()
+            .chain(c.emails.iter().map(|e| e.email.as_str()))
+            .chain(c.phones.iter().map(String::as_str))
+            .chain(c.keywords.iter().map(String::as_str))
+            .collect();
+
+        stmt.execute(params![
+            account_id,
+            c.id,
+            books,
+            c.uid,
+            c.kind,
+            c.display_name,
+            c.sort_name,
+            emails,
+            phones,
+            c.organization,
+            c.raw,
+            c.updated_at,
+            search.join(" ").to_lowercase(),
+            keywords,
+            i64::from(c.has_photo),
+        ])
+        .map_err(StoreError::query)?;
+    }
+    Ok(())
+}
+
+impl Store {
+    /// 列出全部账号的通讯录。
+    pub fn address_books(&self) -> StoreResult<Vec<AddressBook>> {
+        self.read(|db| {
+            let mut stmt = db
+                .prepare(
+                    "SELECT b.account_id, b.id, b.name, b.description, b.sort_order, b.is_subscribed, b.is_default, b.my_rights
+                     FROM address_books b
+                     LEFT JOIN accounts a ON a.id = b.account_id
+                     ORDER BY COALESCE(a.is_personal, 0) DESC, b.account_id, b.is_default DESC, b.sort_order, b.name",
+                )
+                .map_err(StoreError::query)?;
+            let rows = stmt
+                .query_map([], |row| {
+                    Ok(AddressBook {
+                        account_id: row.get(0)?,
+                        id: row.get(1)?,
+                        name: row.get(2)?,
+                        description: row.get(3)?,
+                        sort_order: row.get(4)?,
+                        is_subscribed: row.get::<_, i64>(5)? != 0,
+                        is_default: row.get::<_, i64>(6)? != 0,
+                        my_rights: decode_rights(&row.get::<_, String>(7)?),
+                    })
+                })
+                .map_err(StoreError::query)?;
+            rows.collect::<Result<Vec<_>, _>>()
+                .map_err(StoreError::query)
+        })
+    }
+
+    /// 列出联系人。`account_id` / `book_id` 为空表示不按其过滤; `query` 为空表示不检索。
+    pub fn contacts(
+        &self,
+        account_id: &str,
+        book_id: &str,
+        query: &str,
+        limit: i64,
+    ) -> StoreResult<Vec<ContactSummary>> {
+        let mut sql = String::from(
+            "SELECT account_id, id, address_book_ids, display_name, organization, emails_json, phones_json,
+                    kind, keywords_json, has_photo
+             FROM contacts c WHERE 1 = 1",
+        );
+        let mut args = Vec::new();
+        if !account_id.is_empty() {
+            sql.push_str(" AND account_id = ?");
+            args.push(Value::Text(account_id.to_owned()));
+        }
+        if !book_id.is_empty() {
+            sql.push_str(
+                " AND EXISTS (SELECT 1 FROM json_each(c.address_book_ids) WHERE value = ?)",
+            );
+            args.push(Value::Text(book_id.to_owned()));
+        }
+        let q = query.trim();
+        if !q.is_empty() {
+            sql.push_str(r" AND search_text LIKE ? ESCAPE '\'");
+            args.push(Value::Text(format!("%{}%", escape_like(&q.to_lowercase()))));
+        }
+        sql.push_str(" ORDER BY sort_name LIMIT ?");
+        args.push(Value::Integer(limit));
+
+        self.read(|db| {
+            let mut stmt = db.prepare(&sql).map_err(StoreError::query)?;
+            let rows = stmt
+                .query_map(params_from_iter(args), |row| {
+                    let books: String = row.get(2)?;
+                    let emails: String = row.get(5)?;
+                    let phones: String = row.get(6)?;
+                    let keywords: String = row.get(8)?;
+                    Ok(ContactSummary {
+                        account_id: row.get(0)?,
+                        id: row.get(1)?,
+                        address_book_ids: serde_json::from_str(&books).ok().flatten(),
+                        display_name: row.get(3)?,
+                        organization: row.get(4)?,
+                        email: first_email(&emails),
+                        phone: first_phone(&phones),
+                        kind: row.get(7)?,
+                        keywords: serde_json::from_str(&keywords).ok().flatten(),
+                        has_photo: row.get::<_, i64>(9)? != 0,
+                    })
+                })
+                .map_err(StoreError::query)?;
+            rows.collect::<Result<Vec<_>, _>>()
+                .map_err(StoreError::query)
+        })
+    }
+
+    /// id → uid (只含存在的联系人)。
+    pub fn contact_uids(&self, account_id: &str) -> StoreResult<HashMap<String, String>> {
+        self.read(|db| {
+            let mut stmt = db
+                .prepare("SELECT id, uid FROM contacts WHERE account_id = ?")
+                .map_err(StoreError::query)?;
+            let rows = stmt
+                .query_map(params![account_id], |row| Ok((row.get(0)?, row.get(1)?)))
+                .map_err(StoreError::query)?;
+            rows.collect::<Result<_, _>>().map_err(StoreError::query)
+        })
+    }
+
+    /// 读单个联系人原文, 没有时返回 [`StoreError::NotFound`]。
+    pub fn contact(&self, account_id: &str, id: &str) -> StoreResult<String> {
+        self.read(|db| {
+            db.query_row(
+                "SELECT raw_json FROM contacts WHERE account_id = ? AND id = ?",
+                params![account_id, id],
+                |row| row.get(0),
+            )
+            .map_err(StoreError::query)
+        })
+    }
+
+    /// 在最近的往来邮件里找地址 (发件人、收件人、抄送), 按出现次数排序。
+    /// 通讯录只收了少数人, 平时写信的对象大多只存在于往来记录里。
+    pub fn search_correspondents(&self, query: &str, limit: i64) -> StoreResult<Vec<Recipient>> {
+        let q = query.trim().to_lowercase();
+        if q.is_empty() {
+            return Ok(Vec::new());
+        }
+        let like = format!("%{}%", escape_like(&q));
+        let prefix = format!("{}%", escape_like(&q));
+        self.read(|db| {
+            let mut stmt = db
+                .prepare(
+                    r"WITH recent AS (
+                        SELECT from_json, to_json, cc_json FROM emails ORDER BY received_at DESC LIMIT 5000
+                    ), addrs AS (
+                        SELECT json_extract(a.value, '$.name') AS name, LOWER(json_extract(a.value, '$.email')) AS email
+                        FROM recent r, json_each(r.from_json) a
+                        UNION ALL
+                        SELECT json_extract(a.value, '$.name'), LOWER(json_extract(a.value, '$.email'))
+                        FROM recent r, json_each(r.to_json) a
+                        UNION ALL
+                        SELECT json_extract(a.value, '$.name'), LOWER(json_extract(a.value, '$.email'))
+                        FROM recent r, json_each(r.cc_json) a
+                    )
+                    SELECT MAX(COALESCE(name, '')), email, COUNT(*) AS n
+                    FROM addrs
+                    WHERE email LIKE ?1 ESCAPE '\' OR LOWER(COALESCE(name, '')) LIKE ?1 ESCAPE '\'
+                    GROUP BY email
+                    ORDER BY CASE WHEN email LIKE ?2 ESCAPE '\' THEN 0 ELSE 1 END, n DESC
+                    LIMIT ?3",
+                )
+                .map_err(StoreError::query)?;
+            let rows = stmt
+                .query_map(params![like, prefix, limit], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+                })
+                .map_err(StoreError::query)?;
+            let mut out = Vec::new();
+            for row in rows {
+                let (name, email) = row.map_err(StoreError::query)?;
+                match email {
+                    Some(email) if email.contains('@') => out.push(Recipient { name, email }),
+                    _ => {}
+                }
+            }
+            Ok(out)
+        })
+    }
+
+    /// 在全部账号的联系人里按姓名或地址前缀/子串检索邮箱, 供收件人补全。
+    pub fn search_recipients(&self, query: &str, limit: i64) -> StoreResult<Vec<Recipient>> {
+        let q = query.trim().to_lowercase();
+        if q.is_empty() {
+            return Ok(Vec::new());
+        }
+        let like = format!("%{}%", escape_like(&q));
+        let prefix = format!("{}%", escape_like(&q));
+        self.read(|db| {
+            let mut stmt = db
+                .prepare(
+                    r"SELECT DISTINCT c.display_name, json_extract(e.value, '$.email') AS email
+                    FROM contacts c, json_each(c.emails_json) e
+                    WHERE LOWER(c.display_name) LIKE ?1 ESCAPE '\' OR LOWER(json_extract(e.value, '$.email')) LIKE ?1 ESCAPE '\'
+                    ORDER BY
+                        CASE WHEN LOWER(json_extract(e.value, '$.email')) LIKE ?2 ESCAPE '\' THEN 0
+                             WHEN LOWER(c.display_name) LIKE ?2 ESCAPE '\' THEN 1 ELSE 2 END,
+                        c.sort_name
+                    LIMIT ?3",
+                )
+                .map_err(StoreError::query)?;
+            let rows = stmt
+                .query_map(params![like, prefix, limit], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+                })
+                .map_err(StoreError::query)?;
+            let mut out = Vec::new();
+            for row in rows {
+                let (name, email) = row.map_err(StoreError::query)?;
+                match email {
+                    Some(email) if !email.is_empty() => out.push(Recipient { name, email }),
+                    _ => {}
+                }
+            }
+            Ok(out)
+        })
+    }
+}
+
+fn first_email(emails_json: &str) -> String {
+    serde_json::from_str::<Option<Vec<ContactEmailRow>>>(emails_json)
+        .ok()
+        .flatten()
+        .and_then(|list| list.into_iter().next())
+        .map(|e| e.email)
+        .unwrap_or_default()
+}
+
+fn first_phone(phones_json: &str) -> String {
+    serde_json::from_str::<Option<Vec<String>>>(phones_json)
+        .ok()
+        .flatten()
+        .and_then(|list| list.into_iter().next())
+        .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use rusqlite::params;
+
+    use super::{AddressBook, ContactEmailRow, ContactRow, replace_address_books, upsert_contacts};
+    use crate::store::{StoreError, testing};
+
+    fn contact(id: &str, name: &str, email: &str, book: &str) -> ContactRow {
+        ContactRow {
+            id: id.to_owned(),
+            address_book_ids: vec![book.to_owned()],
+            uid: format!("uid-{id}"),
+            display_name: name.to_owned(),
+            sort_name: name.to_owned(),
+            emails: vec![ContactEmailRow {
+                email: email.to_owned(),
+                label: String::new(),
+            }],
+            phones: vec!["+420 123".to_owned()],
+            raw: "{}".to_owned(),
+            ..ContactRow::default()
+        }
+    }
+
+    #[test]
+    fn contacts_filter_and_search() {
+        let (store, _dir) = testing::open();
+        store
+            .write(|tx| {
+                replace_address_books(
+                    tx,
+                    "a",
+                    &[AddressBook {
+                        id: "b1".to_owned(),
+                        name: "Main".to_owned(),
+                        ..AddressBook::default()
+                    }],
+                )?;
+                upsert_contacts(
+                    tx,
+                    "a",
+                    &[
+                        contact("c1", "Alice", "alice@example.com", "b1"),
+                        contact("c2", "Bob", "bob@example.com", "b2"),
+                    ],
+                )
+            })
+            .unwrap();
+
+        let all = store.contacts("", "", "", 100).unwrap();
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[0].email, "alice@example.com");
+        assert_eq!(all[0].phone, "+420 123");
+        assert_eq!(all[0].keywords, Some(Vec::new()));
+        assert_eq!(store.contacts("a", "b2", "", 100).unwrap()[0].id, "c2");
+        assert_eq!(store.contacts("", "", "ALICE@", 100).unwrap().len(), 1);
+        assert_eq!(store.contacts("", "", "%", 100).unwrap().len(), 0);
+        assert_eq!(store.contact_uids("a").unwrap()["c1"], "uid-c1");
+        assert_eq!(store.contact("a", "c1").unwrap(), "{}");
+        assert!(matches!(store.contact("a", "x"), Err(StoreError::NotFound)));
+
+        let found = store.search_recipients("bo", 10).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].email, "bob@example.com");
+        assert!(store.search_recipients("  ", 10).unwrap().is_empty());
+
+        let json = serde_json::to_value(&all[0]).unwrap();
+        assert_eq!(json["addressBookIds"][0], "b1");
+        assert_eq!(json["hasPhoto"], false);
+    }
+
+    // 往来邮件与收件人补全都用 LIKE ... ESCAPE '\'; 转义符丢了时 SQLite 直接报错,
+    // 通讯录点开联系人就是 "SQL logic error: ESCAPE expression must be a single character"。
+    // (Go 的 TestCorrespondentQueries 中属于本模块的部分; 邮件由 SQL 直接写入。)
+    #[test]
+    fn correspondent_queries() {
+        let (store, _dir) = testing::open();
+        store
+            .write(|tx| {
+                for (id, from, at) in [
+                    (
+                        "m1",
+                        r#"[{"name":"Zhang_Wei","email":"zhang_wei@example.com"}]"#,
+                        1_700_000_002_i64,
+                    ),
+                    (
+                        "m2",
+                        r#"[{"name":"Li","email":"zhangxwei@example.com"}]"#,
+                        1_700_000_001,
+                    ),
+                ] {
+                    tx.execute(
+                        "INSERT INTO emails (account_id, id, from_json, received_at) VALUES ('c', ?1, ?2, ?3)",
+                        params![id, from, at],
+                    )
+                    .map_err(StoreError::query)?;
+                }
+                Ok(())
+            })
+            .unwrap();
+
+        let got = store.search_correspondents("zhang_", 10).unwrap();
+        // 下划线按字面匹配, 不能把 zhangxwei 也算进来。
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].email, "zhang_wei@example.com");
+        assert_eq!(got[0].name, "Zhang_Wei");
+    }
+}
