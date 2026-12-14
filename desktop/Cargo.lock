@@ -508,7 +508,9 @@ dependencies = [
 name = "czlmail-core"
 version = "0.0.0"
 dependencies = [
+ "base64 0.23.1",
  "dirs",
+ "getrandom 0.4.4",
  "html5ever",
  "jiff",
  "psl",
