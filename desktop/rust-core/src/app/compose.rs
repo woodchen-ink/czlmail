@@ -55,7 +55,7 @@ impl App {
         &self,
         dialog: FileDialog,
     ) -> Result<Option<PathBuf>, DialogError> {
-        let host = self.desktop_host().ok_or(DialogError)?;
+        let host = self.desktop_host().ok_or_else(DialogError::failed)?;
         host.save_file_dialog(dialog).await
     }
 
@@ -63,7 +63,7 @@ impl App {
         &self,
         dialog: FileDialog,
     ) -> Result<Option<PathBuf>, DialogError> {
-        let host = self.desktop_host().ok_or(DialogError)?;
+        let host = self.desktop_host().ok_or_else(DialogError::failed)?;
         host.open_file_dialog(dialog).await
     }
 
@@ -71,7 +71,7 @@ impl App {
         &self,
         dialog: FileDialog,
     ) -> Result<Vec<PathBuf>, DialogError> {
-        let host = self.desktop_host().ok_or(DialogError)?;
+        let host = self.desktop_host().ok_or_else(DialogError::failed)?;
         host.open_files_dialog(dialog).await
     }
 

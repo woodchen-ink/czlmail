@@ -158,7 +158,7 @@ impl App {
         };
         let picked = match self.desktop_host() {
             Some(h) => h.open_file_dialog(dialog).await,
-            None => Err(crate::shell::DialogError),
+            None => Err(crate::shell::DialogError::failed()),
         };
         let Some(path) = picked? else {
             return Ok(0);
