@@ -44,6 +44,12 @@ pub(crate) trait Session: Send + Sync {
     /// 在持锁时调用, 不能阻塞。
     fn stop(&self);
 
+    /// 这个会话的同步器。各领域的方法经 [`Route::syncer`] 拿它直接调同步器的方法;
+    /// 测试里的假会话没有同步器, 返回 `None`。
+    fn syncer(&self) -> Option<Arc<crate::syncer::Syncer>> {
+        None
+    }
+
     /// 本地缓存不完整时让服务端补齐文件夹的这一页 (Go 的 `Syncer.FillMailboxPage`)。
     async fn fill_mailbox_page(
         &self,
@@ -200,6 +206,14 @@ pub(crate) struct Route {
     pub(crate) session: Arc<dyn Session>,
     /// 服务器认识的账号 id, 直接拼 JMAP 请求时用它; 会话的方法照旧收本机账号 id。
     pub(crate) server_id: String,
+}
+
+impl Route {
+    /// 这个会话的同步器 (Go 的 `syncerFor`); 会话没有同步器时按未登录报 2002。
+    /// 同步器的方法收本机账号 id, 直接拼 JMAP 请求时用 [`Route::server_id`]。
+    pub(crate) fn syncer(&self) -> AppResult<Arc<crate::syncer::Syncer>> {
+        self.session.syncer().ok_or_else(not_signed_in)
+    }
 }
 
 /// 会话正在恢复时 route 等它连上的上限。
