@@ -107,6 +107,9 @@ pub(crate) fn build(
             .title_bar_style(tauri::TitleBarStyle::Overlay)
             .hidden_title(true);
     }
+    // 关掉 WebView2 自带的浏览器快捷键 (F5 / Ctrl+R 刷新、Ctrl+F、Ctrl+P 等, 同 Wails 的默认):
+    // 界面的快捷键表 (lib/shortcuts.ts) 按这些键可自由绑定来设计; 复制粘贴不受影响。
+    let builder = builder.browser_accelerator_keys(false);
     let window = builder.build()?;
     // 先把窗口挪回上次的位置: 这时窗口已创建, 还没显示。
     memory.restore(&window);
