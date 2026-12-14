@@ -21,6 +21,8 @@ mod native_smime_cms;
 
 mod native_smime_verify;
 
+mod native_smime_ber;
+
 mod native_calendar_clock;
 
 mod native_pim_read;

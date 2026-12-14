@@ -31,10 +31,16 @@ sha2 = "0.11"
 subtle = "2.6"
 html-escape = "0.2"
 mail-parser = "=0.11.1"
-# openssl = "0.10"
 x509-parser = "0.17"
 webbrowser = "1"
 reqwest = { version = "=0.13.5", default-features = false, features = ["blocking", "rustls", "form", "json"] }
+rsa = { version = "0.10", features = ["pkcs1v15"] }
+p256 = "0.14"
+p384 = "0.14"
+sha1 = "0.11"
+rustls-native-certs = "0.8"
+rustls-pki-types = "1"
+rustls-webpki = { version = "0.103", default-features = false, features = ["std", "aws-lc-rs"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
@@ -58,3 +64,7 @@ security-framework = "3"
 
 [lints.rust]
 unsafe_code = "deny"
+
+[dev-dependencies]
+rcgen = "0.14"
+getrandom = { version = "0.4", features = ["sys_rng"] }

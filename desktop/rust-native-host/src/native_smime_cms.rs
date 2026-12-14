@@ -1,10 +1,11 @@
-//! Legacy S/MIME signed attributes and selected certificate checks using
-//! OpenSSL's RSA/ECDSA signer. SHA-1 is retained only as the old certificate
-//! identifier; all signed payloads and attributes use SHA-256.
+//! Legacy S/MIME signed attributes and selected certificate checks, signed
+//! with pure Rust RSA (PKCS#1 v1.5) / ECDSA (P-256, P-384). SHA-1 is retained
+//! only as the old certificate identifier; all signed payloads and
+//! attributes use SHA-256. Port of `internal/smime/cms.go` + `imported.go`.
 use crate::{native_smime_mime::{DetachedSigner,SignError},platform_keyring::DesktopKeyring};
+use crate::native_smime_verify::{PROBLEM_ADDRESS,check_usable,thumbprint};
 use base64::{Engine,engine::general_purpose::STANDARD};
-use openssl::{asn1::Asn1Time,hash::MessageDigest,nid::Nid,pkey::{Id,PKey,Private},
-    rsa::Padding,sign::Signer,x509::X509};
+use rsa::pkcs8::{DecodePrivateKey,DecodePublicKey};
 use rusqlite::{Connection,OptionalExtension};
 use serde::Deserialize;
 use sha2::{Digest,Sha256};
@@ -26,7 +27,22 @@ const ONE:&[u8]=&[2,1,1];
 struct Choice {thumbprint:String}
 #[derive(Deserialize)]
 struct Imported {key:String,certs:Vec<String>}
-pub struct SelectedSigner {key:PKey<Private>,leaf:X509,chain:Vec<Vec<u8>>,identity:String}
+
+enum SigningKey {
+    Rsa(Box<rsa::PrivateKey>),
+    P256(p256::ecdsa::SigningKey),
+    P384(p384::ecdsa::SigningKey),
+}
+pub struct SelectedSigner {
+    key:SigningKey,
+    leaf:Vec<u8>,
+    issuer:Vec<u8>,
+    serial:Vec<u8>,
+    not_before:i64,
+    not_after:i64,
+    chain:Vec<Vec<u8>>,
+    identity:String,
+}
 
 pub fn from_saved_choice(
     db:&Connection,service:&str,address:&str,
@@ -41,11 +57,13 @@ pub fn from_saved_choice(
     let choice=all.get(&address.to_lowercase()).ok_or(SignError::Certificate)?;
     let mut record=DesktopKeyring.read_imported_signer(service,&choice.thumbprint).map_err(|_| SignError::Certificate)?
         .ok_or(SignError::Certificate)?;
-    let parsed=decode_imported(&record,&choice.thumbprint,address);
+    let parsed=decode_imported(&record,&choice.thumbprint,address,now());
     record.fill(0);
     parsed
 }
-fn decode_imported(bytes:&[u8],thumbprint:&str,address:&str)->Result<SelectedSigner,SignError> {
+fn now()->i64 {jiff::Timestamp::now().as_second()}
+
+fn decode_imported(bytes:&[u8],thumbprint:&str,address:&str,now:i64)->Result<SelectedSigner,SignError> {
     if bytes.len()>64<<10 {return Err(SignError::Limit);}
     let Imported{key,certs}=serde_json::from_slice(bytes).map_err(|_| SignError::Certificate)?;
     if certs.is_empty() || certs.len()>16 {return Err(SignError::Certificate);}
@@ -53,122 +71,202 @@ fn decode_imported(bytes:&[u8],thumbprint:&str,address:&str)->Result<SelectedSig
     let decoded=STANDARD.decode(&key).map_err(|_| SignError::Certificate);
     key.fill(0);
     let mut key_der=decoded?;
-    let parsed=PKey::private_key_from_pkcs8(&key_der).map_err(|_| SignError::Certificate);
+    let parsed=decode_key(&key_der);
     key_der.fill(0);
-    let key=parsed?;
+    let key=parsed.ok_or(SignError::Certificate)?;
     let leaf_der=STANDARD.decode(&certs[0]).map_err(|_| SignError::Certificate)?;
-    let leaf=X509::from_der(&leaf_der).map_err(|_| SignError::Certificate)?;
-    check_certificate(&leaf,&leaf_der,&key,thumbprint,address)?;
+    let (rest,leaf)=X509Certificate::from_der(&leaf_der).map_err(|_| SignError::Certificate)?;
+    if !rest.is_empty() {return Err(SignError::Certificate);}
+    check_certificate(&leaf,&leaf_der,&key,thumbprint,address,now)?;
+    let validity=leaf.validity();
+    let (not_before,not_after)=(validity.not_before.timestamp(),validity.not_after.timestamp());
+    let issuer=leaf.issuer().as_raw().to_vec();
+    let serial=leaf.raw_serial().to_vec();
     let mut chain=Vec::new();
     for data in &certs[1..] {
         let der=STANDARD.decode(data).map_err(|_| SignError::Certificate)?;
-        let cert=X509::from_der(&der).map_err(|_| SignError::Certificate)?;
-        let issuer=cert.issuer_name().to_der().map_err(|_| SignError::Certificate)?;
-        let subject=cert.subject_name().to_der().map_err(|_| SignError::Certificate)?;
-        if issuer!=subject {chain.push(der);}
+        let (_,cert)=X509Certificate::from_der(&der).map_err(|_| SignError::Certificate)?;
+        // Self-signed roots are not attached.
+        if cert.issuer().as_raw()!=cert.subject().as_raw() {chain.push(der);}
     }
-    Ok(SelectedSigner{key,leaf,chain,identity:address.to_owned()})
+    Ok(SelectedSigner{key,leaf:leaf_der,issuer,serial,not_before,not_after,chain,identity:address.to_owned()})
+}
+fn decode_key(der:&[u8])->Option<SigningKey> {
+    if let Ok(key)=rsa::PrivateKey::from_pkcs8_der(der) {return Some(SigningKey::Rsa(Box::new(key)));}
+    if let Ok(key)=p256::SecretKey::from_pkcs8_der(der) {return Some(SigningKey::P256(key.into()));}
+    if let Ok(key)=p384::SecretKey::from_pkcs8_der(der) {return Some(SigningKey::P384(key.into()));}
+    None
 }
 fn check_certificate(
-    leaf:&X509,der:&[u8],key:&PKey<Private>,thumbprint:&str,address:&str,
+    leaf:&X509Certificate<'_>,der:&[u8],key:&SigningKey,thumb:&str,address:&str,now:i64,
 )->Result<(),SignError> {
-    if !matches!(key.id(),Id::RSA|Id::EC) {return Err(SignError::Certificate);}
-    let public=leaf.public_key().map_err(|_| SignError::Certificate)?;
-    if !public.public_eq(key) {return Err(SignError::Certificate);}
-    let thumb=leaf.digest(MessageDigest::sha1()).map_err(|_| SignError::Certificate)?;
-    if !hex(&thumb).eq_ignore_ascii_case(thumbprint) {return Err(SignError::WrongIdentity);}
-    let (_,parsed)=X509Certificate::from_der(der).map_err(|_| SignError::Certificate)?;
-    let usage=parsed.key_usage().map_err(|_| SignError::Certificate)?;
-    if usage.is_some_and(|u| !u.value.digital_signature() && !u.value.non_repudiation()) {
-        return Err(SignError::Certificate);
+    let spki=leaf.public_key().raw;
+    let matches=match key {
+        SigningKey::Rsa(key)=>rsa::PublicKey::from_public_key_der(spki).is_ok_and(|public| public==key.to_public_key()),
+        SigningKey::P256(key)=>p256::ecdsa::VerifyingKey::from_public_key_der(spki).is_ok_and(|public| &public==key.verifying_key()),
+        SigningKey::P384(key)=>p384::ecdsa::VerifyingKey::from_public_key_der(spki).is_ok_and(|public| &public==key.verifying_key()),
+    };
+    if !matches {return Err(SignError::Certificate);}
+    if !thumbprint(der).eq_ignore_ascii_case(thumb) {return Err(SignError::WrongIdentity);}
+    match check_usable(leaf,address,now) {
+        ""=>Ok(()),
+        PROBLEM_ADDRESS=>Err(SignError::WrongIdentity),
+        _=>Err(SignError::Certificate),
     }
-    let extended=parsed.extended_key_usage().map_err(|_| SignError::Certificate)?;
-    if extended.is_some_and(|u| !u.value.email_protection && !u.value.any) { return Err(SignError::Certificate); }
-    let subject=leaf.subject_name().entries_by_nid(Nid::PKCS9_EMAILADDRESS).any(|entry|
-        entry.data().as_utf8().ok().is_some_and(|value| address.eq_ignore_ascii_case(&value.to_string())));
-    let alt=leaf.subject_alt_names().is_some_and(|answers| answers.iter().any(|name|
-        name.email().is_some_and(|value| address.eq_ignore_ascii_case(value))));
-    if !subject&&!alt {return Err(SignError::WrongIdentity);}
-    check_valid(leaf)
-}
-fn check_valid(leaf:&X509)->Result<(),SignError> {
-    use std::cmp::Ordering::{Less,Greater};
-    let now=Asn1Time::from_unix(jiff::Timestamp::now().as_second()).map_err(|_| SignError::Certificate)?;
-    if leaf.not_before().compare(&now).map_err(|_| SignError::Certificate)?==Greater
-        || leaf.not_after().compare(&now).map_err(|_| SignError::Certificate)?==Less {
-        return Err(SignError::Certificate);
-    }
-    Ok(())
 }
 
 impl SelectedSigner {
     pub fn identity(&self)->&str { &self.identity }
-}
-impl DetachedSigner for SelectedSigner {
-    fn sign_detached(&mut self,canonical:&[u8])->Result<Vec<u8>,SignError> {
-        check_valid(&self.leaf)?;
-        let algorithm=match self.key.id() {
-            Id::RSA=>sequence(&[oid(RSA),NULL.to_vec()]),
-            Id::EC=>sequence(&[oid(ECDSA)]),
-            _=>return Err(SignError::Certificate),
+
+    fn check_valid(&self,now:i64)->Result<(),SignError> {
+        if now<self.not_before||now>self.not_after {return Err(SignError::Certificate);}
+        Ok(())
+    }
+
+    /// Detached CMS SignedData over `canonical`, signed at `signed_at`.
+    fn sign_at(&self,canonical:&[u8],signed_at:i64)->Result<Vec<u8>,SignError> {
+        use p256::ecdsa::signature::hazmat::PrehashSigner;
+        let algorithm=match self.key {
+            SigningKey::Rsa(_)=>sequence(&[oid(RSA),NULL.to_vec()]),
+            SigningKey::P256(_)|SigningKey::P384(_)=>sequence(&[oid(ECDSA)]),
         };
         let sha=sequence(&[oid(SHA256),NULL.to_vec()]);
         let digest=Sha256::digest(canonical);
         let attr=set(vec![
             attribute(CONTENT_TYPE,oid(CMS_DATA)),
             attribute(MESSAGE_DIGEST,tlv(4,&digest)),
-            attribute(SIGNING_TIME,time_der()),
+            attribute(SIGNING_TIME,time_der(signed_at)?),
         ]);
-        let mut signer=Signer::new(MessageDigest::sha256(),&self.key).map_err(|_| SignError::Crypto)?;
-        if self.key.id()==Id::RSA {signer.set_rsa_padding(Padding::PKCS1).map_err(|_| SignError::Crypto)?;}
-        signer.update(&attr).map_err(|_| SignError::Crypto)?;
-        let sig=signer.sign_to_vec().map_err(|_| SignError::Crypto)?;
-        let serial=self.leaf.serial_number().to_bn().map_err(|_| SignError::Certificate)?;
-        if serial.is_negative() {return Err(SignError::Certificate);}
-        let serial=integer(serial.to_vec());
-        let issuer=self.leaf.issuer_name().to_der().map_err(|_| SignError::Certificate)?;
-        let signer_id=sequence(&[issuer,serial]);
+        // The signature covers the attributes as SET OF; SignerInfo carries
+        // them as [0] IMPLICIT.
+        let hash=Sha256::digest(&attr);
+        let sig=match &self.key {
+            SigningKey::Rsa(key)=>key.pkcs1v15_sign_prehash::<Sha256>(&hash).map_err(|_| SignError::Crypto)?,
+            SigningKey::P256(key)=>{
+                let sig:p256::ecdsa::Signature=key.sign_prehash(&hash).map_err(|_| SignError::Crypto)?;
+                sig.to_der().as_bytes().to_vec()
+            }
+            SigningKey::P384(key)=>{
+                let sig:p384::ecdsa::Signature=key.sign_prehash(&hash).map_err(|_| SignError::Crypto)?;
+                sig.to_der().as_bytes().to_vec()
+            }
+        };
+        if self.serial.first().is_some_and(|b| b&0x80!=0) {return Err(SignError::Certificate);}
+        let signer_id=sequence(&[self.issuer.clone(),tlv(2,&self.serial)]);
         let mut context_attr=attr;
         context_attr[0]=0xa0;
         let info=sequence(&[ONE.to_vec(),signer_id,sha.clone(),context_attr,algorithm,tlv(4,&sig)]);
         let mut certs=self.chain.clone();
-        certs.push(self.leaf.to_der().map_err(|_| SignError::Certificate)?);
+        certs.push(self.leaf.clone());
         certs.sort();
         let certs=tlv(0xa0,&certs.concat());
         let signed=sequence(&[ONE.to_vec(),set(vec![sha]),sequence(&[oid(CMS_DATA)]),certs,set(vec![info])]);
         Ok(sequence(&[oid(CMS_SIGNED),tlv(0xa0,&signed)]))
     }
 }
-fn time_der()->Vec<u8> {
-    let t=jiff::Timestamp::now().to_zoned(jiff::tz::TimeZone::UTC);
+impl DetachedSigner for SelectedSigner {
+    fn sign_detached(&mut self,canonical:&[u8])->Result<Vec<u8>,SignError> {
+        let now=now();
+        self.check_valid(now)?;
+        self.sign_at(canonical,now)
+    }
+}
+/// UTCTime before 2050, GeneralizedTime from then on (RFC 5652 11.3).
+fn time_der(at:i64)->Result<Vec<u8>,SignError> {
+    let t=jiff::Timestamp::from_second(at).map_err(|_| SignError::Crypto)?.to_zoned_datetime(jiff::tz::TimeZone::UTC);
     let tail=format!("{:02}{:02}{:02}{:02}{:02}Z",t.month(),t.day(),t.hour(),t.minute(),t.second());
-    if (1950..2050).contains(&t.year()) {tlv(0x17,format!("{:02}{tail}",t.year()%100).as_bytes())}
-    else {tlv(0x18,format!("{:04}{tail}",t.year()).as_bytes())}
+    Ok(if (1950..2050).contains(&t.year()) {tlv(0x17,format!("{:02}{tail}",t.year()%100).as_bytes())}
+    else {tlv(0x18,format!("{:04}{tail}",t.year()).as_bytes())})
 }
 fn oid(bytes:&[u8])->Vec<u8> {tlv(6,bytes)}
-fn integer(mut bytes:Vec<u8>)->Vec<u8> {
-    if bytes.is_empty()||bytes.first().is_some_and(|w| w&128!=0) {bytes.insert(0,0);}
-    tlv(2,&bytes)
-}
 fn attribute(typ:&[u8],value:Vec<u8>)->Vec<u8> {sequence(&[oid(typ),set(vec![value])])}
 fn sequence(chunks:&[Vec<u8>])->Vec<u8> {tlv(0x30,&chunks.concat())}
+/// SET OF sorted by encoding (X.690 11.6).
 fn set(mut chunks:Vec<Vec<u8>>)->Vec<u8> {chunks.sort();tlv(0x31,&chunks.concat())}
-fn tlv(tag:u8,bytes:&[u8])->Vec<u8> {
-    let mut encoded=vec![tag];
-    let len=bytes.len();
-    if len<128 {encoded.push(len as u8);}
-    else {
-        let be=len.to_be_bytes();
-        let start=be.iter().position(|&b| b!=0).unwrap_or(be.len()-1);
-        encoded.push(0x80|(be.len()-start) as u8);
-        encoded.extend_from_slice(&be[start..]);
+fn tlv(tag:u8,bytes:&[u8])->Vec<u8> {crate::native_smime_ber::encode(&[tag],bytes)}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::native_smime_verify::testkit::{Chain,Kind,NOW,chain,chain_with,leaf_key};
+    use rcgen::{ExtendedKeyUsagePurpose,KeyUsagePurpose};
+
+    fn record(key:&[u8],certs:&[&[u8]])->Vec<u8> {
+        let certs:Vec<String>=certs.iter().map(|c| STANDARD.encode(c)).collect();
+        serde_json::to_vec(&serde_json::json!({"key":STANDARD.encode(key),"certs":certs})).unwrap_or_default()
     }
-    encoded.extend_from_slice(bytes);
-    encoded
-}
-fn hex(input:&[u8])->String {
-    const HEX:&[u8;16]=b"0123456789abcdef";
-    let mut out=String::new();
-    for &b in input {out.push(HEX[usize::from(b>>4)] as char);out.push(HEX[usize::from(b&15)] as char);}
-    out
+    impl SelectedSigner {
+        pub(crate) fn for_test(key:&[u8],certs:&[&[u8]],address:&str)->Result<Self,SignError> {
+            decode_imported(&record(key,certs),&thumbprint(certs[0]),address,NOW)
+        }
+    }
+    /// Detached CMS signature of `content` with the chain's leaf.
+    pub(crate) fn sign_raw(chain:&Chain,content:&[u8])->Vec<u8> {
+        let key=decode_key(&chain.key).expect("key");
+        let (_,leaf)=X509Certificate::from_der(&chain.leaf).expect("leaf");
+        let signer=SelectedSigner{key,leaf:chain.leaf.clone(),issuer:leaf.issuer().as_raw().to_vec(),
+            serial:leaf.raw_serial().to_vec(),not_before:0,not_after:i64::MAX,chain:vec![],identity:String::new()};
+        signer.sign_at(content,NOW).expect("sign")
+    }
+    fn email(kind:Kind)->Chain {chain(kind,"Martin@Example.cz",vec![ExtendedKeyUsagePurpose::EmailProtection])}
+
+    #[test]
+    fn native_smime_cms_signs_rsa_and_ecdsa() {
+        for kind in [Kind::Rsa,Kind::P256,Kind::P384] {
+            let chain=email(kind);
+            let mut signer=SelectedSigner::for_test(&chain.key,&[&chain.leaf,&chain.ca],"martin@example.cz")
+                .expect("usable");
+            assert_eq!(signer.identity(),"martin@example.cz");
+            // The self-signed root is not attached.
+            assert!(signer.chain.is_empty());
+            let content=b"Content-Type: text/plain\r\n\r\nahoj\r\n";
+            let der=signer.sign_detached(content).expect("sign");
+            assert_eq!(der[0],0x30);
+            assert_eq!(crate::native_smime_ber::ber_to_der(&der).as_deref(),Some(der.as_slice()),"signature is DER");
+        }
+    }
+
+    #[test]
+    fn native_smime_cms_signing_time_encoding() {
+        assert_eq!(time_der(NOW).ok(),Some(tlv(0x17,b"300101000000Z")));
+        assert_eq!(time_der(2_556_144_000).ok(),Some(tlv(0x18,b"20510101000000Z")));
+    }
+
+    #[test]
+    fn native_smime_cms_rejects_foreign_key() {
+        let chain=email(Kind::P256);
+        let other=leaf_key(Kind::P256).serialize_der();
+        assert!(matches!(SelectedSigner::for_test(&other,&[&chain.leaf],"martin@example.cz"),Err(SignError::Certificate)));
+        let rsa=leaf_key(Kind::Rsa).serialize_der();
+        assert!(matches!(SelectedSigner::for_test(&rsa,&[&chain.leaf],"martin@example.cz"),Err(SignError::Certificate)));
+    }
+
+    #[test]
+    fn native_smime_cms_check_usable() {
+        let chain=email(Kind::P256);
+        let saved=record(&chain.key,&[&chain.leaf]);
+        let thumb=thumbprint(&chain.leaf);
+        assert!(decode_imported(&saved,&thumb.to_lowercase(),"martin@example.cz",NOW).is_ok());
+        assert!(matches!(decode_imported(&saved,&thumb,"jiny@example.cz",NOW),Err(SignError::WrongIdentity)));
+        assert!(matches!(decode_imported(&saved,&"0".repeat(40),"martin@example.cz",NOW),Err(SignError::WrongIdentity)));
+        assert!(matches!(decode_imported(&saved,&thumb,"martin@example.cz",2_240_611_200),Err(SignError::Certificate)));
+
+        let (_,leaf)=X509Certificate::from_der(&chain.leaf).expect("leaf");
+        assert_eq!(check_usable(&leaf,"martin@example.cz",NOW),"");
+        assert_eq!(check_usable(&leaf,"jiny@example.cz",NOW),PROBLEM_ADDRESS);
+        assert_eq!(check_usable(&leaf,"",2_240_611_200),crate::native_smime_verify::PROBLEM_EXPIRED);
+        assert_eq!(check_usable(&leaf,"",1_546_300_800),crate::native_smime_verify::PROBLEM_NOT_YET_VALID);
+
+        let server=chain_with(Kind::P256,"martin@example.cz",vec![ExtendedKeyUsagePurpose::ServerAuth],
+            vec![KeyUsagePurpose::DigitalSignature]);
+        let (_,cert)=X509Certificate::from_der(&server.leaf).expect("leaf");
+        assert_eq!(check_usable(&cert,"",NOW),crate::native_smime_verify::PROBLEM_USAGE);
+        let server_record=record(&server.key,&[&server.leaf]);
+        assert!(matches!(decode_imported(&server_record,&thumbprint(&server.leaf),"martin@example.cz",NOW),
+            Err(SignError::Certificate)));
+
+        let cert_sign=chain_with(Kind::P256,"martin@example.cz",vec![],vec![KeyUsagePurpose::KeyCertSign]);
+        let (_,cert)=X509Certificate::from_der(&cert_sign.leaf).expect("leaf");
+        assert_eq!(check_usable(&cert,"",NOW),crate::native_smime_verify::PROBLEM_USAGE);
+    }
 }
