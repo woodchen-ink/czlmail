@@ -1,19 +1,13 @@
-name: rust
+name: ci
 
-# Rust 内核与 Tauri 壳的检查。迁移期间只在迁移分支与相关 PR 上跑, 不影响现有的 Go 发版流程。
+# Rust 内核、Tauri 壳与前端的检查。推到 main 与所有 PR 都跑; 发版时 release.yml 另跑一遍内核测试。
 on:
   push:
-    branches: [refactor/rust-client]
+    branches: [main]
   pull_request:
-    paths:
-      - "desktop/Cargo.*"
-      - "desktop/rust-toolchain.toml"
-      - "desktop/rust-core/**"
-      - "desktop/src-tauri/**"
-      - ".github/workflows/rust.yml"
 
 concurrency:
-  group: rust-${{ github.ref }}
+  group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 defaults:
@@ -36,14 +30,14 @@ jobs:
       - name: Format
         if: matrix.os == 'ubuntu-latest'
         run: cargo fmt --all --check
-      # 迁移期间有尚未接线的模块, dead_code 先不算错; 接完后去掉这一项。
+      # 只在移动端或别的系统上用到的代码在这里编不到, 会报 dead_code, 所以不算错。
       - name: Clippy
-        run: cargo clippy -p czlmail-core --all-targets --locked -- -D warnings -A dead_code
+        run: cargo clippy -p czlmail-core -p czlmail-mobile -p czlmail-platform-ffi --all-targets --locked -- -D warnings -A dead_code
       # 真实密钥库的测试在 Windows 上必须跑到; 其它系统的 CI 会话里密钥库不可用时跳过。
       - name: Test
         env:
           CZLMAIL_TEST_KEYRING: ${{ matrix.os == 'windows-latest' && '1' || '' }}
-        run: cargo test -p czlmail-core --locked
+        run: cargo test -p czlmail-core -p czlmail-mobile -p czlmail-platform-ffi --locked
 
   shell:
     strategy:
@@ -62,3 +56,32 @@ jobs:
         run: mkdir -p frontend/out && echo '<!doctype html><title>placeholder</title>' > frontend/out/index.html
       - name: Clippy
         run: cargo clippy -p czlmail --all-targets --locked -- -D warnings -A dead_code
+      - name: Test
+        run: cargo test -p czlmail --locked
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: desktop/frontend
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: desktop/frontend/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: desktop/frontend/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      # 静态导出能出来 (壳嵌入的就是它)。
+      - run: pnpm build
+      # 不需要浏览器的回归; test:mail-browser 与 test:notes-browser 要 Chromium, 在本机跑。
+      - run: pnpm test:i18n
+      - run: pnpm test:settings-search
+      - run: pnpm test:drafts
+      - run: pnpm test:keyboard
+      - run: pnpm test:meeting
+      - run: pnpm test:shortcuts
+      - run: pnpm test:notes
