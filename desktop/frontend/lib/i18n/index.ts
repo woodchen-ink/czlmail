@@ -4,8 +4,8 @@ import russian from "./ru.json";
 
 /**
  * Supported languages; everything else (type, validation, date locale, system matching, picker) derives from here.
- * Adding one: a `<id>.json` with the keys of en.json and one row here. The Go side embeds the same files for its
- * notifications, tray and file dialogs (desktop/api_locale.go) and picks up new ones automatically.
+ * Adding one: a `<id>.json` with the keys of en.json and one row here. The Rust kernel embeds the same files for its
+ * notifications, tray and file dialogs (rust-core/src/i18n/embedded.rs); a new file must be registered there too.
  * Chinese is the source language and needs no dictionary.
  */
 const LOCALE_TABLE = [

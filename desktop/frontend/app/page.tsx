@@ -60,7 +60,7 @@ export default function Page()  {
     return (
       <div className="flex h-full items-center justify-center p-6">
         <p className="text-muted-foreground max-w-sm text-center text-sm">
-          {t("需要在桌面应用中运行。开发时请使用")}<code className="font-mono">wails dev</code>{t("， 直接打开浏览器页面无法访问本地邮件数据。")}</p>
+          {t("需要在桌面应用中运行。开发时请使用")}<code className="font-mono">cargo run -p czlmail</code>{t("， 直接打开浏览器页面无法访问本地邮件数据。")}</p>
       </div>
     );
   }

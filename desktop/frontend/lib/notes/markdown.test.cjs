@@ -7,7 +7,7 @@ const vm = require("node:vm");
 const ts = require("typescript");
 const { createRequire } = require("node:module");
 
-/** Load pure parser helpers without a browser or Wails instance. */
+/** Load pure parser helpers without a browser or desktop shell. */
 function load(name) {
   const file = path.join(__dirname, `${name}.ts`);
   const output = ts.transpileModule(fs.readFileSync(file, "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true } }).outputText;

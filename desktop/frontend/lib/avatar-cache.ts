@@ -12,7 +12,7 @@ import { localUrl } from "@/lib/native-bridge";
 
 const FRESH_MS = 60 * 60 * 1000;
 const MAX_ENTRIES = 600;
-/** 同时在途的头像请求: 一屏几十行时不一次塞满 Wails 的资源通道, 先出来的先显示。 */
+/** 同时在途的头像请求: 一屏几十行时不一次塞满壳的资源通道, 先出来的先显示。 */
 const MAX_INFLIGHT = 6;
 
 type Entry = { url: string | null; at: number };

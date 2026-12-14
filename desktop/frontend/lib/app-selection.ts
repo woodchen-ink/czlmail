@@ -1,7 +1,7 @@
 /**
  * 客户端里的文字选择: 界面默认不可选, 内容区可选 (规则在 globals.css, 挂在 html[data-app-shell] 下)。
  *
- * 只在壳里生效: Wails 在 <head> 最前面注入的 runtime.js 会设 window.runtime / window.WailsInvoke,
+ * 只在壳里生效: 桌面壳在页面脚本之前注入的 boot.js 会设 window.runtime (window.WailsInvoke 是兼容旧壳的判断),
  * 移动端壳由 nativeBootScript 装上 window.go; 浏览器里直接开 next dev 时保持网页默认。
  * 必须排在 nativeBootScript 之后执行。
  */

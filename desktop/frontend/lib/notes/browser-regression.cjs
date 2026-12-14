@@ -29,7 +29,7 @@ createRoot(document.getElementById("root")).render(<main style={{height:460,widt
   await new Promise((resolve, reject) => webpack({ mode: "development", devtool: false, context: root, entry: path.join(base, "entry.tsx"), output: { path: base, filename: "bundle.js" }, resolve: { extensions: [".ts", ".tsx", ".js", ".mjs"], modules: [path.join(root, "node_modules"), "node_modules"], alias: { "@/components/locale-provider$": path.join(base, "stub.js"), "@/lib/i18n$": path.join(base, "stub.js"), "sonner$": path.join(base, "stub.js"), "@": root } }, module: { rules: [{ test: /\.tsx?$/, exclude: /node_modules/, use: path.join(base, "loader.cjs") }] } }, (error, stats) => error || stats.hasErrors() ? reject(error || new Error(stats.toString({ all: false, errors: true }))) : resolve()));
 }
 
-/** Exercise a real virtualized editor in an isolated headless profile, with no Wails or mailbox. */
+/** Exercise a real virtualized editor in an isolated headless profile, with no desktop shell or mailbox. */
 async function main() {
   if (!browserPath) throw new Error("Set CHROME_BIN to a system Chromium executable");
   await bundle();

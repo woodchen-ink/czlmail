@@ -12,7 +12,7 @@ const chrome = process.env.CHROME_BIN || ["C:/Program Files/Google/Chrome/Applic
 ].find((file) => fs.existsSync(file));
 assert.ok(chrome, "Set CHROME_BIN to a Chromium executable");
 
-// Use the production document generator without starting the React/Wails app.
+// Use the production document generator without starting the React app or the desktop shell.
 const source = fs.readFileSync(process.env.EMAIL_BODY_SOURCE || path.join(__dirname, "email-body.tsx"), "utf8");
 const ast = ts.createSourceFile("email-body.tsx", source, ts.ScriptTarget.Latest, true);
 const names = new Set(["htmlDocument", "bridgeScript", "contentSecurityPolicy", "palette", "nextContentWidth", "MAX_WIDTH_GROWS"]);

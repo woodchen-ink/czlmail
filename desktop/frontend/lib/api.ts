@@ -1,5 +1,5 @@
 /**
- * Wails 绑定的薄封装。
+ * 内核绑定 (wailsjs/) 的薄封装。
  *
  * 存在的理由有两个: 一是把生成的绑定收口到一处, 上游签名变化时只改这里;
  * 二是在浏览器里直接开发时 window.go 不存在, 需要给出明确的失败而不是
@@ -61,7 +61,7 @@ export type Unsubscribe = store.Unsubscribe;
 export type EmailLocation = store.EmailLocation;
 export type EmailPlacement = store.EmailPlacement;
 export type MailSyncStatus = main.MailSyncStatus;
-/** 整夹拉取进度，随 Events.pullProgress 推送。只经事件传递，Wails 不会为它生成模型。 */
+/** 整夹拉取进度，随 Events.pullProgress 推送。只经事件传递，models.ts 里没有它的模型。 */
 export interface PullStatus {
   accountId: string;
   mailboxId: string;
@@ -73,8 +73,8 @@ export interface PullStatus {
 }
 
 /**
- * 可在应用内预览的类型，是 Go 侧 previewableTypes 的子集。这里只决定是否显示预览入口，
- * 真正的安全边界在 Go。PDF 不做应用内预览：WebView2 的 PDF 查看器加载不了本地资源路径，
+ * 可在应用内预览的类型，是内核 previewable (rust-core/src/app/attachment.rs) 的子集。这里只决定是否显示预览入口，
+ * 真正的安全边界在内核。PDF 不做应用内预览：WebView2 的 PDF 查看器加载不了本地资源路径，
  * 交给系统的 PDF 程序打开体验也更好。
  */
 const PREVIEWABLE = new Set([
@@ -91,7 +91,7 @@ export function blobUrl(accountId: string, a: { blobId: string; type: string; na
   return localUrl(`/czl-blob?${q.toString()}`);
 }
 
-/** 后端事件名，与 Go 侧的常量一一对应。 */
+/** 后端事件名，与内核经 EventSink (rust-core/src/events.rs) 发出的事件名一一对应。 */
 export const Events = {
   connected: "session:connected",
   signInRequired: "session:sign-in-required",
@@ -119,7 +119,7 @@ export interface PIMChange {
   type: "" | "Calendar" | "CalendarEvent" | "AddressBook" | "ContactCard" | "FileNode";
 }
 
-/** 运行在 Wails 容器内时为 true。浏览器直开调试时为 false。 */
+/** 运行在桌面壳或移动端壳内时为 true。浏览器直开调试时为 false。 */
 export function hasRuntime(): boolean {
   return typeof window !== "undefined" && "go" in window;
 }
@@ -375,10 +375,9 @@ export function onEvent(name: string, handler: (...data: any[]) => void): () => 
   return EventsOn(name, handler);
 }
 
-/** 把后端 error 转成可读文案。Go 侧的错误是「数字码 + 英文短语」。 */
 /**
  * 后端报错是「错误码 + 英文」, 这里按错误码换成界面语言的说明并带上码; 没登记的码原样显示。
- * 码与后端的对应: 21xx 更新 (api_update.go), 217x 系统集成 (internal/platform), 22xx 笔记 (internal/notes), 23xx AI (api_ai.go)。
+ * 码与后端的对应 (rust-core/src): 21xx 更新 (update/), 217x 系统集成 (platform/), 22xx 笔记 (notes/), 23xx AI (app/ai*.rs)。
  * 笔记与 AI 曾共用 2202, 没填 API Key 时显示成了笔记冲突, 所以区段要分开。
  */
 const ERROR_MESSAGES: Record<string, () => string> = {

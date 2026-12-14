@@ -294,7 +294,7 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
     writeSourcePanel(open);
   }, []);
   const [focusMode, setFocusMode] = useState(false);
-  // 本地解析的 .eml (本机文件、邮件里的 .eml 附件), 显示在阅读栏; 见 eml_files.go。
+  // 本地解析的 .eml (本机文件、邮件里的 .eml 附件), 显示在阅读栏; 见 rust-core/src/app/eml.rs。
   // back 是打开前列表里选中的邮件 (点了它的 .eml 附件), 关掉文件邮件后回到它。
   const [fileEmail, setFileEmail] = useState<{ detail: EmailDetail; name: string; back: string } | null>(null);
   // 窄屏下显示哪一栏。选中的邮件一变 (点了列表、通知或链接打开、删除后跳到下一封) 就进正文;
@@ -2587,7 +2587,7 @@ function originalHtml(email: EmailDetail): string {
 }
 
 /*
- * 引用原邮件的内联样式(发出去的邮件里只有内联样式可靠)。与 mcp_tools_compose.go 的同名常量一致。
+ * 引用原邮件的内联样式(发出去的邮件里只有内联样式可靠)。与 rust-core/src/app/mcp_tools_compose.rs 的 QUOTE_* 常量一致。
  * 不写 color / background: 带配色的邮件在暗色主题下会被整封按亮色渲染(hasOwnColors), 灰度用 opacity。
  */
 const QUOTE_STYLE = "margin-top:24px";

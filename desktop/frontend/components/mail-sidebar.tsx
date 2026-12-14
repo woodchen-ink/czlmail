@@ -137,7 +137,7 @@ export function MailSidebar({
   };
 
   // 关了新邮件通知的账号(多为共享邮箱): 未读不算进汇总的红色角标, 自己的收件箱改灰底。
-  // 与托盘角标(tray_badge.go 跳过静音账号)一致。
+  // 与托盘角标(rust-core/src/tray_badge.rs 跳过静音账号)一致。
   const [muted, setMuted] = useState<Set<string>>(new Set());
   // 不并入「全部账号」的账号(设置 → 账户): 统一视图的条目与未读数都不算它, 与后端 unifiedMailboxes 一致。
   const [excluded, setExcluded] = useState<Set<string>>(new Set());

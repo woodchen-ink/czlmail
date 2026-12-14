@@ -11,7 +11,7 @@ import type { main } from "@/wailsjs/go/models";
  * 标签与待办旗标。
  *
  * 邮件上的标签是服务器上的关键字 (只能是 ASCII, 多被转成小写); 显示名与颜色是本程序另记的定义
- * (设置 → 标签, 经个人网盘同步, 见后端 message_tags.go)。没有定义的关键字照样显示, 用关键字本身作名字、不带颜色。
+ * (设置 → 标签, 经个人网盘同步, 见后端 rust-core/src/app/message_tags.rs)。没有定义的关键字照样显示, 用关键字本身作名字、不带颜色。
  *
  * 待办旗标 (设置 → 标签里打开) 用 $flagged 表示待办, $completed 表示已完成; 关着时 $flagged 照旧显示为星标。
  */

@@ -18,7 +18,7 @@ const CAPTION_WIDTH = 138;
 type CaptionRow = { height: number; border: boolean };
 
 /**
- * 窗口顶区 (桌面壳里没有独立的系统标题栏, 见 desktop/window_frame.go):
+ * 窗口顶区 (桌面壳里没有独立的系统标题栏, 见 desktop/src-tauri/src/window.rs):
  * - 双击各栏顶行 (.titlebar) 的空白处最大化 / 还原, 同系统标题栏;
  * - Windows 上在右上角画最小化、最大化 / 还原、关闭, 并给贴着窗口右缘的顶行打上 data-caption-end 让出宽度。
  *   哪个顶行贴着右缘随模块、编辑面板开合、窗口宽窄而变, 按实际位置算, 不靠各模块自己登记。
@@ -81,7 +81,7 @@ export function WindowControls() {
       WindowIsMaximised()
         .then((max) => {
           setMaximised(max);
-          // 最大化后不能拖边改大小, Wails 却照样在边缘换成调整大小的光标, 这里关掉, 还原后再打开。
+          // 最大化后不能拖边改大小, 壳却照样在边缘换成调整大小的光标, 这里关掉, 还原后再打开。
           const flags = (window as unknown as { wails?: { flags?: { enableResize?: boolean } } }).wails?.flags;
           if (flags) flags.enableResize = !max;
         })
@@ -109,7 +109,7 @@ export function WindowControls() {
 }
 
 /**
- * 无边框窗口靠 Wails 在网页里听 mousemove 判断是否到了窗口边缘 (6px 内) 再交给系统调整大小。
+ * 无边框窗口靠壳在网页里听 mousemove 判断是否到了窗口边缘 (6px 内) 再交给系统调整大小。
  * 邮件正文是沙箱 iframe, 一直铺到窗口右缘, 鼠标在它上面时外层收不到 mousemove, 右边就拖不动了。
  * 四条边各盖一条透明细条在内容之上, 让边缘的鼠标事件总落在外层页面。
  */

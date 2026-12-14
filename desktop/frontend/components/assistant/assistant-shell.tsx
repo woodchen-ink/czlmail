@@ -37,7 +37,7 @@ import {
 import { cn } from "@/lib/utils";
 import { api, errorMessage, Events, onEvent, type MCPStatus } from "@/lib/api";
 
-// 与 Go 端 newMCPServer 注册的工具保持一致。level: read 只读 / write 直接可用的写入 /
+// 与内核 rust-core/src/app/mcp_tools.rs 注册的工具保持一致。level: read 只读 / write 直接可用的写入 /
 // modify 需开「允许 AI 整理邮件与日程」/ send 需开「允许 AI 发送邮件」。
 type ToolLevel = "read" | "write" | "modify" | "send" | "notes";
 
