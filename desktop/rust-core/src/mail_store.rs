@@ -4,7 +4,7 @@
 use crate::{Cache, Mailbox, split_id};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::Serialize;
-use std::sync::{RwLock, atomic::{AtomicBool, Ordering}};
+use std::sync::{Arc,RwLock, atomic::{AtomicBool, Ordering}};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DataKind { Mailbox, Email }
@@ -72,14 +72,18 @@ pub struct SessionWriteGate {
     sign_in: String,
     generation: u64,
     stopped: AtomicBool,
+    owner_lease: Option<Arc<AtomicBool>>,
     writes: RwLock<()>,
 }
 impl SessionWriteGate {
     pub fn new(sign_in: String, generation: u64) -> Self {
-        Self { sign_in, generation, stopped: AtomicBool::new(false), writes: RwLock::new(()) }
+        Self { sign_in, generation, stopped: AtomicBool::new(false), owner_lease:None, writes: RwLock::new(()) }
     }
     pub fn stop(&self) { self.stopped.store(true, Ordering::Release); }
-    pub fn is_stopped(&self) -> bool { self.stopped.load(Ordering::Acquire) }
+    pub fn attach_owner(&mut self,lease:Arc<AtomicBool>) { self.owner_lease=Some(lease); }
+    pub fn is_stopped(&self) -> bool {
+        self.stopped.load(Ordering::Acquire)||self.owner_lease.as_ref().is_some_and(|lease|!lease.load(Ordering::Acquire))
+    }
     pub fn close_and_wait(&self) -> Result<(), StoreError> {
         self.stop();
         let _guard = self.writes.write().map_err(|_| StoreError::Stopped)?;

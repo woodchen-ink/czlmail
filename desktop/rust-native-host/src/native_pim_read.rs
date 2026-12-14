@@ -18,6 +18,7 @@ pub enum Read {
     Files{account:String,parent:String},
     File{account:String,id:String},
     FindFiles{account:String,query:String},
+    Path{account:String,node:String},
 }
 pub fn project(db:&Connection,query:Read)->rusqlite::Result<Value> {
     match query {
@@ -31,6 +32,7 @@ pub fn project(db:&Connection,query:Read)->rusqlite::Result<Value> {
         Read::Files{account,parent}=>files(db,&account,&parent,None,None),
         Read::File{account,id}=>files(db,&account,"",Some(&id),None),
         Read::FindFiles{account,query}=>files(db,&account,"",None,Some(&query)),
+        Read::Path{account,node}=>path(db,&account,&node),
     }
 }
 fn as_null_if_empty(rows:Vec<Value>)->Value {if rows.is_empty(){Value::Null}else{Value::Array(rows)}}
@@ -140,4 +142,18 @@ fn files(db:&Connection,account:&str,parent:&str,id:Option<&str>,keyword:Option<
     }
     let rows=stmt.query_map(params_from_iter(values),map)?.collect::<Result<Vec<_>,_>>()?;
     Ok(as_null_if_empty(rows))
+}
+
+fn path(db:&Connection,account:&str,id:&str)->rusqlite::Result<Value> {
+    let mut current=id.to_owned();
+    let mut ancestors=Vec::new();
+    let mut seen=std::collections::BTreeSet::new();
+    while !current.is_empty() && ancestors.len()<64 && seen.insert(current.clone()) {
+        let found=files(db,account,"",Some(&current),None)?;
+        if found.is_null(){break;}
+        current=found["parentId"].as_str().unwrap_or("").to_owned();
+        ancestors.push(found);
+    }
+    ancestors.reverse();
+    Ok(as_null_if_empty(ancestors))
 }

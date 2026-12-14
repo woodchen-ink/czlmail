@@ -26,3 +26,14 @@ mod native_calendar_clock;
 mod native_pim_read;
 
 mod native_pim_forms;
+
+mod original_abi;
+
+mod original_assets;
+
+mod original_window;
+
+#[cfg(feature = "original-tauri")]
+mod original_tauri;
+
+mod legacy_owner;

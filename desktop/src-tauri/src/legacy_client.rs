@@ -388,7 +388,7 @@ impl LegacyClient {
         &mut self,db:&mut Connection,scope:&czlmail_core::profile_session::ProfileNamespace,
         allowed:&czlmail_core::native_oauth::ApprovedOrigins,sign_in:&str,
         keyring:&mut K,login:&mut czlmail_core::native_auth_client::NativeLogin<F>,
-        now_ms:u64,unix:i64,
+        now_ms:u64,unix:i64,owner:Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     )->Result<NativeRestoreState<F::Port>,NativeStartupError>
     where F:czlmail_core::native_auth_client::SecurePortFactory,
         K:czlmail_core::profile_session::SystemKeyring<Secret=czlmail_core::native_auth_client::SavedCredential>,
@@ -400,7 +400,8 @@ impl LegacyClient {
             .map_err(NativeStartupError::Session)?;
         let Some(native)=restored.client else { return Ok(NativeRestoreState::Pending(restored.transition)); };
         let generation=restored.generation;
-        let gate=SessionWriteGate::new(sign_in.to_owned(),generation);
+        let mut gate=SessionWriteGate::new(sign_in.to_owned(),generation);
+        if let Some(owner)=owner { gate.attach_owner(owner); }
         let initialized=(|| {
             let ids=cached_account_ids(db).map_err(NativeStartupError::Store)?;
             let catalog=SessionCatalog::bootstrap(sign_in.to_owned(),generation,native.initial_resource,now_ms,&ids);

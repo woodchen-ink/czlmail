@@ -530,3 +530,38 @@ impl<H:BoundHttp,R:ReconcileStore,F:Fn(&str)->Option<i64>> NativeMailAdapter<'_,
             .map(str::to_lowercase).collect())
     }
 }
+
+impl<H:BoundHttp,R:ReconcileStore,F:Fn(&str)->Option<i64>> NativeMailAdapter<'_,H,R,F> {
+    /// Original frontend identity list over the current authorized JMAP
+    /// account. Signatures remain display data, never read from another
+    /// account or passed to a renderer that lacks native frame proof.
+    pub fn identities(&mut self,local:&str,generation:u64)->Result<Value,WireError> {
+        let (prefix,account)=split_id(local);
+        let submission="urn:ietf:params:jmap:submission";
+        if prefix!=self.catalog.prefix()||generation!=self.catalog.generation()||!jmap_id(account) ||
+            !self.catalog.current().accounts.contains_key(account) {return Err(WireError::Stopped);}
+        let request=json!({"using":[CORE,MAIL,submission],"methodCalls":[
+            ["Identity/get",{"accountId":account,"properties":["id","name","email","textSignature","htmlSignature"]},"identities"]
+        ]});
+        let response=one_result(&self.post(&request)?,"Identity/get","identities",account)?;
+        let rows=response["list"].as_array().filter(|r|r.len()<=500).ok_or(WireError::Unexpected)?;
+        let mut result=Vec::with_capacity(rows.len());
+        let mut seen=BTreeSet::new();
+        for row in rows.iter().filter(|r|!r.is_null()) {
+            let id=row["id"].as_str().filter(|id|jmap_id(id)).ok_or(WireError::Unexpected)?;
+            if !seen.insert(id.to_owned()){return Err(WireError::Unexpected);}
+            let mut data=serde_json::Map::new();
+            data.insert("id".into(),json!(id));
+            for (name,max) in [("name",4096),("email",4096),("textSignature",262144),("htmlSignature",262144)] {
+                let value=match row.get(name){
+                    Some(Value::String(s)) if s.len()<=max =>s.as_str(),
+                    None|Some(Value::Null)=>"",
+                    _=>return Err(WireError::Unexpected),
+                };
+                data.insert(name.into(),json!(value));
+            }
+            result.push(Value::Object(data));
+        }
+        Ok(Value::Array(result))
+    }
+}

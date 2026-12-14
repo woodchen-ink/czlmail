@@ -2,14 +2,15 @@
 //! Tauri invoke registration: only a separately verified original app frame
 //! and profile handoff may start the future native launcher.
 use crate::{
-    legacy_client::{LegacyClient,LegacyRead,MutationRun,NativeActiveSession,NativeReadFill,NativeRestoreState},
-    native_html_text::LegacyHtmlText,native_profile::{CachePolicy,DesktopProfile},
+    legacy_owner::{LegacyOwner,ProfileUse},
+    legacy_client::{LegacyClient,LegacyRead,MutationRun,MutationRunError,NativeActiveSession,NativeReadFill,NativeRestoreState},
+    native_html_text::LegacyHtmlText,native_profile::DesktopProfile,
     platform_http::{DesktopHttp,DesktopHttpFactory,PinnedHosts},platform_keyring::DesktopKeyring,
 };
 use czlmail_core::{
     compose_flow::{self,ComposeIo,ComposeIoError,Saved,SendResult},
     compose_plan::{self,AttachmentRef,ComposeRequest,DraftContext,SigningPlan},
-    mail_mutation::Change,
+    mail_mutation::{Change,Placement},
     mail_store::SessionWriteGate,mail_sync::{MailCoordinator,SyncObserver,WireError},
     native_auth_client::NativeLogin,native_oauth::ApprovedOrigins,
     native_blob::{self,BlobError,DownloadPlan,ImportPlan,ReadUse,UploadPlan},
@@ -20,13 +21,13 @@ use czlmail_core::{
 use rusqlite::{Connection,OptionalExtension,params};
 use serde_json::Value;
 use std::{collections::{BTreeMap,VecDeque},io::{Cursor,Read},path::Path,
-    sync::mpsc,thread,time::Instant};
+    sync::{mpsc,Arc,atomic::{AtomicBool,Ordering}},thread,time::Instant};
 
 const SUBMISSION:&str="urn:ietf:params:jmap:submission";
 const MAX_EVENTS:usize=128;
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-pub enum NativeClientError {Profile(ProfileError),Unavailable,NotSignedIn,Scope,Provider,Rejected,WriteUnconfirmed}
+pub enum NativeClientError {Profile(ProfileError),Unavailable,NotSignedIn,Scope,Provider,Rejected,NoTrashMailbox,WriteUnconfirmed}
 pub enum MailEvent {
     NewMail {account:String,email_ids:Vec<String>},
     Changed {account:String},
@@ -61,7 +62,7 @@ fn decode_nanos(text:&str)->Option<i128> { text.parse::<jiff::Timestamp>().ok().
 
 pub enum MessageChange {
     Read(Vec<String>,bool), Flag(Vec<String>,bool), Pin(Vec<String>,bool),
-    Keywords(Vec<String>,BTreeMap<String,bool>), Move(Vec<String>,String), Junk(Vec<String>,String,bool),
+    Keywords(Vec<String>,BTreeMap<String,bool>), Move(Vec<String>,String), Junk(Vec<String>,String,bool), Restore(Vec<Placement>),
 }
 impl MessageChange {
     fn as_borrowed(&self)->Change<'_> {
@@ -72,6 +73,7 @@ impl MessageChange {
             Self::Keywords(ids,changes)=>Change::Keywords {ids,changes},
             Self::Move(ids,mailbox)=>Change::Move {ids,mailbox},
             Self::Junk(ids,mailbox,junk)=>Change::Junk {ids,mailbox,junk:*junk},
+            Self::Restore(places)=>Change::Restore(places),
         }
     }
 }
@@ -79,13 +81,16 @@ impl MessageChange {
 /// Worker messages are Rust types only. Do not add Deserialize or relay
 /// untrusted front-end payloads directly to this interface.
 pub enum Task {
-    Restore(String), SignOut(String), Read(LegacyRead),
+    Restore(String), RestoreSaved, SignOut(String), Read(LegacyRead),
     BeginOAuth {sign_in:Option<String>,choice:crate::native_login_flow::OAuthChoice},
     BeginPassword {sign_in:Option<String>,server:String,username:String,password:czlmail_core::native_auth_client::Secret},
     CancelLogin,
     ReadMailbox {account:String,mailbox:String,limit:i64,offset:i64},
     ReadEmail {account:String,id:String,load_body:bool},
     Change {account:String,change:MessageChange},
+    MoveByKind {account:String,ids:Vec<String>,kind:&'static str,junk:Option<bool>},
+    Placements {account:String,ids:Vec<String>},
+    ListLabels {account:String}, ListIdentities {account:String},
     SaveDraft(ComposeRequest), Send(ComposeRequest), Sync(String),
     RawSource {account:String,email:String},
     VerifySignature {account:String,email:String},
@@ -108,7 +113,10 @@ pub enum TaskOutput {
     Attachments(Vec<crate::native_attachment_files::SavedAttachment>),
     UploadedAttachment(crate::native_attachment_files::UploadedAttachment),
 }
-struct Envelope {task:Task,result:mpsc::SyncSender<Result<TaskOutput,NativeClientError>>}
+struct Envelope {
+    task:Task,result:mpsc::SyncSender<Result<TaskOutput,NativeClientError>>,
+    document:Option<Arc<AtomicBool>>,
+}
 
 pub struct NativeMailWorker { sender:mpsc::SyncSender<Envelope>, thread:Option<thread::JoinHandle<()>> }
 impl NativeMailWorker {
@@ -117,21 +125,26 @@ impl NativeMailWorker {
     /// Skips old UI files; it is not called by the current Tauri binary.
     pub(crate) fn start(
         namespace:ProfileNamespace,verified_root:std::path::PathBuf,
-        allowed:ApprovedOrigins,pins:PinnedHosts,cache_policy:CachePolicy,
+        allowed:ApprovedOrigins,pins:PinnedHosts,profile_use:ProfileUse,
     )->Result<Self,NativeClientError> {
         let (sender,receiver)=mpsc::sync_channel::<Envelope>(32);
         let (ready_out,ready_in)=mpsc::sync_channel(1);
         let worker=thread::Builder::new().name("czlmail-native-owner".to_owned()).spawn(move || {
-            let owner=DesktopOwner::open(namespace,&verified_root,allowed,pins,cache_policy);
+            let owner=DesktopOwner::open(namespace,&verified_root,allowed,pins,profile_use);
             let mut owner=match owner {
                 Ok(owner)=>{let _=ready_out.send(Ok(()));owner},
                 Err(error)=>{let _=ready_out.send(Err(error));return;}
             };
             loop {
+                if !owner._legacy.alive() {break;}
                 owner.poll_login();
                 owner.poll_push();
                 match receiver.recv_timeout(std::time::Duration::from_millis(150)) {
-                    Ok(Envelope{task,result})=>{
+                    Ok(Envelope{task,result,document})=>{
+                        if document.is_some_and(|lease|!lease.load(Ordering::Acquire)) {
+                            let _=result.send(Err(NativeClientError::Scope));
+                            continue;
+                        }
                         let stop=matches!(&task,Task::Stop);
                         let _=result.send(owner.dispatch(task));
                         if stop { break; }
@@ -146,32 +159,41 @@ impl NativeMailWorker {
         Ok(Self {sender,thread:Some(worker)})
     }
     pub fn post(&self,task:Task)->Result<TaskOutput,NativeClientError> {
+        self.post_bound(task,None)
+    }
+    pub(crate) fn post_document(&self,task:Task,document:Arc<AtomicBool>)->Result<TaskOutput,NativeClientError> {
+        self.post_bound(task,Some(document))
+    }
+    fn post_bound(&self,task:Task,document:Option<Arc<AtomicBool>>)->Result<TaskOutput,NativeClientError> {
         let (output,response)=mpsc::sync_channel(1);
-        self.sender.try_send(Envelope {task,result:output}).map_err(|_| NativeClientError::Unavailable)?;
+        self.sender.try_send(Envelope {task,result:output,document}).map_err(|_| NativeClientError::Unavailable)?;
         response.recv().map_err(|_| NativeClientError::Unavailable)?
     }
     /// Call from a blocking native owner, not the foreground GUI thread.
     pub fn stop(mut self)->Result<(),NativeClientError> {
         let (output,response)=mpsc::sync_channel(1);
-        self.sender.send(Envelope {task:Task::Stop,result:output}).map_err(|_| NativeClientError::Unavailable)?;
+        self.sender.send(Envelope {task:Task::Stop,result:output,document:None}).map_err(|_| NativeClientError::Unavailable)?;
         let _=response.recv();
         self.thread.take().map_or(Ok(()),|worker| worker.join().map_err(|_| NativeClientError::Unavailable))
     }
 }
 
 struct DesktopOwner {
-    namespace:ProfileNamespace,profile:DesktopProfile,
+    namespace:ProfileNamespace,
     keyring:DesktopKeyring,allowed:ApprovedOrigins,login:NativeLogin<DesktopHttpFactory>,
     legacy:LegacyClient,db:Connection,fill_db:Connection,reconcile_db:Connection,
     sessions:BTreeMap<String,NativeActiveSession<DesktopHttp>>,events:Events,clock:Instant,
     pending_login:Option<PendingLogin>,
     streams:BTreeMap<String,crate::native_sse::MailEventStream>,
     eml:crate::native_eml::EmlRegistry,
+    // Drop profile locks last, after DB connections and native leases.
+    profile:DesktopProfile,_legacy:LegacyOwner,
 }
 impl DesktopOwner {
     fn open(
-        namespace:ProfileNamespace,root:&Path,allowed:ApprovedOrigins,pins:PinnedHosts,cache_policy:CachePolicy,cache_policy:CachePolicy,
+        namespace:ProfileNamespace,root:&Path,allowed:ApprovedOrigins,pins:PinnedHosts,profile_use:ProfileUse,
     )->Result<Self,NativeClientError> {
+        let (_legacy,cache_policy)=LegacyOwner::acquire(&namespace,root,profile_use).map_err(|_|NativeClientError::Unavailable)?;
         let mut profile=DesktopProfile::open_prepared(&namespace,root).map_err(NativeClientError::Profile)?;
         profile.prepare_cache(cache_policy).map_err(NativeClientError::Profile)?;
         let config=profile.read_owned_config(&namespace).map_err(NativeClientError::Profile)?;
@@ -180,16 +202,19 @@ impl DesktopOwner {
         let (db,fill_db,reconcile_db)=(open()?,open()?,open()?);
         let login=NativeLogin {factory:DesktopHttpFactory::new(pins),
             keyring_service:namespace.keyring_service().to_owned()};
-        Ok(Self {namespace,profile,keyring:DesktopKeyring,allowed,login,legacy,db,fill_db,reconcile_db,
+        Ok(Self {namespace,profile,_legacy,keyring:DesktopKeyring,allowed,login,legacy,db,fill_db,reconcile_db,
             sessions:BTreeMap::new(),events:Events::default(),clock:Instant::now(),pending_login:None,streams:BTreeMap::new(),eml:Default::default()})
     }
     fn restore(&mut self,sign_in:String)->Result<TaskOutput,NativeClientError> {
+        if !self._legacy.permits_provider(){return Err(NativeClientError::Scope);}
         if self.sessions.contains_key(&sign_in) { return Ok(TaskOutput::Ready); }
         let now_ms=u64::try_from(self.clock.elapsed().as_millis()).unwrap_or(u64::MAX);
         match self.legacy.restore_native(&mut self.db,&self.namespace,&self.allowed,&sign_in,
-            &mut self.keyring,&mut self.login,now_ms,unix_now()).map_err(|_| NativeClientError::Rejected)? {
+            &mut self.keyring,&mut self.login,now_ms,unix_now(),Some(self._legacy.lease())).map_err(|_| NativeClientError::Rejected)? {
             NativeRestoreState::Pending(_)=>Ok(TaskOutput::RestorePending),
-            NativeRestoreState::Ready(active)=>{
+            NativeRestoreState::Ready(mut active)=>{
+                active.write_gate.attach_owner(self._legacy.lease());
+                if active.write_gate.is_stopped(){return Err(NativeClientError::Unavailable);}
                 self.sessions.insert(sign_in,active);
                 self.events.push(MailEvent::AccountsChanged);
                 Ok(TaskOutput::Ready)
@@ -197,6 +222,7 @@ impl DesktopOwner {
         }
     }
     fn sign_out(&mut self,sign_in:&str)->Result<TaskOutput,NativeClientError> {
+        if !self._legacy.permits_provider(){return Err(NativeClientError::Scope);}
         if self.pending_login.as_ref().is_some_and(|pending| pending.ticket.sign_in()==sign_in) {
             self.cancel_login();
         }
@@ -212,6 +238,7 @@ impl DesktopOwner {
         Ok(TaskOutput::Done)
     }
     fn route(&self,account:&str)->Result<(&str,u64),NativeClientError> {
+        if !self._legacy.permits_provider(){return Err(NativeClientError::Scope);}
         // Borrow the prefix from the original map rather than a renderer
         // string so downstream IO only sees current owner routes.
         let (prefix,_)=split_id(account);
@@ -223,8 +250,19 @@ impl DesktopOwner {
         Ok((stored,generation))
     }
     fn dispatch(&mut self,task:Task)->Result<TaskOutput,NativeClientError> {
+        if !self._legacy.permits_provider() && matches!(&task,
+            Task::Restore(_)|Task::RestoreSaved|Task::SignOut(_)|Task::BeginOAuth{..}|Task::BeginPassword{..}) {
+            return Err(NativeClientError::Scope);
+        }
         match task {
             Task::Restore(prefix)=>self.restore(prefix),
+            Task::RestoreSaved=>{
+                let ids=self.legacy.sessions().initial_restore_ids().into_iter().map(str::to_owned).collect::<Vec<_>>();
+                for id in ids {
+                    let _=self.restore(id);
+                }
+                Ok(TaskOutput::Done)
+            }
             Task::BeginOAuth{sign_in,choice}=>self.oauth_login(sign_in,choice),
             Task::BeginPassword{sign_in,server,username,password}=>self.password_login(sign_in,server,username,password),
             Task::CancelLogin=>{self.cancel_login();Ok(TaskOutput::Done)},
@@ -234,6 +272,10 @@ impl DesktopOwner {
             Task::ReadMailbox{account,mailbox,limit,offset}=>self.mailbox(&account,&mailbox,limit,offset),
             Task::ReadEmail{account,id,load_body}=>self.read_message(&account,&id,load_body),
             Task::Change{account,change}=>self.change(&account,&change),
+            Task::MoveByKind{account,ids,kind,junk}=>self.move_by_kind(&account,ids,kind,junk),
+            Task::Placements{account,ids}=>self.placements(&account,&ids),
+            Task::ListLabels{account}=>self.list_labels(&account),
+            Task::ListIdentities{account}=>self.identities(&account),
             Task::SaveDraft(request)=>self.compose(request,false),
             Task::Send(request)=>self.compose(request,true),
             Task::Sync(prefix)=>{self.sync_prefix(&prefix)?;Ok(TaskOutput::Done)}
@@ -296,7 +338,77 @@ impl DesktopOwner {
         let mut against=SqliteReconcile::new(&mut self.reconcile_db,&active.write_gate);
         let mut adapter=NativeMailAdapter::new(&mut active.catalog,&mut active.transport,&mut against,decode_clock);
         self.legacy.apply_mail_change(&mut self.db,&active.write_gate,account,change.as_borrowed(),
-            &mut adapter,&mut self.events,maximum).map(TaskOutput::Mutation).map_err(|_| NativeClientError::Provider)
+            &mut adapter,&mut self.events,maximum).map(TaskOutput::Mutation).map_err(|error| match error {
+                MutationRunError::Transport(_) | MutationRunError::Reply(_) =>NativeClientError::WriteUnconfirmed,
+                MutationRunError::Plan(_) | MutationRunError::SessionRetired=>NativeClientError::Rejected,
+            })
+    }
+    fn move_by_kind(&mut self,account:&str,ids:Vec<String>,kind:&'static str,junk:Option<bool>)
+        ->Result<TaskOutput,NativeClientError> {
+        // MarkJunk resolves its session before inspecting the cached mailbox;
+        // the old Archive/Trash methods inspect the mailbox first.
+        if junk.is_some(){self.route(account)?;}
+        let boxes=self.legacy.dispatch_cached(&self.db,LegacyRead::ListMailboxes((account.to_owned(),)))
+            .map_err(|_|NativeClientError::Rejected)?;
+        let destination=boxes.as_array().and_then(|boxes| boxes.iter()
+            .find(|b| b["kind"].as_str()==Some(kind))).and_then(|b| b["id"].as_str());
+        let destination=destination.ok_or(if kind=="trash" {NativeClientError::NoTrashMailbox}
+            else {NativeClientError::Rejected})?.to_owned();
+        let change=match junk {
+            Some(junk)=>MessageChange::Junk(ids,destination,junk),
+            None=>MessageChange::Move(ids,destination),
+        };
+        self.change(account,&change)
+    }
+    fn identities(&mut self,account:&str)->Result<TaskOutput,NativeClientError> {
+        let (prefix,generation)=self.route(account)?;
+        let prefix=prefix.to_owned();
+        let active=self.sessions.get_mut(&prefix).ok_or(NativeClientError::NotSignedIn)?;
+        let mut against=SqliteReconcile::new(&mut self.reconcile_db,&active.write_gate);
+        let mut adapter=NativeMailAdapter::new(&mut active.catalog,&mut active.transport,&mut against,decode_clock);
+        adapter.identities(account,generation).map(TaskOutput::Json).map_err(|_|NativeClientError::Provider)
+    }
+    fn list_labels(&self,account:&str)->Result<TaskOutput,NativeClientError> {
+        let mut query=self.db.prepare_cached("SELECT DISTINCT keyword FROM email_keywords
+            WHERE account_id=?1 AND keyword NOT LIKE '$%' AND lower(keyword) NOT IN ('junk','nonjunk','notjunk')
+            ORDER BY keyword").map_err(|_|NativeClientError::Rejected)?;
+        let labels=query.query_map([account],|row| row.get::<_,String>(0))
+            .map_err(|_|NativeClientError::Rejected)?.collect::<Result<Vec<_>,_>>()
+            .map_err(|_|NativeClientError::Rejected)?;
+        Ok(TaskOutput::Json(serde_json::json!(labels)))
+    }
+    fn placements(&self,account:&str,ids:&[String])->Result<TaskOutput,NativeClientError> {
+        let snapshot=self.db.unchecked_transaction().map_err(|_|NativeClientError::Rejected)?;
+        let mut output=Vec::with_capacity(ids.len());
+        {
+            let mut boxes=snapshot.prepare_cached("SELECT mailbox_id FROM email_mailboxes
+                WHERE account_id=?1 AND email_id=?2 ORDER BY mailbox_id").map_err(|_|NativeClientError::Rejected)?;
+            let mut flags=snapshot.prepare_cached("SELECT keyword FROM email_keywords
+                WHERE account_id=?1 AND email_id=?2 AND keyword IN ('$junk','$notjunk')")
+                .map_err(|_|NativeClientError::Rejected)?;
+            let mut found:BTreeMap<String,Option<Placement>>=BTreeMap::new();
+            for id in ids {
+                if let Some(place)=found.get(id) {output.push(place.clone()); continue;}
+                let mailbox_ids=boxes.query_map(params![account,id],|row| row.get::<_,String>(0))
+                    .map_err(|_|NativeClientError::Rejected)?.collect::<Result<Vec<_>,_>>()
+                    .map_err(|_|NativeClientError::Rejected)?;
+                let place=if mailbox_ids.is_empty(){None}else{
+                    let mut p=Placement{id:id.clone(),mailbox_ids,junk:false,not_junk:false};
+                    let rows=flags.query_map(params![account,id],|row| row.get::<_,String>(0))
+                        .map_err(|_|NativeClientError::Rejected)?;
+                    for row in rows{
+                        match row.map_err(|_|NativeClientError::Rejected)?.as_str() {
+                            "$junk"=>p.junk=true,"$notjunk"=>p.not_junk=true,_=>{},
+                        }
+                    }
+                    Some(p)
+                };
+                output.push(place.clone());
+                found.insert(id.clone(),place);
+            }
+        }
+        snapshot.commit().map_err(|_|NativeClientError::Rejected)?;
+        Ok(TaskOutput::Json(serde_json::json!(output.into_iter().flatten().collect::<Vec<_>>())))
     }
     fn raw(&mut self,account:&str,email:&str)->Result<TaskOutput,NativeClientError> {
         if email.starts_with("eml:") {
@@ -612,7 +724,8 @@ impl DesktopOwner {
             let now_ms=u64::try_from(self.clock.elapsed().as_millis()).unwrap_or(u64::MAX);
             let ids=cached_account_ids(&self.db).map_err(|_| NativeClientError::Rejected)?;
             let catalog=SessionCatalog::bootstrap(prefix.clone(),generation,resource,now_ms,&ids);
-            let gate=SessionWriteGate::new(prefix.clone(),generation);
+            let mut gate=SessionWriteGate::new(prefix.clone(),generation);
+            gate.attach_owner(self._legacy.lease());
             let service=self.namespace.keyring_service();
             let key=config.credential_key(&prefix).ok_or(NativeClientError::Rejected)?;
             let before_key=self.keyring.get(service,&key).map_err(NativeClientError::Profile)?;
