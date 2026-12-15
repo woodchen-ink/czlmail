@@ -47,6 +47,57 @@ function DialogOverlay({
   )
 }
 
+/**
+ * 手机上 (< 640px, 弹窗贴底成底部弹层, 见 globals.css) 按住顶部一段往下拖可关闭, 同 iOS 的弹层。
+ * 只认从顶部 48px (抓手与标题) 起手, 不和内容里的滚动、输入抢手势。
+ */
+function useSheetDrag(close: React.RefObject<HTMLButtonElement | null>) {
+  const [el, setEl] = React.useState<HTMLDivElement | null>(null)
+  React.useEffect(() => {
+    if (!el) return
+    let start: { y: number; t: number } | null = null
+    let dy = 0
+    const onStart = (e: TouchEvent) => {
+      if (e.touches.length !== 1 || !window.matchMedia("(max-width: 639px)").matches) return
+      const top = el.getBoundingClientRect().top
+      if (e.touches[0].clientY - top > 48 || el.scrollTop > 0) return
+      start = { y: e.touches[0].clientY, t: e.timeStamp }
+      dy = 0
+    }
+    const onMove = (e: TouchEvent) => {
+      if (!start) return
+      dy = Math.max(0, e.touches[0].clientY - start.y)
+      if (dy > 0) e.preventDefault()
+      el.style.transition = "none"
+      el.style.transform = dy ? `translateY(${dy}px)` : ""
+    }
+    const onEnd = (e: TouchEvent) => {
+      if (!start) return
+      const fast = dy > 30 && dy / Math.max(1, e.timeStamp - start.t) > 0.5
+      start = null
+      if (dy > el.offsetHeight / 4 || fast) {
+        el.style.transition = "transform 160ms ease-in"
+        el.style.transform = "translateY(100%)"
+        window.setTimeout(() => close.current?.click(), 150)
+      } else {
+        el.style.transition = "transform 180ms ease-out"
+        el.style.transform = ""
+      }
+    }
+    el.addEventListener("touchstart", onStart, { passive: true })
+    el.addEventListener("touchmove", onMove, { passive: false })
+    el.addEventListener("touchend", onEnd)
+    el.addEventListener("touchcancel", onEnd)
+    return () => {
+      el.removeEventListener("touchstart", onStart)
+      el.removeEventListener("touchmove", onMove)
+      el.removeEventListener("touchend", onEnd)
+      el.removeEventListener("touchcancel", onEnd)
+    }
+  }, [el, close])
+  return setEl
+}
+
 function DialogContent({
   className,
   children,
@@ -55,10 +106,13 @@ function DialogContent({
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean
 }) {
+  const close = React.useRef<HTMLButtonElement>(null)
+  const sheetRef = useSheetDrag(close)
   return (
     <DialogPortal>
       <DialogOverlay />
       <DialogPrimitive.Content
+        ref={sheetRef}
         data-slot="dialog-content"
         className={cn(
           "fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl bg-popover p-4 text-sm text-popover-foreground ring-1 ring-foreground/10 duration-100 outline-none sm:max-w-sm data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
@@ -67,6 +121,8 @@ function DialogContent({
         {...props}
       >
         {children}
+        {/* 下拉关闭经它走 Radix 的关闭流程 (onOpenChange), 不显示。 */}
+        <DialogPrimitive.Close ref={close} className="hidden" tabIndex={-1} aria-hidden />
         {showCloseButton && (
           <DialogPrimitive.Close data-slot="dialog-close" asChild>
             <Button

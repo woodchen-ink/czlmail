@@ -433,3 +433,55 @@ html.motion-soft [data-sonner-toast][data-y-position="top"]:not([data-mounted="t
     }
   }
 }
+
+/* 手机上的弹窗是贴底的底部弹层 (顶部带抓手, 下拉可关, 见 ui/dialog.tsx), 不是居中小窗;
+   确认框 (alert-dialog) 同样贴底, 按钮纵向排满宽, 同 iOS 的操作表。
+   写成非分层规则以盖过各处传入的定位与宽度类; 桌面与平板 (≥ 640px) 不受影响。 */
+@media (max-width: 639px) {
+  :is([data-slot="dialog-content"], [data-slot="alert-dialog-content"]) {
+    top: auto;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    width: 100%;
+    max-width: none;
+    translate: none;
+    border-radius: 1rem 1rem 0 0;
+    max-height: calc(100dvh - env(safe-area-inset-top) - 0.5rem);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding-top: 1.75rem;
+    padding-bottom: calc(1rem + env(safe-area-inset-bottom));
+  }
+  :is([data-slot="dialog-content"], [data-slot="alert-dialog-content"])::before {
+    content: "";
+    position: absolute;
+    top: 0.5rem;
+    left: 50%;
+    width: 2.25rem;
+    height: 0.3125rem;
+    border-radius: 999px;
+    background: var(--border);
+    translate: -50% 0;
+  }
+  :is([data-slot="dialog-content"], [data-slot="alert-dialog-content"]) > :is([data-slot="dialog-footer"], [data-slot="alert-dialog-footer"]) {
+    margin-bottom: calc(-1rem - env(safe-area-inset-bottom));
+    padding-bottom: calc(1rem + env(safe-area-inset-bottom));
+    border-radius: 0;
+  }
+  [data-slot="alert-dialog-footer"] [data-slot="button"] {
+    height: 2.75rem;
+  }
+  html.motion-soft :is([data-slot="dialog-content"], [data-slot="alert-dialog-content"]) {
+    --tw-enter-scale: 1;
+    --tw-exit-scale: 1;
+    --tw-enter-translate-y: 100%;
+    --tw-exit-translate-y: 100%;
+    --tw-enter-opacity: 1;
+    --tw-exit-opacity: 1;
+    animation-duration: 280ms;
+  }
+  html.motion-soft :is([data-slot="dialog-content"], [data-slot="alert-dialog-content"]):is([data-closed], [data-state="closed"]) {
+    animation-duration: 200ms;
+  }
+}
