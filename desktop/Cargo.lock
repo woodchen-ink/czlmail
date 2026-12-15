@@ -938,6 +938,7 @@ dependencies = [
  "async-trait",
  "czlmail-core",
  "czlmail-platform-ffi",
+ "jiff",
  "open",
  "percent-encoding",
  "rfd",

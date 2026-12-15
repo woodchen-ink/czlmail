@@ -40,6 +40,7 @@ pub(crate) fn init() {
     };
     tracing_subscriber::fmt()
         .with_env_filter(filter)
+        .with_timer(LocalTime)
         .with_ansi(false)
         .with_writer(sink)
         .init();
@@ -128,5 +129,15 @@ mod tests {
         sink.make_writer().write_all(b"hello\n").unwrap();
         sink.make_writer().write_all(b"again\n").unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "hello\nagain\n");
+    }
+}
+
+/// 日志时间用本机时间并带偏移 (同 Go 版), 对照用户说的「几点出的问题」时不用换算。
+struct LocalTime;
+
+impl tracing_subscriber::fmt::time::FormatTime for LocalTime {
+    fn format_time(&self, w: &mut tracing_subscriber::fmt::format::Writer<'_>) -> std::fmt::Result {
+        let now = jiff::ZonedDateTime::now();
+        write!(w, "{}", now.strftime("%Y-%m-%dT%H:%M:%S%.3f%:z"))
     }
 }
