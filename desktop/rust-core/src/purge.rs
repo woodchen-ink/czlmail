@@ -395,6 +395,10 @@ mod tests {
             assert!(!d.exists(), "{} not removed", d.display());
         }
         // 再跑一次: 什么都不剩时也不报错。
-        assert!(targets.purge(&notify).is_empty());
+        let mut again = targets.purge(&notify);
+        if !keyring {
+            again.retain(|e| !format!("{e:?}").starts_with("Keychain("));
+        }
+        assert!(again.is_empty(), "{again:?}");
     }
 }
