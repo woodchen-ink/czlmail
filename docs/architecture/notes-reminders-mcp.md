@@ -33,6 +33,7 @@
 ## MCP（AI 助手）
 
 - 默认关闭，在「AI 助手」页开启。桌面端在 `127.0.0.1:47830/mcp`（被占用时随机端口，`core/app/ai_mcp.rs`）提供 Streamable HTTP（rmcp + axum，`core/app/ai_mcp_server.rs`），Bearer 令牌鉴权（常量时间比较），**带 Origin 头的请求一律拒绝**（防浏览器页面打本地端口）。
+- 端点、工具与 stdio 桥只编进桌面端（rmcp / axum 在 `rust-core/Cargo.toml` 里按目标排除）：手机上没有本机 AI 客户端可连，移动端照常读写开关（随 `ai-settings.json` 同步），`start_mcp` 什么也不做。
 - `czlmail.exe mcp` 是 stdio 桥（`core/mcpbridge`，由壳 `src-tauri/src/lib.rs` 的 `run` 分流，不建窗口、不占单实例锁）：读 mcp.json 连到正在运行的桌面端，把远端工具原样转发；桌面端没运行或 MCP 没开时直接报错（2141），不拉起桌面程序。数据只有桌面端一个读写方，不会出现两个进程同时同步。
 - 工具按功能分在 `core/app/mcp_tools_{mail,organize,compose,calendar,contacts,smart,notes}.rs`，公共部分（注解、开关、账号解析）在 `mcp_tools.rs`，参数 schema 在 `mcp_tools_schema.rs`。工具名称、说明、参数 schema 与输出 JSON 是用户 AI 客户端在用的契约，`core/app/testdata/mcp_tools_go.json` 是冻结清单，`mcp_tools_tests.rs` 逐项比对。新增工具同步更新该测试与 AI 助手页（`components/assistant/assistant-shell.tsx`）。
 - 权限分三级，防止邮件正文里的提示注入诱导 AI 往外发信或批量删信（开关在执行时读设置）：

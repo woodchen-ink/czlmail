@@ -1039,8 +1039,12 @@ dependencies = [
 name = "czlmail-platform-ffi"
 version = "0.0.0"
 dependencies = [
+ "block2",
  "core-foundation",
  "core-foundation-sys",
+ "objc2",
+ "objc2-foundation",
+ "objc2-user-notifications",
  "security-framework",
  "security-framework-sys",
  "webview2-com",
@@ -3237,6 +3241,8 @@ version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9df9128cbbfef73cda168416ccf7f837b62737d748333bfe9ab71c245d76613e"
 dependencies = [
+ "bitflags",
+ "block2",
  "objc2",
  "objc2-foundation",
 ]

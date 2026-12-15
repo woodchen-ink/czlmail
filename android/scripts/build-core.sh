@@ -8,7 +8,8 @@
 # armeabi-v7a 可以编, 但没有验证过, 不放进发版包。
 # SQLite 是 rusqlite 的 bundled (随内核编进来, 带 FTS5), 不再区分 modernc / mattn。
 # 版本号取 VERSION 环境变量, 否则取最近的 git tag; 经 CZLMAIL_VERSION 编进内核。
-# PROFILE=debug 时出调试构建 (编得快, 体积大)。
+# 默认用 desktop/Cargo.toml 的 release-mobile 配置 (偏体积: opt-level s + 完整 LTO);
+# PROFILE=debug 时出调试构建 (编得快, 体积大), PROFILE=release 时用桌面的 release 配置 (对比体积用)。
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")/.." && pwd)"
@@ -16,7 +17,7 @@ core="$here/../desktop"
 out="$here/native/app/src/main/jniLibs"
 min_api=26
 version="${VERSION:-$(git -C "$core" describe --tags --match 'v*' --abbrev=0 2>/dev/null || echo dev)}"
-profile="${PROFILE:-release}"
+profile="${PROFILE:-release-mobile}"
 
 ndk="${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}"
 if [ -z "$ndk" ]; then
@@ -51,7 +52,7 @@ done
 (cd "$core" && rustup target add "${targets[@]}" >/dev/null)
 
 cargo_args=(build -p czlmail-mobile --lib)
-[ "$profile" = release ] && cargo_args+=(--release)
+[ "$profile" != debug ] && cargo_args+=(--profile "$profile")
 
 echo "==> ${abis[*]} ($profile, $version)"
 mkdir -p "$out"

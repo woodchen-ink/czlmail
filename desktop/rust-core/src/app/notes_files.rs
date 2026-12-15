@@ -157,10 +157,11 @@ fn attach_note_paths(
 }
 
 /// 选文件夹 (系统对话框是用户对本机文件的明确授权)。没有挂上宿主时按对话框打不开报错。
-async fn pick_directory(app: &Arc<App>, title: &str) -> AppResult<Option<PathBuf>> {
+/// 标题由调用方经 `app.t("…")` 译好: 原文要写在 `t(` 里, 后端文案检查才扫得到。
+async fn pick_directory(app: &Arc<App>, title: String) -> AppResult<Option<PathBuf>> {
     let host = app.desktop_host().ok_or_else(DialogError::failed)?;
     let dialog = FileDialog {
-        title: app.t(title, &[]),
+        title,
         ..FileDialog::default()
     };
     Ok(host.open_directory_dialog(dialog).await?)
@@ -169,7 +170,7 @@ async fn pick_directory(app: &Arc<App>, title: &str) -> AppResult<Option<PathBuf
 /// 用系统对话框选一个 Markdown 笔记库导入; MCP 只收提供的字节。
 async fn import_note_folder(app: &Arc<App>, vault: AppResult<String>) -> AppResult<Value> {
     let vault = vault?;
-    let Some(root) = pick_directory(app, "导入 Markdown 笔记库").await? else {
+    let Some(root) = pick_directory(app, app.t("导入 Markdown 笔记库", &[])).await? else {
         return reply(ImportResult::default());
     };
     let (result, outcome) = app
@@ -267,7 +268,7 @@ impl FolderImport<'_> {
 /// 导出到所选文件夹下新建的子目录, 从不覆盖那里已有的文件。返回导出到的目录。
 async fn export_note_vault(app: &Arc<App>, vault: AppResult<String>) -> AppResult<Value> {
     let vault = vault?;
-    let Some(root) = pick_directory(app, "导出笔记库").await? else {
+    let Some(root) = pick_directory(app, app.t("导出笔记库", &[])).await? else {
         return reply("");
     };
     let service = app.blocking(App::note_service).await?;
@@ -526,10 +527,14 @@ mod tests {
     #[tokio::test]
     async fn dialog_error_keeps_host_code() {
         let t = TestApp::new();
-        let err = pick_directory(&t.app, "导出笔记库").await.unwrap_err();
+        let err = pick_directory(&t.app, "导出笔记库".to_owned())
+            .await
+            .unwrap_err();
         assert_eq!(err.code, 2993);
         t.app.set_desktop_host(Arc::new(NoFolders));
-        let err = pick_directory(&t.app, "导出笔记库").await.unwrap_err();
+        let err = pick_directory(&t.app, "导出笔记库".to_owned())
+            .await
+            .unwrap_err();
         assert_eq!(
             err.to_string(),
             "2270 choosing a folder is not supported on Android"

@@ -319,11 +319,22 @@ mod tests {
     }
 
     /// 后端经 `t("…")` 用到的原文, 每个语言文件都要有 (Go `TestBackendTextsTranslated` 的机制;
-    /// 扫 `src` 下全部 `t("…")` 调用)。
+    /// 扫内核、桌面壳与移动端 FFI 的 `src` 下全部 `t("…")` / `t_context(…)` 调用)。
     #[test]
     fn backend_texts_translated() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        let sources = scan_sources(&root).unwrap();
+        let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut sources = Vec::new();
+        for root in ["src", "../src-tauri/src", "../rust-mobile/src"] {
+            sources.extend(scan_sources(&manifest.join(root)).unwrap());
+        }
+        // 扫描器坏了 (一条都认不出) 时上面的检查会空过: 原文数量有下限 (写下时约 57 条)。
+        let distinct: std::collections::HashSet<&str> =
+            sources.iter().map(|s| s.text.as_str()).collect();
+        assert!(
+            distinct.len() >= 45,
+            "scan found only {} backend texts",
+            distinct.len()
+        );
         let missing = catalog().missing(&sources);
         let report: Vec<String> = missing
             .iter()

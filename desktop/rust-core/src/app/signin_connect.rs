@@ -47,6 +47,29 @@ const RECONCILE_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 const RECONCILED_AT_PREFIX: &str = "reconciledAt:";
 /// 等启动读完配置与缓存库的上限。
 const READY_WAIT: Duration = Duration::from_secs(30);
+/// 恢复会话时密钥库读到「没有」后再读的间隔: 机器很忙时 Windows 凭据管理器会把存在的条目读成不存在 (实测),
+/// 直接认作没有凭据会让用户白白重新登录一次。
+const CREDENTIAL_REREAD: [Duration; 2] = [Duration::from_millis(100), Duration::from_millis(300)];
+
+/// 读密钥库, 读到「没有」时隔 `pauses` 各再读一次, 仍然没有才算没有。只给恢复会话用:
+/// 真没有的条目 (没配 AI 密钥这类) 每次都要多等, 不能放进通用的读取。读出错不重试, 原样返回。
+fn read_settled<T, E>(
+    pauses: &[Duration],
+    mut sleep: impl FnMut(Duration),
+    mut read: impl FnMut() -> Result<Option<T>, E>,
+) -> Result<Option<T>, E> {
+    if let Some(value) = read()? {
+        return Ok(Some(value));
+    }
+    for (i, pause) in pauses.iter().enumerate() {
+        sleep(*pause);
+        if let Some(value) = read()? {
+            tracing::info!(attempt = i + 2, "keychain entry appeared on re-read");
+            return Ok(Some(value));
+        }
+    }
+    Ok(None)
+}
 
 /// 一个登录的会话: 同步器加上跟着它的后台任务 (同步循环、对账、正文回填)。停掉即中止全部任务并停用同步器。
 pub(super) struct LiveSession {
@@ -439,7 +462,13 @@ impl App {
             let (endpoint, username) = (cfg.session_endpoint.clone(), cfg.username.clone());
             // 密钥库调用会阻塞, 放到阻塞线程上做。
             match self
-                .blocking(move |a| Ok(a.credentials.load_password(&endpoint, &username)?))
+                .blocking(move |a| {
+                    Ok(read_settled(
+                        &CREDENTIAL_REREAD,
+                        std::thread::sleep,
+                        || a.credentials.load_password(&endpoint, &username),
+                    )?)
+                })
                 .await?
             {
                 Some(p) if !p.is_empty() => auth::Credentials::Basic {
@@ -465,12 +494,16 @@ impl App {
             cfg.issuer.clone(),
         );
         // 密钥库调用会阻塞, 放到阻塞线程上做。
-        let loaded = tokio::task::spawn_blocking(move || credentials.load_token(&id, &issuer))
-            .await
-            .map_err(|err| {
-                tracing::error!(%err, "load token task failed");
-                AppError::new(2996, "internal task failed")
-            })?;
+        let loaded = tokio::task::spawn_blocking(move || {
+            read_settled(&CREDENTIAL_REREAD, std::thread::sleep, || {
+                credentials.load_token(&id, &issuer)
+            })
+        })
+        .await
+        .map_err(|err| {
+            tracing::error!(%err, "load token task failed");
+            AppError::new(2996, "internal task failed")
+        })?;
         let Some(token) = loaded.map_err(AppError::from)? else {
             return Err(no_stored_credential());
         };
@@ -684,6 +717,63 @@ mod tests {
         app::testing::TestApp,
         store::{Email, upsert_emails},
     };
+
+    #[test]
+    fn read_settled_rereads_a_missing_entry() {
+        // 假的密钥库: 前两次读成不存在, 第三次才有值 (Windows 凭据管理器在机器很忙时的表现)。
+        let mut reads = 0;
+        let mut slept = Vec::new();
+        let got: Result<Option<String>, ()> = read_settled(
+            &CREDENTIAL_REREAD,
+            |d| slept.push(d),
+            || {
+                reads += 1;
+                Ok((reads >= 3).then(|| "app-password".to_owned()))
+            },
+        );
+        assert_eq!(got, Ok(Some("app-password".to_owned())));
+        assert_eq!(reads, 3);
+        assert_eq!(slept, CREDENTIAL_REREAD);
+    }
+
+    #[test]
+    fn read_settled_gives_up_and_does_not_retry_errors() {
+        let mut reads = 0;
+        let got: Result<Option<String>, ()> = read_settled(
+            &CREDENTIAL_REREAD,
+            |_| {},
+            || {
+                reads += 1;
+                Ok(None)
+            },
+        );
+        assert_eq!(got, Ok(None));
+        assert_eq!(reads, 1 + CREDENTIAL_REREAD.len());
+
+        let mut reads = 0;
+        let got: Result<Option<String>, &str> = read_settled(
+            &CREDENTIAL_REREAD,
+            |_| {},
+            || {
+                reads += 1;
+                Err("keychain locked")
+            },
+        );
+        assert_eq!(got, Err("keychain locked"));
+        assert_eq!(reads, 1, "读出错不是「没有」, 不重试");
+
+        let mut reads = 0;
+        let got: Result<Option<String>, ()> = read_settled(
+            &CREDENTIAL_REREAD,
+            |_| panic!("不该等"),
+            || {
+                reads += 1;
+                Ok(Some("x".to_owned()))
+            },
+        );
+        assert_eq!(got, Ok(Some("x".to_owned())));
+        assert_eq!(reads, 1);
+    }
 
     fn emails(t: &TestApp) -> usize {
         t.store()

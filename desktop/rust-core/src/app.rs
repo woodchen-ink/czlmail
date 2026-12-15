@@ -36,6 +36,8 @@ mod account_looks;
 mod account_order;
 mod ai;
 mod ai_mcp;
+// MCP 端点只在桌面端开 (手机上没有本机 AI 客户端可连), 移动端不链接 rmcp / axum。
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 mod ai_mcp_server;
 mod ai_stream;
 mod args;
@@ -75,14 +77,23 @@ mod mail_local;
 mod mail_refresh;
 mod mail_server;
 mod mailbox_admin;
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 mod mcp_tools;
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 mod mcp_tools_calendar;
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 mod mcp_tools_compose;
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 mod mcp_tools_contacts;
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 mod mcp_tools_mail;
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 mod mcp_tools_notes;
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 mod mcp_tools_organize;
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 mod mcp_tools_schema;
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 mod mcp_tools_smart;
 mod message_tags;
 mod mobile;

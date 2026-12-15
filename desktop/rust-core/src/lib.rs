@@ -25,6 +25,8 @@ pub mod jmaptest;
 pub mod keychain;
 pub mod launch;
 pub mod local_http;
+// `czlmail mcp` 的 stdio 桥只有桌面端有。
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub mod mcpbridge;
 pub mod notes;
 pub mod notify;
