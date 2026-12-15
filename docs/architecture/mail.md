@@ -81,6 +81,7 @@
 ## AI
 
 - OpenAI Responses API 流式（`core/app/ai_stream.rs`），`runAI` 前端封装；按钮只在 `enabled && hasKey && model && baseUrl` 时出现。阅读栏有「翻译」与「AI 总结」两个入口（`summarize` 任务）：总结流式追加显示在正文上方，不落库，关掉再点就是重新生成；翻译按钮在邮件已是目标语言（按文字系统判断）时不显示，总结按钮一直在。
+- AI 请求的 TLS 只提供 X25519 与 P-256（`ai_stream::http_client`）：rustls 默认带后量子的 X25519MLKEM768，ClientHello 约 1.5KB 超过一个 TCP 段，ESET SSL Filter 这类 HTTPS 扫描与老旧企业代理会直接断开（只报 2304，时好时坏）。证书校验与 HTTP/2 不变，其它 HTTP 客户端不受影响。
 - 思考档位（`reasoning.effort`）在设置里按任务分开配（横向平铺的 ToggleGroup，档位名一律用接口原词 auto/none/low/medium/high/xhigh/max）：翻译默认 `none`，润色/起草回复默认 `auto`。`auto` = 不带这个参数；`none` = 发 `none`，上游回 400/422 **或者返回了空正文**（思考吃掉全部输出，2309）时改为不带该参数重发；中间档照发不换，失败直接报错（`effort_chain`）。走通的那一档按 服务器+模型+设置 记在内存里。`off` 是旧写法，读出来按 `auto` 处理。**能不能关掉思考取决于模型**：有的上游明确拒绝关闭思考，有的收下 `none` 却把整段思维链当正文吐出来——后者在响应里认不出来，只能由调用方校验格式。
 - 译文缓存在 `translations` 表（账号+邮件+语言，`core/store/translation.rs`），片段数不一致时重译。主题作为第一个片段一起翻译；缓存存 `{subject, segments}`（旧缓存是纯数组，只补译主题）。有译文缓存的邮件打开时自动显示译文。
 - 翻译是原地替换：`lib/translate-html.ts` 取 HTML 文字节点分批（约 3000 字/批，3 路并行）交给 `translate_segments`（`core/app/ai.rs`），按序写回文字节点，标签与样式不动。

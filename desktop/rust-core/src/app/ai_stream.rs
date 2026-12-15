@@ -5,7 +5,7 @@
 
 use std::{
     collections::HashMap,
-    sync::{Mutex, PoisonError},
+    sync::{Arc, Mutex, PoisonError},
 };
 
 use reqwest::{
@@ -21,6 +21,56 @@ use crate::AppError;
 const MAX_BODY: usize = 4 << 20;
 /// 出错响应只读前 2000 字节。
 const MAX_ERROR_BODY: usize = 2000;
+
+/// AI 请求的 TLS 密钥交换组, 只用经典的 X25519 与 P-256。
+///
+/// rustls 默认把后量子的 X25519MLKEM768 排在第一位并发出它的密钥份额, ClientHello 因此超过
+/// 一个 TCP 段; 一些杀毒软件的 HTTPS 扫描 (如 ESET SSL Filter) 与老旧的企业代理处理不了, 直接断开,
+/// 请求只报 2304, 而且时好时坏。AI 接口是用户自己配置的任意服务, 常要经过这类中间设备,
+/// 所以这里放弃后量子密钥交换换取稳定连接; TLS 1.3、证书校验 (系统证书库) 与 HTTP/2 都不变,
+/// 其它 HTTP 客户端不受影响。
+fn ai_kx_groups() -> Vec<&'static dyn rustls::crypto::SupportedKxGroup> {
+    use rustls::crypto::aws_lc_rs::kx_group;
+    vec![kx_group::X25519, kx_group::SECP256R1]
+}
+
+/// AI 请求用的 HTTP 客户端 (不设总超时: 流式响应由任务自己的期限控制)。
+/// 自配 TLS 失败时退回默认客户端, 只记日志。
+pub(crate) fn http_client() -> reqwest::Client {
+    let built = rustls::crypto::aws_lc_rs::default_provider();
+    let verifier = rustls_platform_verifier::Verifier::new(Arc::new(built))
+        .map(|v| Arc::new(v) as Arc<dyn rustls::client::danger::ServerCertVerifier>);
+    let client = verifier
+        .and_then(tls_config)
+        .map_err(|e| e.to_string())
+        .and_then(|tls| {
+            reqwest::Client::builder()
+                .tls_backend_preconfigured(tls)
+                .build()
+                .map_err(|e| e.to_string())
+        });
+    client.unwrap_or_else(|e| {
+        tracing::warn!("ai: classic-curve TLS client unavailable, using default: {e}");
+        reqwest::Client::new()
+    })
+}
+
+/// 与 reqwest 默认相同的 TLS 设置 (TLS 1.2 / 1.3、ALPN h2 + http/1.1), 只换掉密钥交换组。
+fn tls_config(
+    verifier: Arc<dyn rustls::client::danger::ServerCertVerifier>,
+) -> Result<rustls::ClientConfig, rustls::Error> {
+    let provider = rustls::crypto::CryptoProvider {
+        kx_groups: ai_kx_groups(),
+        ..rustls::crypto::aws_lc_rs::default_provider()
+    };
+    let mut tls = rustls::ClientConfig::builder_with_provider(Arc::new(provider))
+        .with_safe_default_protocol_versions()?
+        .dangerous()
+        .with_custom_certificate_verifier(verifier)
+        .with_no_client_auth();
+    tls.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+    Ok(tls)
+}
 
 /// AI 请求的错误。`Display` 与 Go 版给界面的文字相同 (`ai:stream` 的 error 字段原样显示)。
 #[derive(Debug, thiserror::Error)]
@@ -514,6 +564,105 @@ mod tests {
         })
         .await;
         (res, out)
+    }
+
+    /// 客户端在握手里给出的: 提供的密钥交换组、ClientHello 记录长度、协商出的 ALPN (握手没完成为 None)。
+    type Hello = (Vec<rustls::NamedGroup>, usize, Option<Vec<u8>>);
+
+    /// 本地 TLS 服务器 (h2 + http/1.1), 接一次连接, 把客户端的 ClientHello 与握手结果送回来。
+    fn tls_probe() -> (
+        std::net::SocketAddr,
+        rustls_pki_types::CertificateDer<'static>,
+        std::sync::mpsc::Receiver<Hello>,
+    ) {
+        let ck = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]).unwrap();
+        let cert = ck.cert.der().clone();
+        let key = rustls_pki_types::PrivateKeyDer::Pkcs8(ck.signing_key.serialize_der().into());
+        let mut server = rustls::ServerConfig::builder_with_provider(Arc::new(
+            rustls::crypto::aws_lc_rs::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(vec![cert.clone()], key)
+        .unwrap();
+        server.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+        let server = Arc::new(server);
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let (mut sock, _) = listener.accept().unwrap();
+            sock.set_read_timeout(Some(std::time::Duration::from_secs(10)))
+                .unwrap();
+            let mut head = [0u8; 5];
+            while sock.peek(&mut head).unwrap() < head.len() {}
+            let record_len = usize::from(u16::from_be_bytes([head[3], head[4]]));
+            let mut acceptor = rustls::server::Acceptor::default();
+            let accepted = loop {
+                acceptor.read_tls(&mut sock).unwrap();
+                if let Some(a) = acceptor.accept().map_err(|(e, _)| e).unwrap() {
+                    break a;
+                }
+            };
+            let groups = accepted
+                .client_hello()
+                .named_groups()
+                .unwrap_or_default()
+                .to_vec();
+            let mut conn = accepted
+                .into_connection(server)
+                .map_err(|(e, _)| e)
+                .unwrap();
+            while conn.is_handshaking() {
+                if conn.complete_io(&mut sock).is_err() {
+                    break;
+                }
+            }
+            let alpn = (!conn.is_handshaking())
+                .then(|| conn.alpn_protocol().map(<[u8]>::to_vec))
+                .flatten();
+            let _ = tx.send((groups, record_len, alpn));
+        });
+        (addr, cert, rx)
+    }
+
+    /// AI 请求的 ClientHello 不能带后量子密钥交换组: 有些 HTTPS 扫描会把这样的连接直接断开;
+    /// 证书照常校验, HTTP/2 照常协商。
+    #[tokio::test]
+    async fn ai_tls_offers_classic_groups_only() {
+        let (addr, cert, rx) = tls_probe();
+        let mut roots = rustls::RootCertStore::empty();
+        roots.add(cert).unwrap();
+        let verifier = rustls::client::WebPkiServerVerifier::builder_with_provider(
+            Arc::new(roots),
+            Arc::new(rustls::crypto::aws_lc_rs::default_provider()),
+        )
+        .build()
+        .unwrap();
+        let client = reqwest::Client::builder()
+            .tls_backend_preconfigured(tls_config(verifier).unwrap())
+            .no_proxy()
+            .resolve("localhost", addr)
+            .build()
+            .unwrap();
+        let url = format!("https://localhost:{}/", addr.port());
+        // 服务器握手完就断开, 请求本身的结果不看。
+        let _ =
+            tokio::time::timeout(std::time::Duration::from_secs(10), client.get(url).send()).await;
+
+        let (groups, _, alpn) = tokio::task::spawn_blocking(move || {
+            rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap()
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            groups,
+            [rustls::NamedGroup::X25519, rustls::NamedGroup::secp256r1]
+        );
+        assert!(!groups.contains(&rustls::NamedGroup::X25519MLKEM768));
+        assert_eq!(alpn.as_deref(), Some(&b"h2"[..]), "handshake with h2");
     }
 
     #[test]
