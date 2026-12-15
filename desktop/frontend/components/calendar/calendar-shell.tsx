@@ -438,12 +438,12 @@ export function CalendarShell({ active }: { active: boolean }) {
                   <UserRound className="size-3.5" />
                   <span className="truncate">{accountName(accountId)}</span>
                 </p>
-                <button
+                <button data-touch-target
                   type="button"
                   aria-label={t("新建日历")}
                   title={t("新建日历")}
                   onClick={() => setCalDialog({ accountId })}
-                  className="text-muted-foreground hover:bg-muted hover:text-foreground rounded-sm p-1 opacity-0 group-hover/acc:opacity-100 focus-visible:opacity-100 max-md:opacity-100"
+                  className="text-muted-foreground hover:bg-muted hover:text-foreground rounded-sm p-1 opacity-0 group-hover/acc:opacity-100 focus-visible:opacity-100 max-md:opacity-100 pointer-coarse:opacity-100"
                 >
                   <Plus className="size-3.5" />
                 </button>

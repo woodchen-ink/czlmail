@@ -193,7 +193,7 @@ function AttachmentChip({
           <span className="text-muted-foreground shrink-0 text-xs tabular-nums group-hover:hidden group-focus-visible:hidden">
             {fileSize(a.size)}
           </span>
-          <span className="hidden shrink-0 items-center group-hover:flex group-focus-visible:flex">
+          <span className="hidden shrink-0 items-center group-hover:flex group-focus-visible:flex pointer-coarse:flex">
             <ChipAction label={t("另存为")} onClick={onSaveAs}>
               <Download className="size-3.5" />
             </ChipAction>
@@ -240,6 +240,7 @@ function ChipAction({
   return (
     <button
       type="button"
+      data-touch-target
       aria-label={label}
       title={label}
       onClick={(e) => {
