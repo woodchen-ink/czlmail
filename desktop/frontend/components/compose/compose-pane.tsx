@@ -28,6 +28,7 @@ import { toast } from "sonner";
 
 import { QuoteDialog } from "@/components/compose/quote-dialog";
 import { RichEditor } from "@/components/compose/rich-editor";
+import { useInlineImages } from "@/components/compose/inline-images";
 import { SignatureMenu, SignaturePreview, signatureOf, type SignatureOverride } from "@/components/compose/signature-block";
 import { SendPreviewDialog } from "@/components/compose/send-preview";
 import { SpellLanguageButton, SpellMenu, useSpellcheck } from "@/components/compose/spellcheck-ui";
@@ -202,6 +203,9 @@ export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourc
   // 键盘布局纠正只对捷克语用户有用, 设置里关着 (非捷克语界面的默认) 时不出现。每次渲染读一次, 设置改了下次渲染生效。
   const keyboardFix = czechLayoutSetting(getLocale()) !== "off";
   const spell = useSpellcheck(editor);
+  // 粘贴进正文的图片上传成内嵌部件 (cid:), 与原邮件的内嵌图片一起放在 inlineParts 里。
+  const inlineImages = useInlineImages({ editor, html, sendAccount, inlineParts, setInlineParts });
+  const embedding = inlineImages.embedding;
   // 「发送」的键位, 用户可以在设置里改 (lib/shortcuts); 按键时 isSendShortcut 读同一份。
   const sendKeys = useShortcuts().send;
   // 打开写信面板时光标落在第一个空着的地方, 不用先点鼠标: 新邮件、转发 → 收件人,
@@ -381,7 +385,10 @@ export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourc
       references: draft.references ?? [],
       attachments: [
         ...attachments.map((a) => ({ blobId: currentBlob(a.blobId), type: a.type, name: a.name, cid: "" })),
-        ...sentParts.map((p) => ({ blobId: currentBlob(p.blobId), type: p.type, name: p.name, cid: p.cid })),
+        ...sentParts
+          // 粘贴后又删掉的图片不随信发出; 原邮件带来的内嵌部件只在删改过引用时才按引用筛选。
+          .filter((p) => !inlineImages.isOwn(p.cid) || fullHtml.includes(`cid:${p.cid}`))
+          .map((p) => ({ blobId: currentBlob(p.blobId), type: p.type, name: p.name, cid: p.cid })),
       ],
       draftId: draftId.current,
       draftAccountId: draftAccount.current,
@@ -393,7 +400,15 @@ export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourc
   }
 
   /** 保存后附件改指向新草稿里的部件; 与 req.attachments 一一对应。不算改动, 不触发再次保存。 */
-  function rebindBlobs(sent: main.AttachmentRef[], saved: main.AttachmentRef[]) {
+  function rebindBlobs(sent: main.AttachmentRef[], saved: main.AttachmentRef[], had: Set<string>) {
+    // 保存时已有、却没随这次保存发出的粘贴图片 (删掉了), 它的 blob 跟着旧草稿删掉了; 去掉部件,
+    // 撤销删除时会用原图重新上传。按这次请求判断而不是按当前正文: 保存途中撤销了删除, 正文里又有它,
+    // 部件却已失效。保存途中才传完的图片不在 had 里, 留着。
+    const sentCids = new Set(sent.map((a) => a.cid).filter(Boolean));
+    setInlineParts((prev) => {
+      const next = prev.filter((p) => !inlineImages.isOwn(p.cid) || !had.has(p.cid) || sentCids.has(p.cid));
+      return next.length === prev.length ? prev : next;
+    });
     const moved = new Map<string, string>();
     sent.forEach((a, i) => {
       const next = saved[i]?.blobId;
@@ -419,10 +434,11 @@ export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourc
       await prev;
       try {
         const req = buildRequest();
+        const had = new Set(inlineParts.map((p) => p.cid));
         const saved = await api.saveDraftRefs(req);
         draftId.current = saved.draftId;
         draftAccount.current = req.accountId;
-        rebindBlobs(req.attachments ?? [], saved.attachments ?? []);
+        rebindBlobs(req.attachments ?? [], saved.attachments ?? [], had);
         return true;
       } catch (err) {
         dirty.current = true;
@@ -582,7 +598,7 @@ export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourc
   }
 
   async function send(sendAt = "") {
-    if (sending || uploading) return;
+    if (sending || uploading || embedding) return;
     setSending(true);
     await saving.current;
     try {
@@ -794,7 +810,7 @@ export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourc
       <div className="border-border flex shrink-0 flex-col border-b text-sm">
         <Field label={t("发件人")}>
           {groups.length > 1 ? (
-            <Select value={identityId ? `${sendAccount}/${identityId}` : ""} onValueChange={chooseIdentity} disabled={uploading || sending}>
+            <Select value={identityId ? `${sendAccount}/${identityId}` : ""} onValueChange={chooseIdentity} disabled={uploading || embedding || sending}>
               <SelectTrigger aria-label={t("发件人")} className="-ml-2.5 min-w-0 flex-1 border-transparent dark:bg-transparent">
                 <SelectValue />
               </SelectTrigger>
@@ -880,6 +896,7 @@ export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourc
             placeholder={t("正文")}
             className="shrink-0"
             stickyToolbar
+            resolveImageSrc={inlineImages.resolveSrc}
             onReady={(e) => {
               editorRef.current = e;
               setEditor(e);
@@ -1062,7 +1079,7 @@ export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourc
               <Button
                 className={cn(maxDelay > 0 && "rounded-r-none")}
                 onClick={() => checks(() => send())}
-                disabled={sending || uploading}
+                disabled={sending || uploading || embedding}
                 aria-keyshortcuts={sendAriaKeys(sendKeys)}
               >
                 {sending ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />}
@@ -1073,7 +1090,7 @@ export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourc
           {maxDelay > 0 && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button className="border-primary-foreground/20 rounded-l-none border-l px-2" aria-label={t("定时发送")} disabled={sending || uploading}>
+                <Button className="border-primary-foreground/20 rounded-l-none border-l px-2" aria-label={t("定时发送")} disabled={sending || uploading || embedding}>
                   <ChevronDown className="size-4" />
                 </Button>
               </DropdownMenuTrigger>

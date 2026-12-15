@@ -72,6 +72,7 @@
 - 编辑器段落不留间距、空行是空段落（同 Outlook）；发出去的正文经 `editorHtmlToEmail` 给 `<p>` 写内联 `margin:0`、空段落填 `&nbsp;`，续编时 `emailHtmlToEditor` 还原；纯文本进编辑器用 `textToEditorHtml`（空几行留几个空段落）。设置里可视化编辑的签名保存时同样处理，源码模式原样保存。工具条在写信面板里吸顶（`stickyToolbar`，光标滚动让出工具条高度）。
 - 写回复 / 转发时，原邮件以只读阅读栏（`EmailView` 的 `reference`）盖在侧栏与列表上（`PaneLayout` 的 `overlay`，右边界对齐写信栏，下面两栏不卸载），译文缓存照常自动显示；来源是草稿的 `replyTo` / `forwardOf`，草稿箱续编的回复按 In-Reply-To 在会话里找（`findOriginal`）。「原邮件」开关存 localStorage `czlmail.compose.sourcePanel`，窄屏与专注阅读时不显示。
 - 写信面板接管系统拖入的文件（`AttachPaths`；面板不可见时不接管，此时拖入的 .eml 在阅读栏打开）；回复/转发/续编草稿带上原邮件 cid 内嵌部件（`inlineParts`，发出时 disposition=inline、cid 不带尖括号），写信预览把 cid: 换成本地 blob 地址。
+- 正文图片（`compose/resizable-image.ts`、`inline-images.ts`、`editor-clipboard.tsx`）：选中后四角拖拽按比例缩放，尺寸写进 `<img width height>`；只有图片的剪贴板（截图）粘贴进正文（高分屏按屏幕上的大小），右键菜单（剪切 / 复制 / 粘贴，拼错的词仍是拼写菜单）与 Shift+Insert 经 `navigator.clipboard.read()` 读剪贴板——壳只放行 ClipboardRead 这一项权限（`src-tauri/src/window.rs`），否则 WebView2 弹浏览器式授权条。粘贴的图片先以 data: 显示，后台 `UploadInlineImage`（只收 png/jpeg/gif/webp/bmp，类型以内容嗅探为准，2074 / 2075）传到发件账号后文档里换成 `cid:<hex>@czlmail`，作为内嵌部件随信发出（data: 地址的图片 Gmail、Outlook 多不显示）；发送等上传完成，传不上的保持 data:。粘贴后又删掉的图片不随信发出：存草稿时也不带，保存后丢掉「保存时已有、请求里没带」的部件（按这次请求判断，不按当前正文），撤销删除时用原图以同一 cid 重新上传；撤销粘贴再重做、同一张图粘贴两次，按记下的 data: → cid 换回。
 - 收件人输入是标签式（回车/Tab/逗号/分号确认），候选 = 各登录的同邮局目录（Principal/get，`core/app/mail_directory.rs`，按服务器+账号 10 分钟缓存、失败负缓存 1 分钟，锁外并行查，description 短时作姓名）+ 通讯录 + 最近往来地址（最近 5000 封按出现次数）。
 - 模板：`{{占位符}}`，未提供值的原样保留；删除留墓碑（90 天后清理）。跨设备同步走个人网盘 `CZL Mail/email-templates.json`（`core/app/drive_sync_templates.rs`），格式沿用 **Bulwark 的导出格式**（`type: webmail-templates`，另加 `deletedAt`），两边导出文件可互相导入；逐条按修改时间后写胜。保存/删除模板、网盘变化（含首次同步）时触发；合并结果与远端一致时不上传，避免推送回环。
 - 信任发件人同时写入服务端「Trusted Senders」通讯录（Bulwark 同名约定，`core/store/trust_book.rs`），该通讯录的成员不受「信任通讯录联系人」开关影响；通讯录「全部」视图里不列它。
@@ -81,6 +82,7 @@
 ## AI
 
 - OpenAI Responses API 流式（`core/app/ai_stream.rs`），`runAI` 前端封装；按钮只在 `enabled && hasKey && model && baseUrl` 时出现。阅读栏有「翻译」与「AI 总结」两个入口（`summarize` 任务）：总结流式追加显示在正文上方，不落库，关掉再点就是重新生成；翻译按钮在邮件已是目标语言（按文字系统判断）时不显示，总结按钮一直在。
+- AI 请求的 TLS 只提供 X25519 与 P-256（`ai_stream::http_client`）：rustls 默认带后量子的 X25519MLKEM768，ClientHello 约 1.5KB 超过一个 TCP 段，ESET SSL Filter 这类 HTTPS 扫描与老旧企业代理会直接断开（只报 2304，时好时坏）。证书校验与 HTTP/2 不变，其它 HTTP 客户端不受影响。
 - 思考档位（`reasoning.effort`）在设置里按任务分开配（横向平铺的 ToggleGroup，档位名一律用接口原词 auto/none/low/medium/high/xhigh/max）：翻译默认 `none`，润色/起草回复默认 `auto`。`auto` = 不带这个参数；`none` = 发 `none`，上游回 400/422 **或者返回了空正文**（思考吃掉全部输出，2309）时改为不带该参数重发；中间档照发不换，失败直接报错（`effort_chain`）。走通的那一档按 服务器+模型+设置 记在内存里。`off` 是旧写法，读出来按 `auto` 处理。**能不能关掉思考取决于模型**：有的上游明确拒绝关闭思考，有的收下 `none` 却把整段思维链当正文吐出来——后者在响应里认不出来，只能由调用方校验格式。
 - 译文缓存在 `translations` 表（账号+邮件+语言，`core/store/translation.rs`），片段数不一致时重译。主题作为第一个片段一起翻译；缓存存 `{subject, segments}`（旧缓存是纯数组，只补译主题）。有译文缓存的邮件打开时自动显示译文。
 - 翻译是原地替换：`lib/translate-html.ts` 取 HTML 文字节点分批（约 3000 字/批，3 路并行）交给 `translate_segments`（`core/app/ai.rs`），按序写回文字节点，标签与样式不动。

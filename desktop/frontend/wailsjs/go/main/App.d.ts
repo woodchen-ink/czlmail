@@ -495,6 +495,8 @@ export function UploadFiles(arg1:string,arg2:string):Promise<number>;
 
 export function UploadFolder(arg1:string,arg2:string):Promise<number>;
 
+export function UploadInlineImage(arg1:string,arg2:string,arg3:string,arg4:string):Promise<main.UploadedAttachment>;
+
 export function UploadPaths(arg1:string,arg2:string,arg3:Array<string>):Promise<number>;
 
 export function VerifySignature(arg1:string,arg2:string):Promise<smime.Verification>;

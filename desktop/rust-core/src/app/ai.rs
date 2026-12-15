@@ -116,9 +116,9 @@ pub(crate) struct AiState {
 }
 
 impl AiState {
-    /// 流式响应不能设总超时, 由任务自己的期限控制。
+    /// 流式响应不能设总超时, 由任务自己的期限控制; TLS 只用经典密钥交换组 (见 `ai_stream::http_client`)。
     fn client(&self) -> &reqwest::Client {
-        self.client.get_or_init(reqwest::Client::new)
+        self.client.get_or_init(ai_stream::http_client)
     }
 }
 

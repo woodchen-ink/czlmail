@@ -20,7 +20,12 @@ use crate::{
 };
 
 #[cfg(test)]
-pub(super) const ASYNC_METHODS: &[&str] = &["SaveAttachment", "AddAttachments", "AttachPaths"];
+pub(super) const ASYNC_METHODS: &[&str] = &[
+    "SaveAttachment",
+    "AddAttachments",
+    "AttachPaths",
+    "UploadInlineImage",
+];
 
 pub(super) async fn dispatch(
     app: &Arc<App>,
@@ -50,9 +55,29 @@ pub(super) async fn dispatch(
             }
             .await
         }
+        "UploadInlineImage" => {
+            async {
+                let (account, name, content_type, data): (String, String, String, String) =
+                    (args.get(0)?, args.get(1)?, args.get(2)?, args.get(3)?);
+                reply(
+                    app.upload_inline_image(&account, &name, &content_type, &data)
+                        .await?,
+                )
+            }
+            .await
+        }
         _ => return None,
     })
 }
+
+/// 写信正文里可以内嵌的图片类型 (粘贴的截图、复制的图片)。
+const INLINE_IMAGE_TYPES: [&str; 5] = [
+    "image/png",
+    "image/jpeg",
+    "image/gif",
+    "image/webp",
+    "image/bmp",
+];
 
 /// 经预览路径读取的大小上限。更大的附件只能保存到本地查看。
 pub(super) const MAX_PREVIEW_BYTES: u64 = 25 << 20;
@@ -349,6 +374,60 @@ impl App {
     }
 }
 
+impl App {
+    /// 上传正文里粘贴的图片 (base64), 发信时作为 cid: 引用的内嵌部件随信发出。
+    /// data: 地址的图片多数客户端 (Gmail、Outlook) 不显示, 内嵌部件则与 Outlook 自己发出的一样。
+    ///
+    /// 声明的类型与内容嗅探出的类型都要在 [`INLINE_IMAGE_TYPES`] 里, 部件的类型以嗅探为准
+    /// (它会原样写进发出的邮件); 不是这几种图片、base64 坏了的报 2074, 超过服务器上传上限的 2075。
+    pub(super) async fn upload_inline_image(
+        self: &Arc<Self>,
+        account_id: &str,
+        name: &str,
+        content_type: &str,
+        data_base64: &str,
+    ) -> AppResult<UploadedAttachment> {
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+
+        let declared = normalize_type(content_type);
+        if !INLINE_IMAGE_TYPES.contains(&declared.as_str()) {
+            return Err(AppError::new(
+                2074,
+                format!("unsupported image type {declared:?}"),
+            ));
+        }
+        let data = STANDARD
+            .decode(data_base64)
+            .map_err(|err| AppError::new(2074, format!("decode image {name}: {err}")))?;
+        let kind = crate::imgcache::image_type(&data, "")
+            .filter(|t| INLINE_IMAGE_TYPES.contains(t))
+            .ok_or_else(|| AppError::new(2074, format!("{name} is not a {declared} image")))?;
+        let s = self.route(account_id).await?.syncer()?;
+        let limit = i64::try_from(s.max_upload_bytes()).unwrap_or(i64::MAX);
+        let size = i64::try_from(data.len()).unwrap_or(i64::MAX);
+        if limit > 0 && size > limit {
+            return Err(AppError::new(
+                2075,
+                format!(
+                    "{name} is {}, exceeds server limit of {}",
+                    human_size(size),
+                    human_size(limit)
+                ),
+            ));
+        }
+        let uploaded = s
+            .upload_blob(account_id, kind, data)
+            .await
+            .map_err(AppError::from)?;
+        Ok(UploadedAttachment {
+            blob_id: uploaded.blob_id,
+            kind: kind.to_owned(),
+            name: name.to_owned(),
+            size: i64::try_from(uploaded.size).unwrap_or(i64::MAX),
+        })
+    }
+}
+
 /// 下载 blob 到 `path` (先写 .part 再改名)。
 async fn stream_blob_to(
     s: &crate::syncer::Syncer,
@@ -491,6 +570,56 @@ mod tests {
                 .unwrap(),
             json!([])
         );
+    }
+
+    /// 正文里粘贴的图片上传到发件账号, 发信时作为 cid: 内嵌部件; 只收图片, 坏数据在本地就拒绝
+    /// (Go `TestUploadInlineImage`, 另加内容嗅探)。
+    #[tokio::test]
+    async fn upload_inline_image() {
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+
+        let s = Servers::one().await;
+        let t = TestApp::new();
+        sign_in_primary(&t, &s.one, "alice@one.test").await;
+        let call = |name: &str, kind: &str, data: &str| {
+            let args = vec![json!("a"), json!(name), json!(kind), json!(data)];
+            let app = t.app.clone();
+            async move { app.call("UploadInlineImage", args).await }
+        };
+
+        let png = b"\x89PNG\r\n\x1a\nfake image bytes";
+        let up = call("image-1.png", "image/PNG; name=x", &STANDARD.encode(png))
+            .await
+            .unwrap();
+        assert_eq!(up["type"], "image/png");
+        assert_eq!(up["name"], "image-1.png");
+        assert_eq!(up["size"], png.len());
+        let blob = up["blobId"].as_str().unwrap();
+        assert!(!blob.is_empty());
+        let syncer = t.app.route("a").await.unwrap().syncer().unwrap();
+        let mut dl = syncer.download_blob("a", blob).await.unwrap();
+        let mut got = Vec::new();
+        while let Some(chunk) = dl.chunk().await.unwrap() {
+            got.extend_from_slice(&chunk);
+        }
+        assert_eq!(got, png);
+
+        // 部件类型以内容为准: 声明成 jpeg 的 png 照 png 发出。
+        let up = call("x.jpg", "image/jpeg", &STANDARD.encode(png))
+            .await
+            .unwrap();
+        assert_eq!(up["type"], "image/png");
+
+        let svg = STANDARD.encode(b"<svg/>");
+        let err = call("x.svg", "image/svg+xml", &svg).await.unwrap_err();
+        assert_eq!(err.code, 2074, "svg accepted as inline image");
+        // 声明是图片、内容不是 (HTML 冒充 png) 也拒绝。
+        let html = STANDARD.encode(b"<html><script>x</script>");
+        let err = call("x.png", "image/png", &html).await.unwrap_err();
+        assert_eq!(err.code, 2074);
+        let err = call("x.png", "image/png", "not base64!").await.unwrap_err();
+        assert_eq!(err.code, 2074);
+        assert!(err.to_string().starts_with("2074"), "{err}");
     }
 
     #[test]

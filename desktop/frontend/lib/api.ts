@@ -217,6 +217,7 @@ export const api = {
 
   saveAttachment: guard(App.SaveAttachment),
   addAttachments: guard(App.AddAttachments),
+  uploadInlineImage: guard(App.UploadInlineImage),
   openAttachment: guard(App.OpenAttachment),
   openEmlFile: guard(App.OpenEmlFile),
   openEmlAttachment: guard(App.OpenEmlAttachment),
