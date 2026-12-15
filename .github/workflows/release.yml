@@ -182,9 +182,24 @@ jobs:
           plutil -extract CFBundleURLTypes xml1 -o - "$app/Contents/Info.plist" | grep -q '<string>mailto</string>'
           plutil -extract CFBundleDocumentTypes xml1 -o - "$app/Contents/Info.plist" | grep -q '<string>eml</string>'
 
+          # .app 已拷到这里, 编译目录 (两个架构 + 完整 LTO, 十几 GB) 用不着了: runner 磁盘不大, 先腾出来。
+          rm -rf "$GITHUB_WORKSPACE/desktop/target"
+          df -h . | tail -1
+
+          # hdiutil 自己估的镜像大小偶尔偏小, 拷到一半报 No space left on device: 明确给出大小 (内容 + 64MB 余量),
+          # 压缩成 UDZO 后多出的空白不占体积; 另外偶发的 resource busy 重试几次。
           make_dmg() {
             rm -rf dmg && mkdir dmg && ditto "$app" "dmg/$app" && ln -s /Applications dmg/Applications
-            hdiutil create -volname "CZL Mail" -srcfolder dmg -ov -format UDZO "$dmg"
+            local size_mb=$(( $(du -sm dmg | cut -f1) + 64 ))
+            local i
+            for i in 1 2 3; do
+              if hdiutil create -volname "CZL Mail" -srcfolder dmg -ov -format UDZO -size "${size_mb}m" "$dmg"; then
+                return 0
+              fi
+              echo "::warning::hdiutil create 失败, 第 $i 次重试"
+              sleep 5
+            done
+            return 1
           }
 
           if [ -z "$CERT_P12_BASE64" ] || [ -z "$CERT_PASSWORD" ] || [ -z "$API_KEY_P8_BASE64" ] \
