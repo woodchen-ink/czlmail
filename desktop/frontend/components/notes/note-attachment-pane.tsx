@@ -1,4 +1,4 @@
-/* eslint-disable @next/next/no-img-element -- Preview original local image bytes in the Wails WebView. */
+/* eslint-disable @next/next/no-img-element -- Preview original local image bytes in the desktop WebView. */
 "use client";
 
 import { Button } from "@/components/ui/button";

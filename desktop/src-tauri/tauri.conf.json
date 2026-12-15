@@ -1,0 +1,60 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "CZL Mail",
+  "identifier": "net.czl.mail",
+  "version": "0.0.0",
+  "mainBinaryName": "czlmail",
+  "build": {
+    "frontendDist": "../frontend/out"
+  },
+  "app": {
+    "windows": [],
+    "security": {
+      "capabilities": ["main"],
+      "csp": {
+        "default-src": "'self'",
+        "script-src": "'self' 'wasm-unsafe-eval'",
+        "style-src": "'self' 'unsafe-inline'",
+        "img-src": "'self' data: blob: https:",
+        "font-src": "'self' data:",
+        "media-src": "'self' data: blob:",
+        "worker-src": "'self'",
+        "frame-src": "'none'",
+        "connect-src": "'self' ipc: http://ipc.localhost",
+        "object-src": "'none'",
+        "base-uri": "'self'",
+        "form-action": "'none'",
+        "frame-ancestors": "'none'"
+      },
+      "dangerousDisableAssetCspModification": ["style-src"]
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis", "app"],
+    "publisher": "CZL",
+    "copyright": "Copyright © 2026 CZL",
+    "category": "Productivity",
+    "shortDescription": "JMAP desktop mail client",
+    "icon": ["../build/appicon.png", "../build/darwin/icon.icns", "../build/windows/icon.ico"],
+    "windows": {
+      "webviewInstallMode": {
+        "type": "embedBootstrapper",
+        "silent": true
+      },
+      "nsis": {
+        "template": "windows/installer.nsi",
+        "installMode": "currentUser",
+        "installerIcon": "../build/windows/icon.ico",
+        "languages": ["English", "SimpChinese"],
+        "displayLanguageSelector": false,
+        "compression": "lzma"
+      }
+    },
+    "macOS": {
+      "minimumSystemVersion": "10.15",
+      "hardenedRuntime": true,
+      "entitlements": "entitlements.plist"
+    }
+  }
+}

@@ -11,7 +11,7 @@ export type NoteProblem = notes.Problem;
 export type JournalConfig = main.JournalConfig;
 export type NoteDayItem = main.NoteDayItem;
 
-/** Every caller uses generated Wails bindings; no second note transport or browser database. */
+/** Every caller uses the wailsjs bindings; no second note transport or browser database. */
 export const noteApi = {
   config: App.GetNoteConfig,
   configure: (value: NoteConfig) => App.SetNoteConfig(notes.Config.createFrom(value)),

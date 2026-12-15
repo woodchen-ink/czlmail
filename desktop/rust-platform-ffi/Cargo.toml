@@ -1,0 +1,36 @@
+[package]
+name = "czlmail-platform-ffi"
+version = "0.0.0"
+description = "CZL Mail 只能经 FFI 调用的系统接口 (Windows 拼写检查 COM、进程等待、窗口位置与前台、WebView2 进程失败事件、个人证书存储, macOS LaunchServices、钥匙串身份、系统通知), 对外只给安全接口"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# 不继承 workspace 的 lints: workspace 对 unsafe 是 forbid, 本 crate 的用途就是把 FFI 关在这里。
+# 这里改为 deny, 只在确需 FFI 的模块上局部 allow, 每个 unsafe 块写明安全前提。
+[lints.rust]
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
+undocumented_unsafe_blocks = "warn"
+
+[dependencies]
+
+[target."cfg(windows)".dependencies]
+# 与 Tauri (wry) 用的同一个版本: 控制器的类型要对得上。
+webview2-com = "0.39.1"
+windows = { version = "0.101.0", default-features = false, features = ["std", "Win32_Globalization", "Win32_System_Com", "Win32_System_Threading", "Win32_Foundation", "Win32_Security", "Win32_Security_Cryptography", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+core-foundation = { version = "0.10.1", default-features = false }
+core-foundation-sys = { version = "0.8.7", default-features = false }
+security-framework = { version = "3.7.0", default-features = false }
+security-framework-sys = { version = "2.17.0", default-features = false }
+# 与 Tauri (tao / wry) 用的同一套 objc2。
+block2 = "0.6.2"
+objc2 = "0.6.5"
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSBundle", "NSError", "NSString"] }
+objc2-user-notifications = { version = "0.3.2", default-features = false, features = ["std", "block2", "bitflags", "UNNotification", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationSound", "UNNotificationTrigger", "UNUserNotificationCenter"] }

@@ -1,0 +1,36 @@
+[package]
+name = "czlmail"
+version = "0.0.0"
+description = "CZL Mail 桌面端 (Tauri 壳)"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+name = "czlmail_desktop"
+
+[build-dependencies]
+tauri-build = "2"
+
+[dependencies]
+async-trait = "0.1.92"
+czlmail-core = { path = "../rust-core" }
+jiff = { version = "1.1.1", default-features = false, features = ["std", "tz-system"] }
+open = "5.4.5"
+percent-encoding = "2.3.2"
+rfd = { version = "0.18.0", default-features = false, features = ["gtk3"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+tauri = { version = "2", features = ["tray-icon", "image-png", "image-ico"] }
+tauri-plugin-single-instance = "2.5.5"
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+czlmail-platform-ffi = { path = "../rust-platform-ffi" }
+
+[dev-dependencies]
+tempfile = "3.27.0"

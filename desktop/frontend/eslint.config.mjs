@@ -11,7 +11,7 @@ const eslintConfig = defineConfig([
     ".next/**",
     "out/**",
     "build/**",
-    // Wails-generated bindings are rebuilt from Go and are not hand-maintained.
+    // Hand-maintained binding contract that keeps the original generated style (see wailsjs/README.md).
     "wailsjs/**",
     "next-env.d.ts",
   ]),

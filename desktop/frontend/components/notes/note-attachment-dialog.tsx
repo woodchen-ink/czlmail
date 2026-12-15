@@ -1,4 +1,4 @@
-/* eslint-disable @next/next/no-img-element -- Native image preview uses original local bytes in the Wails WebView. */
+/* eslint-disable @next/next/no-img-element -- Native image preview uses original local bytes in the desktop WebView. */
 "use client";
 
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";

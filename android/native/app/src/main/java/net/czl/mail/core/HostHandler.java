@@ -29,9 +29,9 @@ import org.json.JSONObject;
 import net.czl.mail.MainActivity;
 
 /**
- * 处理 Go 内核发来的宿主请求 (desktop/host_mobile.go、host_android.go、mobile_core.go 里的 hostRequest)。
+ * 处理内核发来的宿主请求 (desktop/rust-mobile 的 bridge.rs, 各请求的发出处见 host.rs、secrets.rs)。
  * 请求类型与 iOS 壳的 HostHandler.swift 一一对应, 另有 Android 专属的 saveDir / secret* / installPackage。
- * 每个请求都必须答复一次, 否则 Go 侧的调用会一直等。
+ * 每个请求都必须答复一次, 否则内核侧的调用会一直等。
  *
  * 凭据、保存目录与日程提醒在回调线程上直接答复 (内核启动恢复会话时就要读凭据, 不能等主线程);
  * 需要界面的请求切到主线程。
@@ -201,7 +201,7 @@ public final class HostHandler {
         return out.isEmpty() ? new String[] {"*/*"} : out.toArray(new String[0]);
     }
 
-    /** 选择器返回 (主线程)。content:// 文件复制进缓存目录后把路径交给内核 —— Go 读不了 content URI。 */
+    /** 选择器返回 (主线程)。content:// 文件复制进缓存目录后把路径交给内核 —— 内核读不了 content URI。 */
     public static void onPicked(Context ctx, List<Uri> uris) {
         long id = pendingPick;
         pendingPick = -1;

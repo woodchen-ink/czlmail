@@ -3,7 +3,7 @@ import { OnFileDrop } from "@/wailsjs/runtime/runtime";
 /**
  * 从系统拖进窗口的文件。
  *
- * Wails 只允许注册一个 OnFileDrop 回调, 这里注册一次再分发: 后订阅的处理器先处理,
+ * 运行时只允许注册一个 OnFileDrop 回调, 这里注册一次再分发: 后订阅的处理器先处理,
  * 返回 true 表示已处理, 不再往下传。文件模块在前台时优先由它上传。
  */
 type Handler = (paths: string[]) => boolean;

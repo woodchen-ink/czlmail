@@ -1,0 +1,45 @@
+[workspace]
+resolver = "3"
+members = ["rust-core", "rust-mobile", "rust-platform-ffi", "src-tauri"]
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.100.1"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
+
+# 依赖的调试信息只留行号: 完整调试信息让 target/ 多出几个 GB, 调试自己的代码用不到。
+[profile.dev.package."*"]
+debug = "line-tables-only"
+
+# 桌面客户端: 体积与启动速度优先于编译耗时。
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
+
+# 移动端内核 (Android libczlcore.so、iOS libczlcore.a): 体积优先, 安装包里内核占大头。
+# 不改 panic 策略: rust-mobile 的 FFI 入口靠 catch_unwind 截住 panic, abort 会让它直接杀掉进程。
+[profile.release-mobile]
+inherits = "release"
+opt-level = "s"
+
+# 同步口令的 Argon2id 推导是用户在等的计算, 不为省几 KB 变慢。
+[profile.release-mobile.package.argon2]
+opt-level = 3
+
+[profile.release-mobile.package.blake2]
+opt-level = 3
+
+# 同步口令的 Argon2id 推导 (64 MiB, 3 轮) 在未优化的调试构建里要十几秒, 测试与开发调试都等不起。
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3

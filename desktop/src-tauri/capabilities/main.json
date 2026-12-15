@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main",
+  "description": "主窗口: 只订阅后端事件; 其余能力 (调内核、窗口按钮与拖动、打开链接、拖入文件) 都经本应用自己的命令 (czl_*), 不开放任何插件或核心窗口权限",
+  "windows": ["main"],
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
+}

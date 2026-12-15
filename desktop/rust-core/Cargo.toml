@@ -1,0 +1,101 @@
+[package]
+name = "czlmail-core"
+version = "0.0.0"
+description = "CZL Mail 的后端内核: 缓存、同步与界面调用的全部方法, 不依赖任何窗口框架"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+percent-encoding = "2.3.2"
+zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+unicode-normalization = "0.1.26"
+hyper-util = { version = "0.1.22", default-features = false, features = ["tokio"], optional = true }
+hyper = { version = "1.13.1", default-features = false, features = ["server", "http1"], optional = true }
+regex = { version = "1.13.2", features = ["std"] }
+jiff = { version = "1.1.1", default-features = false, features = ["std", "serde", "tz-system", "tzdb-bundle-platform", "tzdb-zoneinfo", "tzdb-concatenated"] }
+htmlize = { version = "1.1.0", features = ["entities"] }
+base64 = { version = "0.23.1", features = ["std", "alloc"] }
+async-trait = "0.1.92"
+x509-parser = "0.18.1"
+sha1 = "0.11.0"
+rustls-webpki = { version = "0.103.17", default-features = false, features = ["std", "aws-lc-rs"] }
+rustls-pki-types = "1.16.0"
+rustls-native-certs = "0.8.5"
+rsa = { version = "0.10.0", features = ["pkcs1v15"] }
+p384 = "0.14.0"
+p256 = "0.14.0"
+p12-keystore = "0.4.3"
+mail-parser = { version = "1.0.5", features = ["full_encoding"] }
+encoding_rs = "0.8.44"
+aes-gcm = { version = "0.11.1", default-features = false, features = ["aes", "alloc"] }
+argon2 = { version = "0.6.0", default-features = false, features = ["alloc"] }
+bytes = "1.12.2"
+dirs = "7.0.0"
+fastrand = "2.5.0"
+getrandom = "0.4.4"
+html5ever = "0.40.1"
+psl = "2.1.279"
+quick-xml = "0.42.0"
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "http2", "stream", "system-proxy"] }
+rusqlite = { version = "0.44.0", features = ["bundled"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = { version = "1.0.157", features = ["raw_value"] }
+sha2 = "0.11.3"
+subtle = "2.6.1"
+tempfile = "3.27.0"
+thiserror = "2.0.21"
+tokio = { version = "1.54.2", features = ["rt-multi-thread", "sync", "time", "macros", "net", "io-util"] }
+tracing = "0.1.44"
+url = "2.5.9"
+png = { version = "0.18.1", default-features = false }
+mime_guess = { version = "2.0.5", default-features = false }
+
+[dev-dependencies]
+hyper-util = { version = "0.1.22", default-features = false, features = ["tokio"] }
+hyper = { version = "1.13.1", default-features = false, features = ["server", "http1"] }
+tempfile = "3.27.0"
+rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs"] }
+axum = "0.8.9"
+futures-util = { version = "0.3.34", default-features = false }
+tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "net"] }
+
+# 系统密钥库: 桌面各平台的原生后端, 条目格式与 Go 版 (go-keyring) 相同, 见 src/keychain/desktop.rs。
+# iOS / Android 的密钥库由原生壳提供。
+[target.'cfg(not(any(target_os = "ios", target_os = "android")))'.dependencies]
+keyring-core = { version = "1.1.0", default-features = false }
+# 内置 MCP 端点与 `czlmail mcp` 桥只有桌面端有 (app/ai_mcp*.rs、app/mcp_tools*.rs、mcpbridge), 移动端不链接。
+axum = { version = "0.8.9", default-features = false, features = ["tokio", "http1"] }
+rmcp = { version = "3.14.0", default-features = false, features = ["client", "server", "transport-io", "transport-streamable-http-client-reqwest", "transport-streamable-http-server"] }
+
+# 系统证书存储、窗口等只能经 FFI 调用的系统接口 (只在 Windows / macOS 上有内容)。
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+czlmail-platform-ffi = { version = "0.0.0", path = "../rust-platform-ffi" }
+
+[target.'cfg(windows)'.dependencies]
+opener = { version = "0.9.0", default-features = false }
+windows-native-keyring-store = { version = "1.1.0", default-features = false }
+windows-registry = "0.101.0"
+tauri-winrt-notification = "0.8.1"
+windows-result = "0.101.0"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+apple-native-keyring-store = { version = "1.0.3", default-features = false, features = ["keychain"] }
+
+[target.'cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))'.dependencies]
+zbus-secret-service-keyring-store = { version = "1.0.1", default-features = false, features = ["crypto-rust"] }
+
+[target."cfg(unix)".dependencies]
+rustix = { version = "1.1.6", default-features = false, features = ["std", "process"] }
+
+[features]
+# 进程内的假 JMAP 服务器, 只给测试用。
+test-support = ["dep:hyper", "dep:hyper-util"]
+
+# 界面冒烟测试用的假 JMAP 服务器, 见 desktop/scripts/ui-smoke。
+[[example]]
+name = "fake_server"
+required-features = ["test-support"]

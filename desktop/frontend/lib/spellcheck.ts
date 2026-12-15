@@ -4,7 +4,7 @@ import { api, hasRuntime, onEvent } from "@/lib/api";
 import { getLocale } from "@/lib/i18n";
 
 /**
- * 经 Windows 拼写检查 API 按多种语言检查拼写 (见 spellcheck.go 与 internal/spell)。
+ * 经 Windows 拼写检查 API 按多种语言检查拼写 (见 rust-core/src/spell 与 rust-platform-ffi/src/spell.rs)。
  * 在设置 → 写信里选了语言才启用; 启用后编辑器关掉 WebView2 自带的检查 (它只认一种语言)。
  */
 

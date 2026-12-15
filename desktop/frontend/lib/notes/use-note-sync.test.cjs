@@ -13,7 +13,7 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
-/** Render the workspace with persistent hook slots and mocked Wails calls, without a browser. */
+/** Render the workspace with persistent hook slots and mocked binding calls, without a browser. */
 function workspace() {
   const slots = [];
   let cursor = 0;

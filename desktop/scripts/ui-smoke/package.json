@@ -1,0 +1,12 @@
+{
+  "name": "czlmail-ui-smoke",
+  "private": true,
+  "type": "module",
+  "description": "桌面端界面冒烟测试 (CDP 驱动), 见 README.md",
+  "scripts": {
+    "smoke": "node smoke.mjs"
+  },
+  "dependencies": {
+    "playwright-core": "^1.66.0"
+  }
+}

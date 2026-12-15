@@ -1,0 +1,57 @@
+# 界面约定
+
+前端文件相对 `desktop/frontend/`。
+
+## 通用
+
+- 颜色全走 `globals.css` token；文件夹类别色 `--folder-*`、亮色正文纸面 `--paper`。
+- 主题：跟随系统 / 亮 / 暗，存 localStorage，`<head>` 内联脚本首帧前挂 `dark` class；亮色中性色对齐 czl-skill 规范色板（`globals.css` 顶部注释）：`--muted` 承担 hover / 按下 / 展开态，取近黑 7% 透明度，hover 一律 `hover:bg-muted`；`--accent` 是蓝色强调（未读点、拖放目标、链接），不是 hover；弱档字色 `--foreground-subtle`。
+- 选中态：列表选中行与侧栏 / 导航当前项用 `lib/selection.ts` 的 `SELECTED_ROW`（只换 `--brand-soft` 底）/ `SELECTED_NAV`（再加 `--brand-strong` 字与图标），hover 是中性半透明 `bg-muted`，两者不共用一块灰。
+- 没有真实头像时首字母底色按地址哈希取 `--avatar-1..6`（`lib/avatar-color.ts`，色相取自 `--event-*`，亮色浅底深字、暗色深底亮字）。
+- 吉祥物 Mu（`components/mascot/`，帧数据取自 czl-skill）只在收件箱为空时出现；柔和进出场是 `<html>` 上常挂的 `motion-soft`（`app/layout.tsx`）。
+- 日历颜色：服务器给了就用（用户数据），否则取 `--event-1..6` token。
+- Tailwind 类名必须完整字面量，不能拼接。
+- `ui/tooltip.tsx` 的 Trigger 只在 `:focus-visible` 时因焦点打开：否则点过的按钮在窗口重新激活时会弹提示。
+
+## 调用内核
+
+- 界面经 `wailsjs/go/main/App` 与 `wailsjs/runtime/runtime` 调后端；桌面壳的 `src-tauri/src/boot.js` 在页面脚本之前装上 `window.go` / `window.runtime` 并转给 Tauri 命令（`bridge.rs` 的 `czl_call` / `czl_window` / `czl_open_url`），后端事件统一走 Tauri 事件 `czl:event`；移动端由 `lib/native-bridge.ts` 装上同样的对象。
+- `wailsjs/` 是手工维护的契约（见 `wailsjs/README.md`）；内核的 `rust-core/src/app/coverage.rs` 检查 `App.d.ts` 里每个方法都已接上。模型是 class，传给绑定的对象要 `X.createFrom({...})`。
+- 前端的 `/czl-*` 地址一律经 `lib/native-bridge.ts` 的 `localUrl()` 生成。
+- 后端报错一律「错误码 + 英文」；界面经 `lib/api.ts` 的 `errorMessage` 按 `ERROR_MESSAGES` 显示本地化说明并带码，没登记的码原样显示（技术性错误保留原文便于对照日志）。新增用户能自己处理的错误码时在表里加一行，`test:i18n` 检查码在 Rust 源码里真实存在。
+
+## 布局与状态
+
+- 侧栏平铺全部账号：个人在「文件夹」、共享账号逐个列在「共享」下，不做账号切换器；多于一个账号时启动落在「全部账号 › 收件箱」。
+- 模块常驻挂载（切换只隐藏），首次打开才挂载；模块间通信走 `lib/app-bus.ts`（navigate / compose / openEmail）。
+- 三栏布局用 `PaneLayout`（react-resizable-panels），宽度按模块记忆；滚动容器用原生滚动（`ScrollArea` 是原生 div），Radix ScrollArea 在动态高度列表里滑块位置会算错。
+- 本次运行的内存快照，只为显示快、内容照常向后端重读替换：头像（`lib/avatar-cache.ts`，object URL，进入可见区才取，最多 6 个并发、后进先出，滚走的不取）、最近 12 个文件夹列表（`lib/list-cache.ts`，搜索结果不记，切回时先摆出再按原深度静默重读）、阅读栏邮件（`lib/email-cache.ts`，选中时预热相邻几封）、正文高度（`EmailBody` 的 `layoutKey`，只给外层容器占位，iframe 仍从默认高度量，否则 100vh 版式每次多 16px）。信任状态不取快照：快照记着受信任时正文等这次核实回来再画，否则名单变了也会先放行远程图片。快照按账号 id + 邮件 id 记，Stalwart 的 id 很短会跨用户撞上：退出登录、主登录成功时 `clearSessionCaches` 全部清空，关掉头像时清头像缓存。
+- 文字选择（`lib/app-selection.ts` + `globals.css`）：壳里（桌面 `boot.js` 装上 `window.runtime`，或移动端 `window.go`）首帧前给 `html` 打 `data-app-shell`，界面默认不可选；阅读栏、笔记阅读视图、联系人资料、弹窗 / 浮层 / 提示、`pre` / `code`、输入框与可编辑区可选（其中的按钮、Tab、菜单项仍不可选）；新的内容区挂 `data-selectable`，可整块 Ctrl/⌘+A 的再挂 `data-select-all`。Ctrl/⌘+A 在输入框外不全选整页，最近一次点在 `data-select-all` / `pre` 里时只选那一块。浏览器直开（`next dev`）保持网页默认。
+
+## 快捷键
+
+- 动作表与默认键位在 `lib/shortcuts.ts`，`mail-shell` 按 `shortcutActionOf` 分发，帮助弹窗与工具栏提示都从这里取；用户改的键位只存与默认不同的部分，存 localStorage（跟着本机键盘布局走，不同步），设置 → 键盘快捷键只在桌面端出现。新增动作在 `SHORTCUT_ACTIONS` / `DEFAULT_SHORTCUTS` / `shortcutLabel` 加一项；Esc 固定不可改。
+- 写信的「发送」也在这张表里（`send`，默认 Ctrl/⌘+Shift+Enter），邮件列表不处理它，写信面板经 `isSendShortcut` 读同一份；它在输入框里也生效，所以只收带 Ctrl / Alt / ⌘ 的组合键或 F1–F12，Alt+F10、Ctrl/⌘+Shift+K 不能给它。正文里在捕获阶段拦下、不交给编辑器（否则绑成 Ctrl+Enter 时 TipTap 先插一个换行再发出去）。
+- 列表上下键按屏幕上的行走，下一行由 `EmailList` 的 `navRef`（`ListNav`）给出：落到会话行即展开（同点击），展开区里逐封走，离开就收起；会话刚展开、成员还没读回来时按 ↓ 先记下，成员到了再走到第一封。→ / ← 展开 / 收起会话，在会话里的一封上按 ← 回到会话行。
+
+## 设置搜索
+
+`settings/search-index.ts`，导航上方的搜索框，Ctrl/⌘+F。索引由 `settings/build-search-index.cjs` 从分区组件的 `<Row>` / `<SectionTitle>` 生成（`pnpm dev` / `build` 前运行，`search-index.generated.json` 不进仓库），分区按 `settings-shell.tsx` 的 `current === "…" && <组件 />` 与组件引用推出；新加的行不用登记，带行的组件没被任何分区渲染时脚本报错。不是 `<Row>` 的字段与按钮、仅桌面端的行、选项名写在 `EXTRA`。搜索匹配界面语言、英文与中文原文，忽略大小写与变音符号；跳转按翻译后的标题文字在内容区找 `data-settings-item`。
+
+## 界面语言
+
+- `lib/i18n/index.ts` 的 `LOCALE_TABLE` 是唯一来源（类型、校验、日期格式、选择器、跟随系统都由它推出），中文是源语言不需要词典。没选过语言时按系统语言列表取第一个支持的，都不支持用英文，跟随结果不写入偏好。
+- 语言文件只有一套：后端自己展示的文案（系统通知、托盘菜单、文件对话框、iOS 推送扩展）也写 `t("中文原文")`，`rust-core/src/i18n.rs` 把同一批 json 用 `include_str!` 编进内核（`i18n/embedded.rs` 逐个登记），界面启动与切换语言时经 `SetUILocale` 告知后端。告知的语言存 `app_settings` 的 `uiLocale`，启动时缓存库一打开就先用（界面加载完之前的通知、托盘也不是中文）；界面在库打开前就告知了的由 `restore_ui_locale` 补存。
+- 加语言 = `<id>.json` + `LOCALE_TABLE` 一行 + `i18n/embedded.rs` 一行（iOS 另在 `czlmail-mobile` 的 Info.plist 声明；现有 zh-CN / en / cs / ru）。`pnpm test:i18n` 查词典与登记，`cargo test -p czlmail-core backend_texts_translated` 查后端原文是否都有译文。
+- 同一个中文词按位置要不同译法时（`已发送` 作文件夹名与作状态）用 `tContext("folder", "已发送")`，词典键 `已发送|folder`，缺省退回 `t()`；上下文是小写 ASCII 单词，`test:i18n` 查键都有对应调用。
+
+## 日历 / 待办 / 通讯录 / 文件
+
+- 待办模块（`components/todo/`，桌面导航在日历上面，Ctrl+7）：任务存在日历里（Task），左侧清单栏即日历（全部 / 旗标邮件 / 各账号的清单，新建改名删除与日历模块同一个对象，对话框共用 `calendar/calendar-dialog.tsx`）。右侧可切 列表（已过期 / 今天 / 之后 / 没有日期，已完成折叠）与 看板（按 JSCalendar `progress` 分 待处理 / 进行中 / 已完成三列，拖动经 `SetTaskProgress` 写回服务器；failed 归待处理、cancelled 归已完成），选择存 localStorage `czlmail.todo.layout`；编辑栏的「状态」随 `TaskInput.progress` 保存（空时按 completed 推），否则保存一次「进行中」就变回待处理；改清单经 `calendarIds` 整体替换。开了待办旗标时另列旗标邮件（`ListTodoEmails` 读本地缓存、排除回收站与垃圾邮件，`RefreshTodoEmails` 让各账号服务端按 `$flagged` 补查后再读），勾选即 `SetTaskFlag` completed，点开跳邮件模块。
+- 手机底部栏固定 4 个（`BOTTOM_PRIMARY`：邮件、待办、日历、笔记，没开笔记由通讯录补），其余模块与设置收进「更多」下拉，有新版本时红点挂在「更多」上。
+- 月视图按周分行，`layoutWeek` 给全天与跨天日程分配行，画成连续横条；周/日视图顶部全天区复用。
+- 日程与任务编辑都是右侧面板；参加者没改动时 `attendees` 传 null，否则会清掉参加者的回复状态。
+- 通讯录编辑表单在详情栏（`contacts/contact-editor.tsx`），照片前端缩到 256px JPEG data URI。保存联系人以本机缓存的原卡片为底（`rust-core/src/app/contacts_patch.rs`）：编辑器没改的属性不发；改过的列表条目按原 key 写回，只改用户动过的字段，pref / kind / mediaType / countryCode 等编辑器不管的属性保留。单值属性（姓名、组织、职务等）改过时仍按编辑器写法整体重写。
+- 联系人列表头像即选择按钮（Shift 连选）；详情分「资料」（含近期日程）与「往来邮件」两个标签：`EmailsWith` 按联系人全部邮箱 + 方向分页，与 `ListUnified` 一样每页先让各账号服务端补齐 [offset, offset+limit)，界面必须从第一页依次翻；总数取各账号服务端合计，有账号失败时退回本地数。
+- 系统拖入文件：`lib/file-drop.ts` 统一分发（运行时只允许一个 OnFileDrop 回调），文件模块在前台时上传，否则 .ics 导入。
+- 首次引导（开机自启/默认应用）只弹一次，标记存 localStorage。

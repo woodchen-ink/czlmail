@@ -1,17 +1,9 @@
-# Go
-/desktop/czlmail
-/desktop/czlmail.exe
-/desktop/mcp/czlmail-mcp
-/desktop/mcp/czlmail-mcp.exe
-*.test
-*.out
-
-# Wails
-/desktop/build/bin/
+# 前端构建产物
 /desktop/frontend/out/
 /desktop/frontend/.next/
 /desktop/frontend/node_modules/
 /desktop/frontend/public/pdfjs/
+/desktop/frontend/public/csp-srcdoc.json
 
 # 本地数据与凭据
 *.db
@@ -27,12 +19,8 @@ Thumbs.db
 .idea/
 .vscode/
 
-# Wails 生成物 (每次 build 重新生成)
-/desktop/frontend/wailsjs/
+# 本地构建产物 (build.ps1)
 /desktop/build/bin/
-
-# Wails 生成的依赖指纹
-/desktop/frontend/package.json.md5
 
 # 本地开发备注
 TODO.local.md
@@ -44,3 +32,12 @@ AGENTS.md
 
 # 移动端原生壳不在本仓库
 /mobile/
+
+# Rust 构建产物
+/desktop/target*/
+/desktop/src-tauri/gen/
+
+# 界面冒烟测试 (desktop/scripts/ui-smoke)
+/desktop/scripts/ui-smoke/node_modules/
+/desktop/scripts/ui-smoke/out/
+/desktop/scripts/ui-smoke/package-lock.json
