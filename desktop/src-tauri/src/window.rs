@@ -89,7 +89,16 @@ pub(crate) fn build(
             }
             allowed
         })
-        .on_page_load(on_page_load);
+        .on_page_load(on_page_load)
+        // 写信正文的右键「粘贴」与 Shift+Insert 经 navigator.clipboard.read() 读剪贴板 (含截图);
+        // 不放行时 WebView2 弹出浏览器式的授权条「http://wails.localhost 想要查看剪贴板」。
+        // 只放行读剪贴板, 其余权限照 WebView2 默认。邮件正文的 iframe 不跑邮件里的脚本 (见 security.md)。
+        .on_permission_request(|_, kind| match kind {
+            tauri::webview::PermissionKind::ClipboardRead => {
+                tauri::webview::PermissionResponse::Allow
+            }
+            _ => tauri::webview::PermissionResponse::Default,
+        });
     if let Some(dir) = webview_data_dir() {
         builder = builder.data_directory(dir);
     }

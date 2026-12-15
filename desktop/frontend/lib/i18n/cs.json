@@ -1672,5 +1672,7 @@
   "识别邮件里的日程": "Rozpoznávat události ve zprávách",
   "邮件提到会议的日期与时间时，在正文上方提示加入日历；只在本机识别": "Když zpráva zmiňuje datum a čas schůzky, nabídnout nad textem přidání do kalendáře. Rozpoznává se jen v tomto zařízení",
   "同步个人网盘超时，请稍后重试。": "Synchronizace s osobními soubory vypršela. Zkuste to za chvíli znovu.",
-  "没能用系统程序打开这个文件，请确认本机装有能打开这类文件的程序。": "Soubor se nepodařilo otevřít systémovou aplikací. Ověřte, že je nainstalovaná aplikace, která tento typ souboru otevírá."
+  "没能用系统程序打开这个文件，请确认本机装有能打开这类文件的程序。": "Soubor se nepodařilo otevřít systémovou aplikací. Ověřte, že je nainstalovaná aplikace, která tento typ souboru otevírá.",
+  "图片没能嵌入正文：{0}": "Obrázek se nepodařilo vložit do zprávy: {0}",
+  "粘贴": "Vložit"
 }

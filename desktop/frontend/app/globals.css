@@ -293,6 +293,27 @@
   .czl-editor table { border-collapse: collapse; margin: 0.5em 0; }
   .czl-editor td, .czl-editor th { border: 1px solid var(--border); padding: 0.3em 0.6em; min-width: 3em; }
   .czl-editor img { max-width: 100%; }
+  /* 可缩放的图片 (components/compose/resizable-image.ts): 选中后四角出现拖拽点, 按原比例缩放。
+     高度始终跟随宽度, 宽度超出正文时按比例缩小显示, 不会被压扁。 */
+  .czl-editor [data-resize-container] { max-width: 100%; vertical-align: bottom; }
+  .czl-editor [data-resize-wrapper] { max-width: 100%; min-width: 0; }
+  .czl-editor [data-resize-container] img { display: block; max-width: 100%; height: auto !important; }
+  .czl-editor [data-resize-container].ProseMirror-selectednode img,
+  .czl-editor [data-resize-state="true"] img { outline: 1px solid var(--accent); }
+  .czl-editor [data-resize-handle] {
+    display: none;
+    z-index: 1;
+    width: 9px;
+    height: 9px;
+    background: var(--accent);
+    border: 1px solid var(--background);
+  }
+  .czl-editor [data-resize-container].ProseMirror-selectednode [data-resize-handle],
+  .czl-editor [data-resize-state="true"] [data-resize-handle] { display: block; }
+  .czl-editor [data-resize-handle="top-left"] { transform: translate(-50%, -50%); cursor: nwse-resize; }
+  .czl-editor [data-resize-handle="top-right"] { transform: translate(50%, -50%); cursor: nesw-resize; }
+  .czl-editor [data-resize-handle="bottom-left"] { transform: translate(-50%, 50%); cursor: nesw-resize; }
+  .czl-editor [data-resize-handle="bottom-right"] { transform: translate(50%, 50%); cursor: nwse-resize; }
   .czl-editor p.is-editor-empty:first-child::before {
     content: attr(data-placeholder);
     color: var(--muted-foreground);
