@@ -565,7 +565,9 @@ function BottomNav({
     { id: "settings", label: t("设置"), icon: Settings },
   ];
   const moreActive = more.some((i) => i.id === module);
-  const slot = "text-muted-foreground relative flex h-14 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 text-[11px]";
+  // 尺寸与选中态照 iOS 的标签栏: 49pt 高、图标 24、10pt 字, 当前模块用品牌深色 (与桌面模块栏的选中字色一致)。
+  const slot = "text-muted-foreground relative flex h-[49px] min-w-0 flex-1 flex-col items-center justify-center gap-0.5 text-[10px] font-medium";
+  const current = "text-brand-strong";
   return (
     <nav
       className="border-border bg-sidebar flex shrink-0 border-t pb-[env(safe-area-inset-bottom)]"
@@ -581,10 +583,10 @@ function BottomNav({
             type="button"
             onClick={() => onSelect(item.id)}
             aria-current={active ? "page" : undefined}
-            className={cn(slot, active && "text-foreground")}
+            className={cn(slot, active && current)}
           >
             <span className="relative">
-              <Icon className="size-5" />
+              <Icon className="size-6" strokeWidth={active ? 2.2 : 1.8} />
               {count > 0 && <UnreadBadge count={count} className="ring-sidebar absolute -top-1.5 -right-3 ring-2" />}
             </span>
             <span className="max-w-full truncate px-0.5">{item.label}</span>
@@ -593,9 +595,9 @@ function BottomNav({
       })}
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <button type="button" aria-current={moreActive ? "page" : undefined} className={cn(slot, moreActive && "text-foreground")}>
+          <button type="button" aria-current={moreActive ? "page" : undefined} className={cn(slot, moreActive && current)}>
             <span className="relative">
-              <Ellipsis className="size-5" />
+              <Ellipsis className="size-6" strokeWidth={moreActive ? 2.2 : 1.8} />
               {updateBadge && <span className="bg-destructive ring-sidebar absolute -top-0.5 -right-0.5 size-2 rounded-full ring-2" />}
             </span>
             <span className="max-w-full truncate px-0.5">{t("更多")}</span>
