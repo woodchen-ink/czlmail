@@ -400,11 +400,13 @@ export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourc
   }
 
   /** 保存后附件改指向新草稿里的部件; 与 req.attachments 一一对应。不算改动, 不触发再次保存。 */
-  function rebindBlobs(sent: main.AttachmentRef[], saved: main.AttachmentRef[]) {
-    // 没随这次保存发出的粘贴图片, 它的 blob 跟着旧草稿删掉了; 去掉部件, 撤销删除时会用原图重新上传。
-    const body = editorRef.current?.getHTML() ?? "";
+  function rebindBlobs(sent: main.AttachmentRef[], saved: main.AttachmentRef[], had: Set<string>) {
+    // 保存时已有、却没随这次保存发出的粘贴图片 (删掉了), 它的 blob 跟着旧草稿删掉了; 去掉部件,
+    // 撤销删除时会用原图重新上传。按这次请求判断而不是按当前正文: 保存途中撤销了删除, 正文里又有它,
+    // 部件却已失效。保存途中才传完的图片不在 had 里, 留着。
+    const sentCids = new Set(sent.map((a) => a.cid).filter(Boolean));
     setInlineParts((prev) => {
-      const next = prev.filter((p) => !inlineImages.isOwn(p.cid) || body.includes(`cid:${p.cid}`));
+      const next = prev.filter((p) => !inlineImages.isOwn(p.cid) || !had.has(p.cid) || sentCids.has(p.cid));
       return next.length === prev.length ? prev : next;
     });
     const moved = new Map<string, string>();
@@ -432,10 +434,11 @@ export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourc
       await prev;
       try {
         const req = buildRequest();
+        const had = new Set(inlineParts.map((p) => p.cid));
         const saved = await api.saveDraftRefs(req);
         draftId.current = saved.draftId;
         draftAccount.current = req.accountId;
-        rebindBlobs(req.attachments ?? [], saved.attachments ?? []);
+        rebindBlobs(req.attachments ?? [], saved.attachments ?? [], had);
         return true;
       } catch (err) {
         dirty.current = true;

@@ -35,6 +35,8 @@ export function useInlineImages({
   const previews = useRef(new Map<string, string>());
   // 正在上传的 data: 地址 (或 cid), 同一张图只传一次。
   const started = useRef(new Set<string>());
+  // 上传成功的 data: 地址 → cid。撤销粘贴再重做时, 历史里的节点带回的是 data: 地址, 照这里换回 cid:。
+  const cidOf = useRef(new Map<string, string>());
   const [embedding, setEmbedding] = useState(0);
   const current = useRef({ sendAccount, inlineParts });
   useEffect(() => {
@@ -60,7 +62,10 @@ export function useInlineImages({
       const up = await api.uploadInlineImage(current.current.sendAccount, name, parsed.type, parsed.base64);
       previews.current.set(cid, dataUrl);
       setInlineParts((prev) => [...prev.filter((p) => p.cid !== cid), { blobId: up.blobId, type: up.type, name: up.name, cid }]);
-      if (key === dataUrl) replaceSrc(ed, dataUrl, `cid:${cid}`);
+      if (key === dataUrl) {
+        cidOf.current.set(dataUrl, cid);
+        replaceSrc(ed, dataUrl, `cid:${cid}`);
+      }
       // 重新上传的部件以后若再丢, 还可以再传; 失败的不重试, 免得每次改动都报一遍错。
       else started.current.delete(key);
     } catch (err) {
@@ -74,18 +79,21 @@ export function useInlineImages({
   useEffect(() => {
     if (!editor) return;
     const pending = new Set<string>();
+    const uploaded = new Set<string>();
     // 续编时撤销删除、或部件没随最近一次保存留下的 cid: 图片, 用粘贴时的原图重新上传, cid 不变。
     const lost = new Set<string>();
     const known = new Set(inlineParts.map((p) => p.cid));
     editor.state.doc.descendants((node) => {
       if (node.type.name !== "image") return;
       const src = typeof node.attrs.src === "string" ? node.attrs.src : "";
-      if (parseDataUrl(src) && !started.current.has(src)) pending.add(src);
+      if (cidOf.current.has(src)) uploaded.add(src);
+      else if (parseDataUrl(src) && !started.current.has(src)) pending.add(src);
       if (src.startsWith("cid:")) {
         const cid = src.slice(4);
         if (!known.has(cid) && previews.current.has(cid) && !started.current.has(src)) lost.add(cid);
       }
     });
+    for (const src of uploaded) replaceSrc(editor, src, `cid:${cidOf.current.get(src)}`);
     for (const src of pending) void upload(editor, src, newCid());
     for (const cid of lost) void upload(editor, previews.current.get(cid)!, cid, `cid:${cid}`);
     // html 不在函数体里用到, 但每次正文变化 (粘贴了新图片) 都要重新查一遍。
