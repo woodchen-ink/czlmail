@@ -10,8 +10,6 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-axum = { version = "0.8.9", default-features = false, features = ["tokio", "http1"] }
-rmcp = { version = "3.14.0", default-features = false, features = ["client", "server", "transport-io", "transport-streamable-http-client-reqwest", "transport-streamable-http-server"] }
 percent-encoding = "2.3.2"
 zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 unicode-normalization = "0.1.26"
@@ -54,7 +52,6 @@ tokio = { version = "1.54.2", features = ["rt-multi-thread", "sync", "time", "ma
 tracing = "0.1.44"
 url = "2.5.9"
 png = { version = "0.18.1", default-features = false }
-czlmail-platform-ffi = { version = "0.0.0", path = "../rust-platform-ffi" }
 mime_guess = { version = "2.0.5", default-features = false }
 
 [dev-dependencies]
@@ -70,6 +67,13 @@ tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "net"] }
 # iOS / Android 的密钥库由原生壳提供。
 [target.'cfg(not(any(target_os = "ios", target_os = "android")))'.dependencies]
 keyring-core = { version = "1.1.0", default-features = false }
+# 内置 MCP 端点与 `czlmail mcp` 桥只有桌面端有 (app/ai_mcp*.rs、app/mcp_tools*.rs、mcpbridge), 移动端不链接。
+axum = { version = "0.8.9", default-features = false, features = ["tokio", "http1"] }
+rmcp = { version = "3.14.0", default-features = false, features = ["client", "server", "transport-io", "transport-streamable-http-client-reqwest", "transport-streamable-http-server"] }
+
+# 系统证书存储、窗口等只能经 FFI 调用的系统接口 (只在 Windows / macOS 上有内容)。
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+czlmail-platform-ffi = { version = "0.0.0", path = "../rust-platform-ffi" }
 
 [target.'cfg(windows)'.dependencies]
 opener = { version = "0.9.0", default-features = false }

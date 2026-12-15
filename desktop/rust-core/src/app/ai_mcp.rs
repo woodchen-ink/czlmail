@@ -8,19 +8,30 @@
 //! 「允许 AI 整理邮件与日程」; 发信需单独开「允许 AI 发送邮件」。模型被邮件内容里的提示注入诱导着往外发信
 //! 或批量删信, 是这类集成最主要的风险。工具见 [`super::ai_mcp_server::register_tools`]。
 
-use std::{path::PathBuf, sync::Arc};
+//! 端点 (rmcp / axum) 只编进桌面端; 手机上没有本机 AI 客户端可连, 开关多半是从桌面端经设置同步过来的,
+//! 移动端照常读写开关 (要随 ai-settings.json 同步回去), 但不开端点。
+
+use std::sync::Arc;
 
 use serde::Serialize;
 use serde_json::Value;
-use tokio::{net::TcpListener, sync::Mutex, task::JoinHandle};
+use tokio::sync::Mutex;
 
-use super::{App, Args, ai_mcp_server, args::reply};
-use crate::{AppError, AppResult, mcpbridge, store::Store};
+use super::{App, Args, args::reply};
+use crate::{AppError, AppResult, store::Store};
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+use {
+    super::ai_mcp_server,
+    crate::mcpbridge,
+    tokio::{net::TcpListener, task::JoinHandle},
+};
 
 const SETTING_MCP_ENABLED: &str = "mcpEnabled";
 const SETTING_MCP_ALLOW_SEND: &str = "mcpAllowSend";
 const SETTING_MCP_ALLOW_MODIFY: &str = "mcpAllowModify";
 const SETTING_MCP_TOKEN: &str = "mcpToken";
+/// 连接信息文件, 同 `mcpbridge::FILE_NAME` (移动端不编进 mcpbridge, 退出时仍按名删掉残留的)。
+const MCP_INFO_FILE: &str = "mcp.json";
 
 /// 固定端口便于客户端配置; 被占用时退回随机端口, 连接信息以 mcp.json 为准。测试一律用随机端口。
 #[cfg(not(test))]
@@ -44,10 +55,28 @@ struct McpStatus {
 }
 
 /// 正在运行的端点。
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 struct Running {
     info: mcpbridge::Info,
     task: JoinHandle<()>,
     sessions: ai_mcp_server::StopSessions,
+}
+
+/// 移动端不开端点, 从不构造。
+#[cfg(any(target_os = "ios", target_os = "android"))]
+enum Running {}
+
+impl Running {
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    fn stop(self) {
+        self.sessions.stop();
+        self.task.abort();
+    }
+
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    fn stop(self) {
+        match self {}
+    }
 }
 
 /// MCP 端点的状态; 锁同时串行化启停 (Go 的 `mcpState.mu`)。
@@ -112,6 +141,7 @@ async fn reset_token(app: &Arc<App>) -> AppResult<Value> {
 }
 
 /// 读取令牌, 没有或太短时生成。令牌跨重启不变, 用户配置过的客户端不必重配。
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 fn mcp_token(store: &Store) -> AppResult<String> {
     match store.string_setting(SETTING_MCP_TOKEN) {
         Ok(tok) if tok.len() >= 32 => Ok(tok),
@@ -131,8 +161,8 @@ fn rotate_token(store: &Store) -> AppResult<String> {
 }
 
 impl App {
-    fn mcp_info_path(&self) -> PathBuf {
-        self.data_dir.join(mcpbridge::FILE_NAME)
+    fn mcp_info_path(&self) -> std::path::PathBuf {
+        self.data_dir.join(MCP_INFO_FILE)
     }
 
     async fn mcp_status(self: &Arc<Self>) -> AppResult<McpStatus> {
@@ -153,6 +183,7 @@ impl App {
                 })
             })
             .await?;
+        #[cfg(not(any(target_os = "ios", target_os = "android")))]
         if let Some(r) = self.mcp.0.lock().await.as_ref() {
             s.running = true;
             s.url = r.info.url.clone();
@@ -183,12 +214,15 @@ impl App {
         }
     }
 
-    /// 启动本地 MCP 端点。已在运行时不重复启动。
+    /// 手机上不开端点: 静默不启动, 不当错误。
+    #[cfg(any(target_os = "ios", target_os = "android"))]
     pub(crate) async fn start_mcp(self: &Arc<Self>) -> AppResult<()> {
-        // 手机上没有本机 AI 客户端可连, 开关多半是从桌面端经设置同步过来的: 静默不启动, 不当错误。
-        if cfg!(any(target_os = "ios", target_os = "android")) {
-            return Ok(());
-        }
+        Ok(())
+    }
+
+    /// 启动本地 MCP 端点。已在运行时不重复启动。
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    pub(crate) async fn start_mcp(self: &Arc<Self>) -> AppResult<()> {
         let mut running = self.mcp.0.lock().await;
         if running.is_some() {
             return Ok(());
@@ -244,12 +278,12 @@ impl App {
         let Some(r) = running.take() else {
             return;
         };
-        r.sessions.stop();
-        r.task.abort();
+        r.stop();
         let _ = std::fs::remove_file(self.mcp_info_path());
     }
 }
 
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 /// 写 mcp.json, Unix 上权限 0600 (Go `os.WriteFile(path, data, 0o600)`), 内容缩进两格。
 fn write_private(path: &std::path::Path, info: &mcpbridge::Info) -> std::io::Result<()> {
     use std::io::Write;
@@ -263,6 +297,11 @@ fn write_private(path: &std::path::Path, info: &mcpbridge::Info) -> std::io::Res
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn info_file_matches_bridge() {
+        assert_eq!(super::MCP_INFO_FILE, crate::mcpbridge::FILE_NAME);
+    }
+
     use rmcp::{
         ServiceExt,
         model::{ClientCapabilities, ClientConfig, Implementation},
