@@ -97,6 +97,7 @@ import { displayAddressList, fullDate } from "@/lib/format";
 import { printEmail } from "@/lib/print";
 import { useAppearance } from "@/lib/theme";
 import { listen, send, takePendingFileEmail, takePendingOpenEmail } from "@/lib/app-bus";
+import { planOpenEmail, type OpenPlan } from "@/lib/open-email";
 import { escapeHtml, splitDraftHtml, textToEditorHtml, textToHtml } from "@/lib/html";
 import { emailKey, groupByAccount, parseEmailKey } from "@/lib/email-key";
 import { warmEmails } from "@/lib/email-cache";
@@ -609,53 +610,77 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
   // 先记下要打开的邮件与它在列表里的位置, 重置时选中它并加载到那一页。
   const pendingEmail = useRef<{ key: string; index: number } | null>(null);
 
+  // openEmailIn 要等后端定位, 回来后按那时的最新状态决定怎么摆列表 (见 lib/open-email)。
+  const openState = useRef({ unified, accountId, mailboxId, searching, mailboxesByAccount });
+  useEffect(() => {
+    openState.current = { unified, accountId, mailboxId, searching, mailboxesByAccount };
+  });
+  // 连着打开几封时只认最后一次。
+  const openSeq = useRef(0);
+
   /**
    * 打开某封邮件, 并让列表停在能看见它的位置。
    *
    * 只设置选中 id 不够: 邮件可能在别的账号/文件夹, 或在当前文件夹里靠后、还没翻到那一页,
    * 列表就会停在原处, 看起来"打开了但找不到"。先问后端它在哪、排第几, 再切过去并把
    * 前面的页一并加载出来, 行渲染出来后 EmailList 自己滚过去。
+   * 窄屏下直接进正文, 返回时落在这个已加载、已滚到它的列表上。
    */
   const openEmailIn = useCallback(
     async (acc: string, id: string) => {
+      const seq = ++openSeq.current;
       const key = emailKey({ accountId: acc, id });
-      // 统一视图里已经列出这封邮件时不切走。
-      if (unified && !searching && emailsRef.current.some((e) => emailKey(e) === key)) {
-        setSelectedKey(key);
-        return;
+      const listed = () => emailsRef.current.some((e) => emailKey(e) === key);
+      const before = openState.current;
+      let plan: OpenPlan;
+      if (before.unified && !before.searching && listed()) {
+        plan = { kind: "select" };
+      } else {
+        const inFolder = !before.unified && acc === before.accountId;
+        const [loc, fetched] = await Promise.all([
+          api.locateEmail(acc, id, inFolder ? before.mailboxId : "").catch(() => null),
+          // 冷启动时账号的文件夹可能还没取到 (附加登录的账号也可能是刚出现的)。
+          openState.current.mailboxesByAccount[acc]?.length ? null : loadMailboxes(acc),
+        ]);
+        if (seq !== openSeq.current) return;
+        const now = openState.current;
+        plan = planOpenEmail({
+          view: now,
+          accountId: acc,
+          listed: listed(),
+          loaded: emailsRef.current.length,
+          location: loc,
+          mailboxes: fetched ?? now.mailboxesByAccount[acc] ?? [],
+        });
       }
-      const inFolder = !unified && acc === accountId;
-      const loc = await api
-        .locateEmail(acc, id, inFolder ? mailboxId : "")
-        .catch(() => null);
-      const index = loc?.index ?? 0;
-
-      if (inFolder && (!loc || loc.mailboxId === mailboxId)) {
-        // 搜索结果不是文件夹列表, 要先退出搜索; 由下面的搜索 effect 接着加载并选中。
-        if (searching) {
-          pendingEmail.current = { key, index };
+      switch (plan.kind) {
+        case "select":
+          setSelectedKey(key);
+          // 选中没变 (这封本来就选着, 窄屏下停在列表) 时也要进正文。换了选中的由 seenKey 那里切过去。
+          setMobileView("detail");
+          return;
+        case "exit-search":
+          // 搜索结果不是文件夹列表, 要先退出搜索; 由下面的搜索 effect 接着加载并选中。
+          pendingEmail.current = { key, index: plan.index };
           setQuery("");
           setFilters(EMPTY_FILTERS);
           return;
-        }
-        if (!emailsRef.current.some((e) => emailKey(e) === key) && index >= emailsRef.current.length) {
+        case "load":
           loadToken.current += 1;
-          minDepth.current = locateDepth(index);
+          minDepth.current = locateDepth(plan.index);
           loadPrefix(loadToken.current, minDepth.current);
-        }
-        setSelectedKey(key);
-        return;
+          setSelectedKey(key);
+          setMobileView("detail");
+          return;
+        case "switch":
+          pendingEmail.current = { key, index: plan.index };
+          setUnified("");
+          setAccountId(plan.accountId);
+          setMailboxId(plan.mailboxId);
+          return;
       }
-
-      pendingEmail.current = { key, index };
-      const boxes = mailboxesByAccount[acc] ?? [];
-      const target =
-        (loc && boxes.find((m) => m.id === loc.mailboxId)) ?? boxes.find((m) => m.kind === "inbox");
-      setUnified("");
-      setAccountId(acc);
-      if (target) setMailboxId(target.id);
     },
-    [unified, accountId, mailboxId, mailboxesByAccount, searching, loadPrefix],
+    [loadPrefix, loadMailboxes],
   );
 
   useEffect(() => {
@@ -665,6 +690,7 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
     pendingEmail.current = null;
     setEmails([]);
     setSelectedKey(pending?.key ?? "");
+    if (pending) setMobileView("detail");
     setHasMore(true);
     setQuery("");
     setFilters(EMPTY_FILTERS);
@@ -809,6 +835,7 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
         if (pending) {
           loadToken.current += 1;
           setSelectedKey(pending.key);
+          setMobileView("detail");
           setLoading(true);
           minDepth.current = locateDepth(pending.index);
           loadPrefix(loadToken.current, minDepth.current);
