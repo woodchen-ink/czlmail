@@ -9,7 +9,7 @@ use crate::gojson;
 use crate::gostrings::to_lower;
 
 use super::{
-    Store, StoreError, StoreResult,
+    Store, StoreError, StoreResult, TRUSTED_SENDERS_BOOK, normalize_address,
     pim_objects::{MyRights, decode_rights, encode_rights},
     sql_util::escape_like,
 };
@@ -238,24 +238,39 @@ impl Store {
         self.read(|db| {
             let mut stmt = db.prepare(&sql).map_err(StoreError::query)?;
             let rows = stmt
-                .query_map(params_from_iter(args), |row| {
-                    let books: String = row.get(2)?;
-                    let emails: String = row.get(5)?;
-                    let phones: String = row.get(6)?;
-                    let keywords: String = row.get(8)?;
-                    Ok(ContactSummary {
-                        account_id: row.get(0)?,
-                        id: row.get(1)?,
-                        address_book_ids: serde_json::from_str(&books).ok().flatten(),
-                        display_name: row.get(3)?,
-                        organization: row.get(4)?,
-                        email: first_email(&emails),
-                        phone: first_phone(&phones),
-                        kind: row.get(7)?,
-                        keywords: serde_json::from_str(&keywords).ok().flatten(),
-                        has_photo: row.get::<_, i64>(9)? != 0,
-                    })
-                })
+                .query_map(params_from_iter(args), contact_summary)
+                .map_err(StoreError::query)?;
+            rows.collect::<Result<Vec<_>, _>>()
+                .map_err(StoreError::query)
+        })
+    }
+
+    /// 有这个邮箱地址的联系人 (卡片的任一邮箱相同, 不分大小写, 不做子串匹配)。
+    ///
+    /// 只在信任发件人通讯录里的卡片不算: 那是放行远程图片时自动记下的地址, 不是联系人;
+    /// 邮件里点开地址问「这个人在不在通讯录」时, 不该把它当成已有的联系人去编辑。
+    pub fn contacts_with_email(&self, address: &str) -> StoreResult<Vec<ContactSummary>> {
+        let addr = normalize_address(address);
+        if addr.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.read(|db| {
+            let mut stmt = db
+                .prepare(
+                    "SELECT account_id, id, address_book_ids, display_name, organization, emails_json, phones_json,
+                            kind, keywords_json, has_photo
+                     FROM contacts c
+                     WHERE EXISTS (SELECT 1 FROM json_each(c.emails_json) e
+                                   WHERE LOWER(TRIM(json_extract(e.value, '$.email'))) = ?1)
+                       AND (json_array_length(c.address_book_ids) = 0 OR EXISTS (
+                             SELECT 1 FROM json_each(c.address_book_ids) j
+                             LEFT JOIN address_books b ON b.account_id = c.account_id AND b.id = j.value
+                             WHERE b.name IS NULL OR b.name != ?2))
+                     ORDER BY sort_name",
+                )
+                .map_err(StoreError::query)?;
+            let rows = stmt
+                .query_map(params![addr, TRUSTED_SENDERS_BOOK], contact_summary)
                 .map_err(StoreError::query)?;
             rows.collect::<Result<Vec<_>, _>>()
                 .map_err(StoreError::query)
@@ -373,6 +388,26 @@ impl Store {
             Ok(out)
         })
     }
+}
+
+/// 列表查询的一行 (列的先后见 [`Store::contacts`])。
+fn contact_summary(row: &rusqlite::Row<'_>) -> rusqlite::Result<ContactSummary> {
+    let books: String = row.get(2)?;
+    let emails: String = row.get(5)?;
+    let phones: String = row.get(6)?;
+    let keywords: String = row.get(8)?;
+    Ok(ContactSummary {
+        account_id: row.get(0)?,
+        id: row.get(1)?,
+        address_book_ids: serde_json::from_str(&books).ok().flatten(),
+        display_name: row.get(3)?,
+        organization: row.get(4)?,
+        email: first_email(&emails),
+        phone: first_phone(&phones),
+        kind: row.get(7)?,
+        keywords: serde_json::from_str(&keywords).ok().flatten(),
+        has_photo: row.get::<_, i64>(9)? != 0,
+    })
 }
 
 fn first_email(emails_json: &str) -> String {
@@ -498,5 +533,76 @@ mod tests {
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].email, "zhang_wei@example.com");
         assert_eq!(got[0].name, "Zhang_Wei");
+    }
+
+    /// 邮件里点开地址时按邮箱找联系人: 任一邮箱完全相同才算 (不是子串), 不分大小写,
+    /// 只在信任发件人通讯录里的卡片不算联系人 (Go `TestContactsWithEmail`)。
+    #[test]
+    fn contacts_with_email() {
+        let (s, _dir) = testing::open();
+        let row = |id: &str, book: &str, name: &str, sort: &str, emails: &[&str]| ContactRow {
+            id: id.to_owned(),
+            address_book_ids: vec![book.to_owned()],
+            display_name: name.to_owned(),
+            sort_name: sort.to_owned(),
+            emails: emails
+                .iter()
+                .map(|e| ContactEmailRow {
+                    email: (*e).to_owned(),
+                    label: String::new(),
+                })
+                .collect(),
+            raw: "{}".to_owned(),
+            ..ContactRow::default()
+        };
+        s.write(|tx| {
+            replace_address_books(
+                tx,
+                "a",
+                &[
+                    AddressBook {
+                        id: "b1".to_owned(),
+                        name: "Personal".to_owned(),
+                        is_default: true,
+                        ..AddressBook::default()
+                    },
+                    AddressBook {
+                        id: "bt".to_owned(),
+                        name: crate::store::TRUSTED_SENDERS_BOOK.to_owned(),
+                        ..AddressBook::default()
+                    },
+                ],
+            )?;
+            upsert_contacts(
+                tx,
+                "a",
+                &[
+                    row(
+                        "c1",
+                        "b1",
+                        "Jan Novák",
+                        "novak",
+                        &["jan@firma.cz", "Jan.Novak@Example.com"],
+                    ),
+                    row("c2", "b1", "Robert", "robert", &["rob.novak@example.com"]),
+                    row("t1", "bt", "", "", &["jan.novak@example.com"]),
+                ],
+            )
+        })
+        .unwrap();
+
+        let got = s.contacts_with_email(" JAN.NOVAK@example.com ").unwrap();
+        let ids: Vec<&str> = got.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, ["c1"], "second address, trusted card skipped");
+        assert!(
+            s.contacts_with_email("novak@example.com")
+                .unwrap()
+                .is_empty(),
+            "substring matched"
+        );
+        assert!(
+            s.contacts_with_email("").unwrap().is_empty(),
+            "empty address matched"
+        );
     }
 }
