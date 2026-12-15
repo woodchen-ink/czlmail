@@ -43,6 +43,8 @@ export function CloseWindow():Promise<void>;
 
 export function CompareNote(arg1:string,arg2:string):Promise<notes.Diff>;
 
+export function ContactsWithEmail(arg1:string):Promise<Array<store.ContactSummary>>;
+
 export function CopyFiles(arg1:string,arg2:Array<string>,arg3:string):Promise<void>;
 
 export function CreateFolder(arg1:string,arg2:string,arg3:string):Promise<void>;

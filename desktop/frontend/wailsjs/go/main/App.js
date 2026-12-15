@@ -74,6 +74,10 @@ export function CompareNote(arg1, arg2) {
   return window['go']['main']['App']['CompareNote'](arg1, arg2);
 }
 
+export function ContactsWithEmail(arg1) {
+  return window['go']['main']['App']['ContactsWithEmail'](arg1);
+}
+
 export function CopyFiles(arg1, arg2, arg3) {
   return window['go']['main']['App']['CopyFiles'](arg1, arg2, arg3);
 }

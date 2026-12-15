@@ -270,6 +270,7 @@ export const api = {
   listAddressBooks: guard(App.ListAddressBooks),
   listContacts: guard(App.ListContacts),
   getContact: guard(App.GetContact),
+  contactsWithEmail: guard(App.ContactsWithEmail),
   saveContact: guard(App.SaveContact),
   deleteContacts: guard(App.DeleteContacts),
   searchRecipients: guard(App.SearchRecipients),

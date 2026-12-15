@@ -25,6 +25,10 @@ pub(super) fn method(name: &str) -> Option<LocalMethod> {
                 (args.get(0)?, args.get(1)?, args.get(2)?);
             reply(a.store()?.contacts(&acc, &book, &query, MAX_CONTACTS)?)
         },
+        // 邮件里点开发件人、收件人时判断是「添加到通讯录」还是「编辑联系人」(不含只在信任发件人通讯录里的卡片)。
+        "ContactsWithEmail" => {
+            |a, args| reply(a.store()?.contacts_with_email(&args.get::<String>(0)?)?)
+        }
         "SearchRecipients" => |a, args| reply(search_recipients(a, &args.get::<String>(0)?)?),
         "ListFiles" => |a, args| {
             reply(
@@ -223,6 +227,13 @@ mod tests {
         assert_eq!(
             t.app
                 .call("SearchRecipients", vec![json!("x")])
+                .await
+                .unwrap(),
+            json!([])
+        );
+        assert_eq!(
+            t.app
+                .call("ContactsWithEmail", vec![json!("x@example.com")])
                 .await
                 .unwrap(),
             json!([])
