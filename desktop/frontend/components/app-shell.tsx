@@ -32,6 +32,7 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { UnreadBadge } from "@/components/unread-badge";
 import { useCompact } from "@/lib/use-compact";
+import { installKeyboardInset } from "@/lib/keyboard-inset";
 import { cn } from "@/lib/utils";
 import { SELECTED_NAV } from "@/lib/selection";
 import { toast } from "sonner";
@@ -93,6 +94,7 @@ export function AppShell({ onSignedOut }: { onSignedOut: () => void }) {
   // 未打开过的模块不挂载，避免启动时一次性拉取全部数据。
   const [visited, setVisited] = useState<Set<Module>>(() => new Set(["mail"]));
   const compact = useCompact();
+  useEffect(() => installKeyboardInset(), []);
   const [installing, setInstalling] = useState(false);
   const installingRef = useRef(false);
 
@@ -570,7 +572,7 @@ function BottomNav({
   const current = "text-brand-strong";
   return (
     <nav
-      className="border-border bg-sidebar flex shrink-0 border-t pb-[env(safe-area-inset-bottom)]"
+      className="border-border bg-sidebar flex shrink-0 border-t pb-[env(safe-area-inset-bottom)] [html.keyboard-open_&]:hidden"
       aria-label={t("模块")}
     >
       {primary.map((item) => {

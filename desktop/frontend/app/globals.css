@@ -485,3 +485,8 @@ html.motion-soft [data-sonner-toast][data-y-position="top"]:not([data-mounted="t
     animation-duration: 200ms;
   }
 }
+
+/* 软键盘弹起 (lib/keyboard-inset.ts): 界面缩到键盘上方, 底部模块栏让位; 安全区底边由键盘盖住, 不再留。 */
+html.native.keyboard-open body {
+  height: var(--visual-height, 100%);
+}

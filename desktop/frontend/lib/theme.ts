@@ -54,6 +54,17 @@ function apply(pref: ThemePreference) {
   const dark = resolve(pref) === "dark";
   document.documentElement.classList.toggle("dark", dark);
   document.documentElement.style.colorScheme = dark ? "dark" : "light";
+  tellNativeShell(pref);
+}
+
+/**
+ * iOS 壳: 状态栏文字、键盘、系统弹出的选择器要跟界面主题一致, 由原生壳把窗口的界面风格设成同一个
+ * (czlmail-mobile 的 CzlCorePlugin.setAppearance; 跟随系统时还给系统)。旧版壳没有这个方法, 忽略失败。
+ */
+function tellNativeShell(pref: ThemePreference) {
+  const cap = (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean; getPlatform?: () => string; nativePromise?: (p: string, m: string, o: object) => Promise<unknown> } }).Capacitor;
+  if (!cap?.isNativePlatform?.() || cap.getPlatform?.() !== "ios" || !cap.nativePromise) return;
+  cap.nativePromise("CzlCore", "setAppearance", { style: pref }).catch(() => {});
 }
 
 /** 当前生效的主题，并在系统主题或用户偏好变化时更新。 */
