@@ -17,11 +17,15 @@ import { useBackAction } from "@/lib/native-back";
  * 邮件正文在沙箱 iframe 里, iframe 内的触摸不会传到这里: 起手点要落在正文以外 (左边缘留白、工具栏)。
  *
  * follow 为 true 的手势是"返回", 同时登记为 Android 返回键的动作 (见 native-back.ts)。
+ * under 是返回后要露出的那一层 (列表): 拖动时把它显示在下面并跟着做视差位移, 同 iOS 的交互式返回。
  */
 const EDGE = 24;
 const DECIDE = 10;
 
-export function useEdgeSwipe(onSwipe: (() => void) | null, follow = true) {
+/** 下面一层起始时向左错开的比例 (iOS 约三成)。 */
+const PARALLAX = 0.3;
+
+export function useEdgeSwipe(onSwipe: (() => void) | null, follow = true, under?: HTMLElement | null) {
   const [el, setEl] = useState<HTMLElement | null>(null);
   const latest = useRef(onSwipe);
   useEffect(() => {
@@ -40,6 +44,19 @@ export function useEdgeSwipe(onSwipe: (() => void) | null, follow = true) {
       if (!follow) return;
       el.style.transition = animate ? "transform 180ms ease-out" : "none";
       el.style.transform = x > 0 ? `translateX(${x}px)` : "";
+      if (!under) return;
+      if (x > 0 || animate) {
+        const w = el.clientWidth || 1;
+        under.style.display = "flex";
+        under.style.transition = el.style.transition;
+        under.style.transform = `translateX(${-PARALLAX * (w - Math.min(x, w))}px)`;
+      }
+    };
+    const releaseUnder = () => {
+      if (!under) return;
+      under.style.display = "";
+      under.style.transition = "";
+      under.style.transform = "";
     };
 
     const onStart = (e: TouchEvent) => {
@@ -73,6 +90,7 @@ export function useEdgeSwipe(onSwipe: (() => void) | null, follow = true) {
       start = null;
       if (!done) {
         move(0, true);
+        window.setTimeout(releaseUnder, 180);
         return;
       }
       if (!follow) {
@@ -81,14 +99,20 @@ export function useEdgeSwipe(onSwipe: (() => void) | null, follow = true) {
       }
       move(el.clientWidth, true);
       window.setTimeout(() => {
+        // 已经划走了, 切栏时不再放一遍退出动画 (见 pane-layout 的转场)。
+        el.dataset.swipedAway = "1";
         latest.current?.();
         // 页面已切走 (隐藏), 复位留给下次显示。
         el.style.transition = "none";
         el.style.transform = "";
+        releaseUnder();
       }, 180);
     };
     const onCancel = () => {
-      if (start) move(0, true);
+      if (start) {
+        move(0, true);
+        window.setTimeout(releaseUnder, 180);
+      }
       start = null;
     };
 
@@ -102,7 +126,7 @@ export function useEdgeSwipe(onSwipe: (() => void) | null, follow = true) {
       el.removeEventListener("touchend", onEnd);
       el.removeEventListener("touchcancel", onCancel);
     };
-  }, [el, enabled, follow]);
+  }, [el, enabled, follow, under]);
 
   return setEl;
 }

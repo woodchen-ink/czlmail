@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useLayoutEffect, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useLayoutEffect, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, Menu } from "lucide-react";
 import { usePanelRef, type LayoutChangedMeta } from "react-resizable-panels";
 
@@ -279,8 +279,28 @@ function CompactPanes({ sidebar, list, detail, mobilePane, onMobilePaneChange, o
   const back = shown === "detail" && list ? () => go("list") : null;
   const openSidebar = sidebar && !drawerOpen && shown === base ? () => go("sidebar") : null;
 
+  const [listEl, setListEl] = useState<HTMLDivElement | null>(null);
   const listSwipe = useEdgeSwipe(list ? openSidebar : null, false);
-  const detailSwipe = useEdgeSwipe(back ?? (list ? null : openSidebar), !!back);
+  const detailSwipe = useEdgeSwipe(back ?? (list ? null : openSidebar), !!back, listEl);
+  // 转场直接改元素的样式与动画, 经 ref 取元素 (state 里的元素不能在 effect 里改)。
+  const listNode = useRef<HTMLDivElement | null>(null);
+  const detailNode = useRef<HTMLDivElement | null>(null);
+  const listRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      listSwipe(node);
+      listNode.current = node;
+      setListEl(node);
+    },
+    [listSwipe],
+  );
+  const detailRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      detailSwipe(node);
+      detailNode.current = node;
+    },
+    [detailSwipe],
+  );
+  usePushTransition(shown, listNode, detailNode);
   const [drawerEl, setDrawerEl] = useState<HTMLDivElement | null>(null);
   useBackAction(drawerOpen ? () => go(base) : null, drawerEl);
 
@@ -313,11 +333,11 @@ function CompactPanes({ sidebar, list, detail, mobilePane, onMobilePaneChange, o
         )}
         <div className="relative min-h-0 flex-1">
           {list && (
-            <div ref={listSwipe} className={cn("absolute inset-0 flex flex-col", shown !== "list" && "hidden")}>
+            <div ref={listRef} className={cn("absolute inset-0 flex flex-col", shown !== "list" && "hidden")}>
               {list}
             </div>
           )}
-          <div ref={detailSwipe} className={cn("bg-background absolute inset-0 shadow-lg", shown !== "detail" && "hidden")}>
+          <div ref={detailRef} className={cn("bg-background absolute inset-0 shadow-lg", shown !== "detail" && "hidden")}>
             {detail}
           </div>
         </div>
@@ -347,6 +367,58 @@ function CompactPanes({ sidebar, list, detail, mobilePane, onMobilePaneChange, o
       </div>
     </MobilePaneNavContext.Provider>
   );
+}
+
+/** 进出详情的时长与曲线, 接近 iOS 导航栈的推入 / 推出。 */
+const PUSH_MS = 320;
+const PUSH_EASE = "cubic-bezier(0.2, 0.8, 0.2, 1)";
+
+/**
+ * 窄屏的推入 / 推出转场: 进详情时详情从右侧推入、列表向左错开三成; 返回时反过来。
+ * 侧滑返回已经跟着手指划走了 (use-edge-swipe 打上 data-swiped-away), 不再放一遍。
+ * 两层在动画期间都显示 (行内 display 盖过 hidden), 结束后交还给 class。
+ */
+function usePushTransition(
+  shown: MobilePane,
+  listNode: React.RefObject<HTMLElement | null>,
+  detailNode: React.RefObject<HTMLElement | null>,
+) {
+  const prev = useRef(shown);
+  useLayoutEffect(() => {
+    const from = prev.current;
+    prev.current = shown;
+    return runPushTransition(from, shown, listNode.current, detailNode.current);
+  }, [shown, listNode, detailNode]);
+}
+
+function runPushTransition(
+  from: MobilePane,
+  shown: MobilePane,
+  listEl: HTMLElement | null,
+  detailEl: HTMLElement | null,
+): (() => void) | undefined {
+  if (!listEl || !detailEl || from === shown || from === "sidebar" || shown === "sidebar") return undefined;
+  const swiped = detailEl.dataset.swipedAway === "1";
+  delete detailEl.dataset.swipedAway;
+  if (swiped || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return undefined;
+  const entering = shown === "detail";
+  const moving = entering ? listEl : detailEl;
+  moving.style.display = moving === listEl ? "flex" : "block";
+  const opts = { duration: PUSH_MS, easing: PUSH_EASE };
+  const top = detailEl.animate(
+    entering ? [{ transform: "translateX(100%)" }, { transform: "none" }] : [{ transform: "none" }, { transform: "translateX(100%)" }],
+    opts,
+  );
+  listEl.animate(
+    entering ? [{ transform: "none" }, { transform: "translateX(-30%)" }] : [{ transform: "translateX(-30%)" }, { transform: "none" }],
+    opts,
+  );
+  const done = () => {
+    moving.style.display = "";
+  };
+  top.onfinish = done;
+  top.oncancel = done;
+  return () => top.cancel();
 }
 
 /**
