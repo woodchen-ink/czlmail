@@ -60,6 +60,13 @@ impl Env {
     }
 }
 
+/// 上海墙上时间换成表单用的本机时间。表单时间是本机时间, recurrenceId 却是事件时区的墙上时间:
+/// 直接把上海时间当表单时间写, 只有本机正好在东八区时两者才对得上 (CI 在 UTC 下失败过)。
+fn sh(wall: &str) -> String {
+    let tz = jiff::tz::TimeZone::get("Asia/Shanghai").unwrap();
+    super::calendar_support::local_text(&crate::pim::parse_local_in(wall, &tz).unwrap())
+}
+
 #[tokio::test]
 async fn calendar_writes() {
     let e = env().await;
@@ -91,7 +98,7 @@ async fn calendar_writes() {
             "SaveEvent",
             vec![json!({
                 "accountId": "a", "calendarId": cal, "title": "czlmail-test 周会", "location": "会议室",
-                "start": "2031-03-03T10:00:00", "end": "2031-03-03T11:00:00", "timeZone": "Asia/Shanghai",
+                "start": sh("2031-03-03T10:00:00"), "end": sh("2031-03-03T11:00:00"), "timeZone": "Asia/Shanghai",
                 "recurrence": {"frequency": "weekly", "byDay": ["mo"], "count": 4},
                 "alertMinutes": [15], "attendees": null,
             })],
@@ -152,8 +159,8 @@ async fn calendar_writes() {
         .call(
             "SaveEvent",
             vec![json!({
-                "accountId": "a", "id": id, "title": "czlmail-test 改期", "start": "2031-03-18T15:00:00",
-                "end": "2031-03-18T16:00:00", "timeZone": "Asia/Shanghai", "scope": "this",
+                "accountId": "a", "id": id, "title": "czlmail-test 改期", "start": sh("2031-03-18T15:00:00"),
+                "end": sh("2031-03-18T16:00:00"), "timeZone": "Asia/Shanghai", "scope": "this",
                 "recurrenceId": "2031-03-17T10:00:00",
             })],
         )

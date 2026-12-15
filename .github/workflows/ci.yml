@@ -38,6 +38,13 @@ jobs:
         env:
           CZLMAIL_TEST_KEYRING: ${{ matrix.os == 'windows-latest' && '1' || '' }}
         run: cargo test -p czlmail-core -p czlmail-mobile -p czlmail-platform-ffi --locked
+      # 本机时间与事件时区的换算只在本机不是 UTC 时才走得到: 再用东八区与有夏令时的西半球各跑一遍内核
+      # 包与上一步相同, 特性组合一致, 不会重新编译, 只多运行时间。曾有测试把上海时间当本机时间写死, 只在开发机上能过。
+      - name: Test (other time zones)
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          TZ=Asia/Shanghai cargo test -p czlmail-core -p czlmail-mobile -p czlmail-platform-ffi --locked
+          TZ=America/New_York cargo test -p czlmail-core -p czlmail-mobile -p czlmail-platform-ffi --locked
 
   shell:
     strategy:
