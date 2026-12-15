@@ -35,7 +35,7 @@
 
 - 新邮件通知只针对收件箱（kind=inbox）里新建的邮件；发件人是自己的地址时不通知。自己的地址（`core/app/own_addresses.rs`）= 所有登录的登录名 + 所有账号的发件身份（10 分钟缓存，有账号的身份没取到时只缓存 1 分钟；锁外并行取、每个 5 秒超时，取不到的账号沿用上次的身份，过期后先返回旧结果再后台刷新；登录 / 账号增减时 `forget_own_addresses` 标记过期，主登录换人 `reset_own_addresses` 连旧结果一起丢），`OwnAddresses` 给阅读栏的「我」与写信时去掉自己。通知 actionID 是 `<本机账号id>/<邮件id>`，附加登录的账号 id 带前缀。
 - Windows（`core/notify/windows.rs`）：不登记 AppUserModelID 的话 toast 静默地什么都不显示。启动时自己写 `AppUserModelId\<ID>` 的 DisplayName / IconUri（`build/appicon.png` 存成数据目录的 `notification-icon.png`），并清掉旧版留下的 `CustomActivator` 与唤起类 ID。toast 经 WinRT 发，点击在进程内回传 ActionID：程序在运行时点通知能跳转，程序退出后从操作中心点旧通知不会拉起程序。测试实例用自己的 AppUserModelID（`net.czl.mail.<实例>`）与派生的类 ID，显示「CZL Mail (<实例>)」，与正式版互不抢点击。
-- macOS / iOS / Android 的原生通知由宿主发（`notify::set_poster` 登记，点开时宿主调 `notify::activated`）；没登记时 macOS 退回 osascript。
+- macOS / iOS / Android 的原生通知由宿主发（`notify::set_poster` 登记，点开时宿主调 `notify::activated`）。macOS 由壳登记（`src-tauri/src/notification.rs` → `rust-platform-ffi/src/user_notifications.rs`，UNUserNotificationCenter，通知标识即 ActionID，汇总通知用 `#czlmail-` 开头的序号标识、点开时还原成空）；不是从 .app 包运行时不登记，退回 osascript（挂在「脚本编辑器」名下，点击回不到本应用）。
 - 按账号静音存 `mutedMailAccounts`（设置 → 通知 → 按邮箱设置），邮件照常同步只是不弹通知；静音账号的未读不计入托盘、导航与侧栏汇总的红色角标，它自己的收件箱用灰底角标（`UnreadBadge quiet`，保存设置发 `settings:changed`）。
 - iOS 新邮件推送（`core/app/push_relay.rs`，`push_enabled` 只在 iOS 为真，桌面能跑单测）：程序挂起后 EventSource 断开，改由服务器推。
   - JMAP PushSubscription + 新邮件推送扩展（draft-ietf-jmap-emailpush，账号级能力 `urn:ietf:params:jmap:emailpush`），推送地址来自 CZL Connect 推送中转（`connect.czl.net/api/push`），内容按 RFC 8291 用设备公钥加密，中转只转密文；原生壳管设备令牌、密钥与解密（宿主请求 `pushInfo` / `pushDecrypt`，见 `core/app/mobile.rs` 的宿主请求表），通知扩展解密后显示发件人与主题。
