@@ -314,13 +314,15 @@ export function SettingsShell({ active, onSignedOut }: { active: boolean; onSign
     <div className="flex h-full">
       <nav
         className={cn(
-          "bg-sidebar czl-scroll flex shrink-0 flex-col gap-0.5 overflow-y-auto p-2",
-          compact ? "w-full" : "border-border w-56 border-r",
+          "czl-scroll flex shrink-0 flex-col gap-0.5 overflow-y-auto p-2",
+          // 手机上的分组列表: 页面底色衬出卡片底的分组 (暗色下 sidebar 与 card 同色)。
+          compact ? "bg-background w-full" : "bg-sidebar border-border w-56 border-r",
           !showNav && "hidden",
         )}
         aria-label={t("设置")}
       >
-        <h1 className="px-2 py-2 text-base font-semibold">{t("设置")}</h1>
+        {/* 手机上是 iOS 的大标题。 */}
+        <h1 className={cn("px-2 font-semibold", compact ? "pt-2 pb-3 text-3xl font-bold" : "py-2 text-base")}>{t("设置")}</h1>
         <div className="relative mb-2 px-0.5">
           <Search className="text-muted-foreground pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2" />
           <Input
@@ -390,15 +392,17 @@ export function SettingsShell({ active, onSignedOut }: { active: boolean; onSign
             ))}
           </div>
         )}
+        {/* 手机上是分组列表 (iOS inset grouped): 每组一块圆角底, 行间细分隔线; 一次只看一类, 不标当前项。 */}
         {!hits && groups.map((g) => (
-          <div key={g.title} className="mb-2 flex flex-col gap-0.5">
-            <p className="text-muted-foreground px-2 pt-1 pb-0.5 text-xs">{g.title}</p>
+          <div key={g.title} className={cn("mb-2 flex flex-col", compact ? "mb-5" : "gap-0.5")}>
+            <p className={cn("text-muted-foreground px-2 pt-1 pb-0.5 text-xs", compact && "px-3 pb-1.5 uppercase")}>{g.title}</p>
+            <div className={cn("flex flex-col", compact ? "bg-card divide-border divide-y overflow-hidden rounded-xl" : "gap-0.5")}>
             {g.items.map((s) => (
               <button
                 key={s.id}
                 type="button"
                 onClick={() => setSection(s.id)}
-                className={navItem(current === s.id)}
+                className={compact ? "flex min-h-11 items-center gap-3 px-3 text-left text-[15px] active:bg-muted focus-visible:outline-none" : navItem(current === s.id)}
               >
                 <s.icon className="text-muted-foreground size-4" />
                 {s.label}
@@ -408,6 +412,7 @@ export function SettingsShell({ active, onSignedOut }: { active: boolean; onSign
                 {compact && <ChevronRight className="text-muted-foreground ml-auto size-4" />}
               </button>
             ))}
+            </div>
           </div>
         ))}
       </nav>
@@ -416,11 +421,13 @@ export function SettingsShell({ active, onSignedOut }: { active: boolean; onSign
         {/* 宽屏没有顶行: Windows 上留出右上角窗口按钮的高度, 也是拖动窗口的地方 (components/window-controls.tsx)。 */}
         {!compact && <div className="titlebar hidden h-10 shrink-0 [.win_&]:block" />}
         {compact && (
-          <div className="titlebar border-border flex h-11 shrink-0 items-center gap-1 border-b px-1">
-            <Button variant="ghost" size="sm" onClick={() => setMobileOpen(false)}>
-              <ChevronLeft className="size-5" />
+          <div className="titlebar border-border relative flex h-11 shrink-0 items-center gap-1 border-b px-1">
+            <Button variant="ghost" size="sm" onClick={() => setMobileOpen(false)} className="text-brand-strong z-10 gap-0 px-1 text-[15px]">
+              <ChevronLeft className="size-6" />
               {t("设置")}
             </Button>
+            {/* iOS 导航栏: 返回 + 上一级名在左, 当前页标题居中。 */}
+            <span className="pointer-events-none absolute inset-x-24 truncate text-center text-[15px] font-semibold">{labels.get(current)}</span>
           </div>
         )}
       <div ref={contentRef} className="czl-scroll min-w-0 flex-1 overflow-y-auto">

@@ -17,6 +17,8 @@ export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   maximumScale: 1,
+  // 应用界面不缩放 (双击、捏合); 不能改用 CSS touch-action: 它会让左缘侧滑的 touchmove 无法拦截 (见 lib/use-edge-swipe.ts)。
+  userScalable: false,
   viewportFit: "cover",
 };
 

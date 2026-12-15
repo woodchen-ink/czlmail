@@ -435,12 +435,12 @@ export function MailSidebar({
               </button>
             )}
             {own && (
-              <button
+              <button data-touch-target
                 type="button"
                 onClick={() => setFolderAction({ kind: "create", accountId: acc.id })}
                 aria-label={t("在 {0} 中新建文件夹", accountName(acc, looks))}
                 title={t("在 {0} 中新建文件夹", accountName(acc, looks))}
-                className="text-muted-foreground hover:bg-muted hover:text-foreground rounded-sm p-1 opacity-0 group-hover/acc:opacity-100 focus-visible:opacity-100"
+                className="text-muted-foreground hover:bg-muted hover:text-foreground rounded-sm p-1 opacity-0 group-hover/acc:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100"
               >
                 <Plus className="size-3.5" />
               </button>
@@ -808,12 +808,12 @@ function Section({
           {!open && <UnreadBadge count={unread} />}
         </button>
         {onAdd && (
-          <button
+          <button data-touch-target
             type="button"
             onClick={onAdd}
             aria-label={addLabel ?? t("新建文件夹")}
             title={addLabel ?? t("新建文件夹")}
-            className="text-muted-foreground hover:bg-muted hover:text-foreground rounded-sm p-1 opacity-0 group-hover/section:opacity-100 focus-visible:opacity-100"
+            className="text-muted-foreground hover:bg-muted hover:text-foreground rounded-sm p-1 opacity-0 group-hover/section:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100"
           >
             <Plus className="size-3.5" />
           </button>

@@ -83,12 +83,12 @@ export function TodoSidebar({
               <UserRound className="size-3.5" />
               <span className="truncate">{order.length > 1 ? accountName(accountId) : t("清单")}</span>
             </p>
-            <button
+            <button data-touch-target
               type="button"
               aria-label={t("新建清单")}
               title={t("新建清单")}
               onClick={() => onCreateList(accountId)}
-              className="text-muted-foreground hover:bg-muted hover:text-foreground rounded-sm p-1 opacity-0 group-hover/acc:opacity-100 focus-visible:opacity-100 max-md:opacity-100"
+              className="text-muted-foreground hover:bg-muted hover:text-foreground rounded-sm p-1 opacity-0 group-hover/acc:opacity-100 focus-visible:opacity-100 max-md:opacity-100 pointer-coarse:opacity-100"
             >
               <Plus className="size-3.5" />
             </button>

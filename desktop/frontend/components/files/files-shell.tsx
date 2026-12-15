@@ -677,7 +677,7 @@ export function FilesShell({ active }: { active: boolean }) {
                             "absolute top-1.5 left-1.5",
                             !isSel &&
                               selected.size === 0 &&
-                              "opacity-0 group-hover:opacity-100",
+                              "opacity-0 group-hover:opacity-100 pointer-coarse:opacity-100",
                           )}
                           onClick={(e) => e.stopPropagation()}
                         >

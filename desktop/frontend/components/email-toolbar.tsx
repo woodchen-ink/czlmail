@@ -5,6 +5,7 @@ import { useI18n } from "@/components/locale-provider";
 import { formatKey, useShortcuts, type ShortcutAction } from "@/lib/shortcuts";
 import { MobileNavButton } from "@/components/pane-layout";
 import { MAIL_TOOLBAR_ROW } from "@/lib/mail-toolbar-layout";
+import { useCompact } from "@/lib/use-compact";
 
 import {
   Archive,
@@ -95,12 +96,14 @@ export function EmailToolbar({
   const keys = useShortcuts();
   /** 提示里显示动作的第一个键位; 用户把键位删光时不显示。 */
   const hint = (action: ShortcutAction) => (keys[action][0] ? formatKey(keys[action][0]) : undefined);
+  // 手机上一行放不下全部按钮 (会横向滚动): 全部回复、垃圾邮件、标为未读、打印收进「更多」, 全屏阅读与快捷键不出现。
+  const compact = useCompact();
 
   return (
     <div className={`${MAIL_TOOLBAR_ROW} gap-0.5 overflow-x-auto px-2`}>
       <MobileNavButton kind="back" />
       <Action icon={Reply} label={t("回复")} shortcut={hint("reply")} onClick={actions.reply} showLabel />
-      <Action icon={ReplyAll} label={t("全部回复")} shortcut={hint("replyAll")} onClick={actions.replyAll} />
+      {!compact && <Action icon={ReplyAll} label={t("全部回复")} shortcut={hint("replyAll")} onClick={actions.replyAll} />}
       <Action icon={Forward} label={t("转发")} shortcut={hint("forward")} onClick={actions.forward} showLabel />
 
       <Divider />
@@ -110,22 +113,25 @@ export function EmailToolbar({
       <MoveMenu mailboxes={mailboxes} onMove={actions.move} />
       <LabelMenu current={email.labels ?? []} known={labels} onSet={actions.setLabel} />
       {taskFlags && <TaskFlagMenu state={taskFlagState(email)} onSet={actions.taskFlag} shortcut={hint("toggleFlag")} />}
-      {inJunk ? (
-        <Action icon={ShieldCheck} label={t("不是垃圾邮件")} onClick={() => actions.junk(false)} showLabel />
-      ) : (
-        <Action icon={ShieldAlert} label={t("垃圾邮件")} shortcut={hint("junk")} onClick={() => actions.junk(true)} showLabel />
-      )}
-      <Action icon={Mail} label={t("标为未读")} shortcut={hint("markUnread")} onClick={actions.markUnread} showLabel />
+      {!compact &&
+        (inJunk ? (
+          <Action icon={ShieldCheck} label={t("不是垃圾邮件")} onClick={() => actions.junk(false)} showLabel />
+        ) : (
+          <Action icon={ShieldAlert} label={t("垃圾邮件")} shortcut={hint("junk")} onClick={() => actions.junk(true)} showLabel />
+        ))}
+      {!compact && <Action icon={Mail} label={t("标为未读")} shortcut={hint("markUnread")} onClick={actions.markUnread} showLabel />}
 
       <div className="min-w-2 flex-1" />
 
-      <Action icon={Printer} label={t("打印")} onClick={actions.print} />
-      <Action
-        icon={focusMode ? Shrink : Expand}
-        label={focusMode ? t("退出全屏阅读") : t("全屏阅读")}
-        shortcut={focusMode ? "Esc" : undefined}
-        onClick={actions.toggleFocus}
-      />
+      {!compact && <Action icon={Printer} label={t("打印")} onClick={actions.print} />}
+      {!compact && (
+        <Action
+          icon={focusMode ? Shrink : Expand}
+          label={focusMode ? t("退出全屏阅读") : t("全屏阅读")}
+          shortcut={focusMode ? "Esc" : undefined}
+          onClick={actions.toggleFocus}
+        />
+      )}
 
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
@@ -134,6 +140,29 @@ export function EmailToolbar({
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-52">
+          {compact && (
+            <>
+              <DropdownMenuItem onSelect={actions.replyAll}>
+                <ReplyAll className="size-4" />
+                {t("全部回复")}</DropdownMenuItem>
+              <DropdownMenuItem onSelect={actions.markUnread}>
+                <Mail className="size-4" />
+                {t("标为未读")}</DropdownMenuItem>
+              {inJunk ? (
+                <DropdownMenuItem onSelect={() => actions.junk(false)}>
+                  <ShieldCheck className="size-4" />
+                  {t("不是垃圾邮件")}</DropdownMenuItem>
+              ) : (
+                <DropdownMenuItem onSelect={() => actions.junk(true)}>
+                  <ShieldAlert className="size-4" />
+                  {t("垃圾邮件")}</DropdownMenuItem>
+              )}
+              <DropdownMenuItem onSelect={actions.print}>
+                <Printer className="size-4" />
+                {t("打印")}</DropdownMenuItem>
+              <DropdownMenuSeparator />
+            </>
+          )}
           {!taskFlags && (
             <DropdownMenuItem onSelect={actions.toggleFlag}>
               <Star className="size-4" />
@@ -157,11 +186,15 @@ export function EmailToolbar({
           <DropdownMenuItem onSelect={actions.importEml}>
             <Upload className="size-4" />
             {t("导入 .eml 或 .zip")}</DropdownMenuItem>
-          <DropdownMenuSeparator />
-          <DropdownMenuItem onSelect={actions.showShortcuts}>
-            <Keyboard className="size-4" />
-            {t("键盘快捷键")}<Kbd>?</Kbd>
-          </DropdownMenuItem>
+          {!compact && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={actions.showShortcuts}>
+                <Keyboard className="size-4" />
+                {t("键盘快捷键")}<Kbd>?</Kbd>
+              </DropdownMenuItem>
+            </>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
     </div>

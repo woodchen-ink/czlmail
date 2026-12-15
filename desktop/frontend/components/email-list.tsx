@@ -368,13 +368,27 @@ export function EmailList({
   // 从通讯录、通知或链接打开的邮件可能在屏幕外, 选中变化后把那一行滚进视野。
   // block: "nearest" 在行已经可见时什么都不做, 所以点击行本身不会引起跳动;
   // 记下滚过的键, 列表刷新(新邮件、标记已读)时不把用户滚回去。
+  // 窄屏下打开邮件时列表是隐藏的 (正文占满屏), 隐藏时滚不了: 等列表重新显示 (返回) 再滚。
   const scrolledTo = useRef("");
   useEffect(() => {
     if (!selectedKey || scrolledTo.current === selectedKey) return;
     const row = rowOf(selectedKey);
     if (!row) return; // 还没加载到那一页, 等列表到了再滚。
-    scrolledTo.current = selectedKey;
-    row.scrollIntoView({ block: "nearest" });
+    const scroll = () => {
+      scrolledTo.current = selectedKey;
+      row.scrollIntoView({ block: "nearest" });
+    };
+    if (row.getClientRects().length > 0) {
+      scroll();
+      return;
+    }
+    const observer = new ResizeObserver(() => {
+      if (row.getClientRects().length === 0) return;
+      observer.disconnect();
+      scroll();
+    });
+    observer.observe(row);
+    return () => observer.disconnect();
   }, [selectedKey, rowOf, threads]);
 
   // 上下键与 J/K 一样由 mail-shell 的全局快捷键处理 (键位可在设置里改), 行本身不再处理。

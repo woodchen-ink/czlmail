@@ -214,7 +214,7 @@ export function ContactEditor({ initial, books, accounts, candidates, allKeyword
               ) : (
                 <SenderAvatar email={f.emails?.[0]?.value ?? ""} name={f.displayName || f.given} className="size-20 text-xl" />
               )}
-              <span className="bg-foreground/40 text-background absolute inset-0 flex items-center justify-center opacity-0 transition-opacity group-hover:opacity-100">
+              <span className="bg-foreground/40 text-background absolute inset-0 flex items-center justify-center opacity-0 transition-opacity group-hover:opacity-100 pointer-coarse:opacity-100">
                 <Camera className="size-5" />
               </span>
             </button>

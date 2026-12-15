@@ -2,10 +2,14 @@
 
 import { useTheme } from "next-themes"
 import { Toaster as Sonner, type ToasterProps } from "sonner"
+import { useCompact } from "@/lib/use-compact"
 import { CircleCheckIcon, InfoIcon, TriangleAlertIcon, OctagonXIcon, Loader2Icon } from "lucide-react"
 
 const Toaster = ({ ...props }: ToasterProps) => {
   const { theme = "system" } = useTheme()
+  // 手机上贴顶 (让出刘海): 底部是模块栏与「写邮件」按钮, 贴底的提示会盖住它们。
+  const compact = useCompact()
+  const mobile = compact ? { position: "top-center" as const, mobileOffset: { top: "calc(env(safe-area-inset-top) + 8px)" } } : {}
 
   return (
     <Sonner
@@ -42,6 +46,7 @@ const Toaster = ({ ...props }: ToasterProps) => {
         },
       }}
       {...props}
+      {...mobile}
     />
   )
 }

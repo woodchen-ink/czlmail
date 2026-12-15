@@ -392,3 +392,101 @@ html.motion-soft [data-sonner-toast] {
 }
 html.motion-soft [data-sonner-toast][data-y-position="bottom"]:not([data-mounted="true"]) { --y: translateY(40%); }
 html.motion-soft [data-sonner-toast][data-y-position="top"]:not([data-mounted="true"]) { --y: translateY(-40%); }
+
+/* 手机壳 (Capacitor, <html class="native">) 里像原生应用: 点按不出系统的灰色高亮, 长按不弹系统菜单 (内容区除外),
+   图片不能拖走, 整页不跟着橡皮筋回弹 (各栏自己的滚动照常有惯性与回弹)。 */
+@layer base {
+  html.native {
+    -webkit-tap-highlight-color: transparent;
+    -webkit-text-size-adjust: 100%;
+    overscroll-behavior: none;
+  }
+  html.native body {
+    overscroll-behavior: none;
+    -webkit-touch-callout: none;
+  }
+  html.native :is([data-selectable], [data-select-all], pre, code, input, textarea, [contenteditable]:not([contenteditable="false"])) {
+    -webkit-touch-callout: default;
+  }
+  html.native :is(img, a) {
+    -webkit-user-drag: none;
+  }
+  /* 按下即时反馈: 中性底色, 与 hover 同一档 (触控上没有 hover)。 */
+  html.native :is([data-email-key], [role="menuitem"], [role="option"], [data-slot="button"][data-variant="ghost"], [data-slot="button"][data-variant="outline"]):active {
+    background-color: var(--muted);
+  }
+
+  /* 触控命中区约 44×44: 视觉小于它的按钮用伪元素向外扩, 不撑大外观 (按钮本身已定位时沿用它的定位)。 */
+  @media (pointer: coarse) {
+    [data-slot="button"]:is([data-size="icon"], [data-size="icon-sm"], [data-size="icon-xs"], [data-size="xs"], [data-size="sm"]),
+    [data-touch-target] {
+      position: relative;
+    }
+    [data-slot="button"]:is([data-size="icon"], [data-size="icon-sm"], [data-size="icon-xs"], [data-size="xs"], [data-size="sm"])::after,
+    [data-touch-target]::after {
+      content: "";
+      position: absolute;
+      top: min(0px, calc((100% - 44px) / 2));
+      bottom: min(0px, calc((100% - 44px) / 2));
+      left: min(0px, calc((100% - 44px) / 2));
+      right: min(0px, calc((100% - 44px) / 2));
+    }
+  }
+}
+
+/* 手机上的弹窗是贴底的底部弹层 (顶部带抓手, 下拉可关, 见 ui/dialog.tsx), 不是居中小窗;
+   确认框 (alert-dialog) 同样贴底, 按钮纵向排满宽, 同 iOS 的操作表。
+   写成非分层规则以盖过各处传入的定位与宽度类; 桌面与平板 (≥ 640px) 不受影响。 */
+@media (max-width: 639px) {
+  :is([data-slot="dialog-content"], [data-slot="alert-dialog-content"]) {
+    top: auto;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    width: 100%;
+    max-width: none;
+    translate: none;
+    border-radius: 1rem 1rem 0 0;
+    max-height: calc(100dvh - env(safe-area-inset-top) - 0.5rem);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding-top: 1.75rem;
+    padding-bottom: calc(1rem + env(safe-area-inset-bottom));
+  }
+  :is([data-slot="dialog-content"], [data-slot="alert-dialog-content"])::before {
+    content: "";
+    position: absolute;
+    top: 0.5rem;
+    left: 50%;
+    width: 2.25rem;
+    height: 0.3125rem;
+    border-radius: 999px;
+    background: var(--border);
+    translate: -50% 0;
+  }
+  :is([data-slot="dialog-content"], [data-slot="alert-dialog-content"]) > :is([data-slot="dialog-footer"], [data-slot="alert-dialog-footer"]) {
+    margin-bottom: calc(-1rem - env(safe-area-inset-bottom));
+    padding-bottom: calc(1rem + env(safe-area-inset-bottom));
+    border-radius: 0;
+  }
+  [data-slot="alert-dialog-footer"] [data-slot="button"] {
+    height: 2.75rem;
+  }
+  html.motion-soft :is([data-slot="dialog-content"], [data-slot="alert-dialog-content"]) {
+    --tw-enter-scale: 1;
+    --tw-exit-scale: 1;
+    --tw-enter-translate-y: 100%;
+    --tw-exit-translate-y: 100%;
+    --tw-enter-opacity: 1;
+    --tw-exit-opacity: 1;
+    animation-duration: 280ms;
+  }
+  html.motion-soft :is([data-slot="dialog-content"], [data-slot="alert-dialog-content"]):is([data-closed], [data-state="closed"]) {
+    animation-duration: 200ms;
+  }
+}
+
+/* 软键盘弹起 (lib/keyboard-inset.ts): 界面缩到键盘上方, 底部模块栏让位; 安全区底边由键盘盖住, 不再留。 */
+html.native.keyboard-open body {
+  height: var(--visual-height, 100%);
+}
