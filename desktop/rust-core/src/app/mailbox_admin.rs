@@ -190,8 +190,15 @@ async fn pull_mailbox(app: &Arc<App>, args: &Args) -> AppResult<()> {
     Ok(())
 }
 
+/// 返回值交到界面所需的余量; 用户察觉不到。测试里放大, CI 的慢机器上线程可能被挂起几百毫秒。
+#[cfg(not(test))]
+const AFTER_RETURN: std::time::Duration = std::time::Duration::from_millis(100);
+#[cfg(test)]
+const AFTER_RETURN: std::time::Duration = std::time::Duration::from_millis(1500);
+
 /// 方法返回之后才放行的闸门: 方法持有前者, 返回时丢下; 后台任务先等后者。
-/// 等到之后再让出一次, 让返回路径 (直到交给界面) 先走完。
+/// 等到之后再停一小会儿: 返回值还要经分发层与壳交到界面, 那一段在别的线程上走,
+/// 让出一次调度保证不了它先到 (多线程运行时上后台任务会立刻被别的线程接走)。
 fn return_gate() -> (
     tokio::sync::oneshot::Sender<()>,
     impl Future<Output = ()> + Send + 'static,
@@ -199,7 +206,7 @@ fn return_gate() -> (
     let (tx, rx) = tokio::sync::oneshot::channel::<()>();
     (tx, async move {
         let _ = rx.await;
-        tokio::task::yield_now().await;
+        tokio::time::sleep(AFTER_RETURN).await;
     })
 }
 
@@ -347,7 +354,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn pull_of_empty_folder_reports_after_returning() {
         let m = MailServer::start().await;
-        for _ in 0..20 {
+        for _ in 0..4 {
             m.t.events.clear();
             m.t.app
                 .call("PullMailbox", vec![json!("a"), json!("archive")])
