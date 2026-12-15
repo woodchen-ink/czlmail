@@ -22,7 +22,6 @@
 | **macOS** | [`czlmail-darwin-universal.dmg`](https://github.com/woodchen-ink/czlmail/releases/latest) | Intel 与 Apple 芯片通用，macOS 10.15+；已经 Apple 公证 |
 | **Android** | [`czlmail-android.apk`](https://github.com/woodchen-ink/czlmail/releases/latest/download/czlmail-android.apk) | Android 8.0+；在应用内更新 |
 | **iPhone** | [App Store](https://apps.apple.com/cn/app/czl-mail/id6834485924) | iOS 16+，买断制 |
-| **手机浏览器** | [mail-notes.czl.net](https://mail-notes.czl.net) | 只读查看笔记；[可自行部署](web-phone-note/README.zh-CN.md) |
 
 桌面端与手机端是同一套代码、同样的功能，只有 MCP 和选择文件夹限桌面端。安装细节见[安装](#安装)。
 
@@ -64,8 +63,7 @@
 
 **网盘** —— JMAP 文件存储（Stalwart），列表 / 网格视图、收藏、剪切 / 复制 / 粘贴、拖入窗口上传
 
-**笔记** —— 普通 Markdown 文件存在你的网盘里，可离线编辑、多设备同步；日记会标在日历上，附件可预览 ·
-手机上用[网页阅读器](web-phone-note/README.zh-CN.md)查看（公开实例 https://mail-notes.czl.net，也可自己部署）
+**笔记** —— 普通 Markdown 文件存在你的网盘里，可离线编辑、多设备同步；日记会标在日历上，附件可预览
 
 **AI 与 MCP** —— 翻译（主题和正文原地替换，结果缓存）、总结、润色与翻译草稿、按意图回复 ·
 MCP 服务提供邮件、草稿、会话、标签、日历、任务、通讯录、网盘和笔记的工具 · AI 与 MCP 设置经网盘在设备间同步
@@ -147,10 +145,6 @@ claude mcp add --scope user --transport http czlmail http://127.0.0.1:47830/mcp 
 
   <img src="screenshots/android-qr.png" width="160" alt="二维码：下载 CZL Mail Android 版">
 - iPhone：[App Store](https://apps.apple.com/cn/app/czl-mail/id6834485924)（iOS 16+，买断制付费）。
-- 手机（只读看笔记）：打开 **https://mail-notes.czl.net**，填服务器、邮箱和应用专用密码登录；
-  添加到主屏幕后可以像 App 一样用。它只是一组静态文件，浏览器直接连你自己的邮件服务器，
-  我们收不到、也不保存你的密码和笔记。
-  需要服务器支持 JMAP 文件存储并允许跨域（[详情](web-phone-note/README.zh-CN.md#服务器要求)）。
 
 每个版本改了什么，见 GitHub 的[发版日志](https://github.com/woodchen-ink/czlmail/releases)。
 

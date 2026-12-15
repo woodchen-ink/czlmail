@@ -13,7 +13,6 @@ const { Resvg } = require('@resvg/resvg-js')
 const ROOT = path.resolve(__dirname, '../../..')
 const BRAND = __dirname
 const DESK = path.join(ROOT, 'desktop')
-const NOTE = path.join(ROOT, 'web-phone-note')
 const RES = path.join(ROOT, 'android/native/app/src/main/res')
 const IOS = path.resolve(ROOT, '../czlmail-mobile/ios/App/App/Assets.xcassets/AppIcon.appiconset')
 const TMP = path.join(os.tmpdir(), 'czlmail-brand') // build-ico.py 读取的中间文件
@@ -86,12 +85,6 @@ write(path.join(DESK, 'frontend/public/logo-white.svg'), markIcon(256, true))
 tmp('fav-16.png', glyphIcon(16))
 for (const s of [32, 48]) tmp(`fav-${s}.png`, markIcon(s))
 
-// 手机看笔记网页
-write(path.join(NOTE, 'app/icon.svg'), glyphIcon(256, C1, 8))
-write(path.join(NOTE, 'public/images/icon-192.png'), png(markIcon(192)))
-write(path.join(NOTE, 'public/images/icon-512.png'), png(markIcon(512)))
-write(path.join(NOTE, 'public/images/apple-touch-icon.png'), png(solidIcon(180)))
-write(path.join(NOTE, 'public/images/icon-maskable-512.png'), png(solidIcon(512, 0.6)))
 
 // Android: 旧版方形 / 圆形图标 (48dp, 白底), 自适应图标前景 (108dp, 标志落在中间 66dp 安全区; 背景色白见 values/), 启动屏
 const DENS = { mdpi: 1, hdpi: 1.5, xhdpi: 2, xxhdpi: 3, xxxhdpi: 4 }

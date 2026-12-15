@@ -26,8 +26,6 @@ pack("desktop/frontend/app/favicon.ico", "fav", [16, 32, 48])
 
 # 满幅直角图标去 alpha (iOS / maskable 由系统裁形; App Store 拒收带 alpha 的图标)
 flat = [
-    "web-phone-note/public/images/apple-touch-icon.png",
-    "web-phone-note/public/images/icon-maskable-512.png",
     "../czlmail-mobile/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png",
 ]
 for rel in flat:

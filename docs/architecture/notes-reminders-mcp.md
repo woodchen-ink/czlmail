@@ -19,7 +19,6 @@
 - 时间：`Entry.created` 是本地/服务端 FileNode 创建时间，front matter 的 `created`/`date` 优先显示；时间只显示不参与同步。
 - 日记：`OpenJournal`（`core/app/notes_journal.rs`）展开 Obsidian 日期写法与模板并建目录，已存在的不覆盖（改模板只影响之后新建的日记）；设置键 `notesJournal*` 随 `ai-settings.json` 同步。
 - 日历月/周/日视图的日期旁显示当天日记与当天新建或修改的笔记（`ListNotesByDay`）；跨模块打开笔记用 `requestOpenNote`：笔记模块还没挂载时先记下，挂载后接手。
-- `lib/notes/{parse-note,markdown,render-markdown,reading-markdown,markdown-style}.ts` 也被 `web-phone-note` 直接 import：这几个文件不能依赖绑定或 React 组件，改动后两边都要构建。
 - 回归：`pnpm test:notes`、`pnpm test:notes-browser`（需先 `pnpm build`，用系统 Chrome/Edge）、`cargo test -p czlmail-core notes`。
 
 ## 日程提醒

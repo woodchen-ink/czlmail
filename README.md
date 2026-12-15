@@ -22,7 +22,6 @@ Mail, calendar, contacts, files and notes on Windows, macOS, Android and iPhone,
 | **macOS** | [`czlmail-darwin-universal.dmg`](https://github.com/woodchen-ink/czlmail/releases/latest) | Intel and Apple silicon, macOS 10.15+; notarized |
 | **Android** | [`czlmail-android.apk`](https://github.com/woodchen-ink/czlmail/releases/latest/download/czlmail-android.apk) | Android 8.0+; updates inside the app |
 | **iPhone** | [App Store](https://apps.apple.com/us/app/czl-mail/id6834485924) | iOS 16+, one-time purchase |
-| **Phone browser** | [mail-notes.czl.net](https://mail-notes.czl.net) | read your notes only; [deploy your own](web-phone-note/README.md) |
 
 The desktop and phone apps are one code base with the same features; MCP and folder picking are desktop-only. Details in [Install](#install).
 
@@ -74,8 +73,7 @@ anniversaries, categories) · groups · address books · vCard import · every m
 **Files**: JMAP file storage (Stalwart) with list / grid views, favorites, cut / copy / paste, drag-and-drop upload
 
 **Notes**: plain Markdown files kept in your file storage, editable offline and synced across devices, with daily notes
-marked on the calendar and attachment previews · read them on your phone with the [web reader](web-phone-note/README.md)
-(hosted at https://mail-notes.czl.net, or deploy your own)
+marked on the calendar and attachment previews
 
 **AI and MCP**: translation (subject and body, in place, cached), summaries, polish and translate drafts, reply with intent ·
 an MCP server with tools for mail, drafts, threads, labels, calendar, tasks, contacts, files and notes · AI and MCP settings
@@ -165,10 +163,6 @@ Download the latest release from [Releases](https://github.com/woodchen-ink/czlm
 
   <img src="screenshots/android-qr.png" width="160" alt="QR code: download CZL Mail for Android">
 - iPhone: [App Store](https://apps.apple.com/us/app/czl-mail/id6834485924) (iOS 16+, paid one-time purchase).
-- Phone (read notes only): open **https://mail-notes.czl.net** and sign in with your server, email and an app password;
-  add it to the home screen to use it like an app. It is only static files: your browser talks to your own mail server directly,
-  and we never receive or store your password or notes.
-  It needs a JMAP server with file storage and CORS ([details](web-phone-note/README.md#server-requirements)).
 
 What changed in each version: [release notes](https://github.com/woodchen-ink/czlmail/releases).
 
