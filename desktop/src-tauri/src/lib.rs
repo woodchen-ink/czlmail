@@ -6,6 +6,7 @@
 //! - `instance`: 启动参数、单实例、系统转来的链接与文件
 //! - `scheme`: 界面与本地路径所在的自定义协议
 //! - `drop`: 系统拖入的文件
+//! - `notification`: macOS 系统通知 (UNUserNotificationCenter)
 //! - `watchdog`: 主页面看门狗
 //! - `host`: 壳的共享状态与提供给内核的宿主能力
 
@@ -14,6 +15,8 @@ mod drop;
 mod host;
 mod instance;
 mod logging;
+#[cfg(any(target_os = "macos", test))]
+mod notification;
 mod scheme;
 mod tray;
 mod watchdog;
@@ -131,6 +134,9 @@ fn setup(
         Arc::new(bridge::WebviewEvents::new(handle.clone())),
     ));
     handle.manage(Arc::clone(&core));
+    // 内核发出第一条通知 (恢复会话后的新邮件) 之前登记好 macOS 的发送实现。
+    #[cfg(target_os = "macos")]
+    notification::register();
     let hooks: Arc<dyn ShellHooks> = core.clone();
     let local: Arc<dyn LocalHttp> = core.clone();
 

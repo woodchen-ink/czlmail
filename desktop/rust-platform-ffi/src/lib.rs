@@ -8,6 +8,7 @@
 //! - Windows 主窗口的位置记忆与抢前台: [`window`]
 //! - WebView2 的进程失败事件 (渲染进程退出后重载主页面): [`webview`]
 //! - macOS LaunchServices (默认邮件 / 日历应用): [`launch_services`]
+//! - macOS 系统通知 (UNUserNotificationCenter, 点开能回到本应用): [`user_notifications`]
 //! - 系统证书存储里带私钥的证书 (Windows 个人证书存储 + CNG, macOS 钥匙串身份), S/MIME 签名用: [`cert_store`]
 
 #[cfg(windows)]
@@ -29,6 +30,10 @@ pub mod webview;
 #[cfg(target_os = "macos")]
 #[allow(unsafe_code)]
 pub mod launch_services;
+
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+pub mod user_notifications;
 
 #[cfg(any(windows, target_os = "macos"))]
 #[allow(unsafe_code)]
