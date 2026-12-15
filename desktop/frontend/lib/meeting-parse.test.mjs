@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 // The user of these tests lives in Prague; the parser reads times without a zone in the local one.
 process.env.TZ = "Europe/Prague";
 
-const { findEvent, findEventInIcs } = await import("./meeting-parse.ts");
+const { findEvent, findEventInIcs, withoutQuotedHtml } = await import("./meeting-parse.ts");
 
 const sent = new Date(2026, 11, 7, 15, 0); // Monday 7.12.2026 15:00
 const pad = (n) => String(n).padStart(2, "0");
@@ -186,4 +186,105 @@ test("English: version numbers and decimals are not times", () => {
   const e = find("Release meeting", "We will meet on Wednesday to discuss version 2.10 and 3.5 hours of work.");
   assert.ok(!e || e.allDay || e.start.getHours() !== 2);
   assert.equal(local(find("Call", "Call on Wednesday at 9.30 please.").start), "2026-12-09 09:30");
+});
+
+// ---- 引用的往来 -----------------------------------------------------------------------------
+
+const replySent = new Date(2026, 11, 14, 18, 45); // Monday 14.12.2026 18:45
+const reply = (subject, text) => findEvent({ subject, text, sentAt: replySent, sender: "Tom" });
+// The reader turns the HTML into text with DOMParser; for the tests block tags become line breaks.
+const htmlText = (html) =>
+  withoutQuotedHtml(html)
+    .replace(/<br\s*\/?>|<\/(?:p|div|blockquote|tr|li)>/gi, "\n")
+    .replace(/<[^>]+>/g, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+const ownReply =
+  "Hi,\n\nThe shipping cost is 25 USD per box, delivery takes 5 to 7 working days. Customs duty is paid by the receiver.\n\nBest regards\nTom\nSales department";
+
+test("A reply's quoted attribution line is not a meeting (seen: 「周一 18:35」 became next Monday)", () => {
+  // As DOMParser turns the HTML into text: the attribution line and the quote have no 「>」.
+  const text = `${ownReply}\n\n在 2026/12/14周一 18:35，someone@example.com 写道：\n\nCould you tell me the shipping cost to Prague?\n`;
+  assert.equal(reply("Re: Shipping cost to Prague", text), null);
+  const html =
+    `<div>Hi,</div><div><br></div><div>The shipping cost is 25 USD per box, delivery takes 5 to 7 working days.</div><div>Tom</div>` +
+    `<div class="czl-quote"><div>在 2026/12/14周一 18:35，someone@example.com 写道：</div><blockquote>Could you tell me the shipping cost?</blockquote></div>`;
+  assert.equal(htmlText(html).includes("18:35"), false);
+  assert.equal(reply("Re: Shipping cost to Prague", htmlText(html)), null);
+});
+
+test("Attribution lines in every language end what the sender wrote", () => {
+  for (const line of [
+    "在 2026/12/14周一 18:35，someone@example.com 写道：",
+    "someone <someone@example.com> 于2026年12月14日周一 18:35写道：",
+    "On Mon, Dec 14, 2026 at 6:35 PM Someone <someone@example.com> wrote:",
+    "On Mon, Dec 14, 2026 at 6:35 PM Someone <\nsomeone@example.com> wrote:",
+    "Am Mo., 14. Dez. 2026 um 18:35 Uhr schrieb Someone <someone@example.com>:",
+    "Dne 14. 12. 2026 v 18:35 Someone napsal(a):",
+    "14.12.2026, 18:35, Someone пишет:",
+  ]) {
+    // The quoted message proposes a meeting; it is old news in the reply.
+    const text = `${ownReply}\n\n${line}\n\nCan we have a call tomorrow at 10:00? Meeting on 16.12. v 15:00, Besprechung am Mittwoch um 15 Uhr.\n`;
+    assert.equal(reply("Re: Shipping", text), null, line);
+  }
+});
+
+test("Outlook headers, forward headers and 「>」 lines start the quote", () => {
+  for (const quote of [
+    "From: Someone <someone@example.com>\nSent: Monday, December 14, 2026 6:35 PM\nTo: Tom\nSubject: Shipping\n\nLet's have a call on December 16 at 10:00.",
+    "发件人: someone@example.com\n发送时间: 2026年12月14日 18:35\n收件人: Tom\n主题: 运费\n\n12月16日下午3点开会讨论。",
+    "---------- Forwarded message ---------\nFrom: Someone <someone@example.com>\nDate: Mon, Dec 14, 2026 at 6:35 PM\n\nMeeting on December 16 at 10:00.",
+    "------------------ 原始邮件 ------------------\n12月16日下午3点开会讨论。",
+    "> Let's have a call on December 16 at 10:00.\n> Someone",
+  ]) {
+    assert.equal(reply("Re: Shipping", `${ownReply}\n\n${quote}`), null, quote);
+  }
+  // A forward with nothing written above it: only the subject can suggest something.
+  assert.equal(reply("Fwd: Shipping", "---------- Forwarded message ---------\nMeeting on December 16 at 10:00."), null);
+  // 「From: 9:00 / To: 10:00」 in what the sender wrote is not a header block.
+  const e = reply("Workshop", "Workshop on December 16\nFrom: 9:00\nTo: 10:00\nRoom 4");
+  assert.equal(local(e.start), "2026-12-16 09:00");
+});
+
+test("Quote containers of other mail programs are dropped from the HTML", () => {
+  const quoted = "Let's have a call on December 16 at 10:00.";
+  for (const html of [
+    // Gmail
+    `<div dir="ltr">${ownReply}</div><br><div class="gmail_quote"><div dir="ltr" class="gmail_attr">On Mon, Dec 14, 2026 at 6:35 PM Someone &lt;someone@example.com&gt; wrote:<br></div><blockquote class="gmail_quote" style="margin:0 0 0 .8ex"><div>${quoted}</div></blockquote></div>`,
+    // Outlook: everything after the reply header is the old message
+    `<div>${ownReply}</div><div id="appendonsend"></div><hr style="display:inline-block;width:98%"><div id="divRplyFwdMsg" dir="ltr"><b>From:</b> Someone<br><b>Sent:</b> Monday<br></div><div>${quoted}</div>`,
+    `<div>${ownReply}</div><hr><div id="divRplyFwdMsg"><b>From:</b> Someone</div><div>${quoted}</div>`,
+    // Apple Mail: the attribution line sits outside the blockquote
+    `<div>${ownReply}</div><div><br><blockquote type="cite"><div>On 14. 12. 2026, at 18:35, Someone wrote:</div><div>${quoted}</div><blockquote type="cite">older</blockquote></blockquote></div>`,
+    // Thunderbird
+    `<p>${ownReply}</p><div class="moz-cite-prefix">On 14.12.26 18:35, Someone wrote:<br></div><blockquote type="cite" cite="mid:x@example.com">${quoted}</blockquote>`,
+  ]) {
+    const text = htmlText(html);
+    assert.equal(text.includes("December 16"), false, html);
+    assert.ok(text.includes("Customs duty"), html);
+    assert.equal(reply("Re: Shipping", text), null, html);
+  }
+  // Nested quotes are counted, so what follows the outer one is kept (an inline reply).
+  const inline = htmlText(
+    `<blockquote>Can you come? <blockquote>Older: call on December 15 at 9:00</blockquote> Thanks</blockquote><div>Yes, the meeting on December 17 at 14:00 works for me.</div>`,
+  );
+  assert.equal(inline, "Yes, the meeting on December 17 at 14:00 works for me.");
+});
+
+test("What the reply itself says about a meeting still counts, not the time in the quote", () => {
+  const text =
+    "Hi,\n\nThanks. Let's have a call on Wednesday at 10:00 to go through the rates.\n\nTom\n\n" +
+    "在 2026/12/14周一 18:35，someone@example.com 写道：\n\nCan we meet on December 18 at 16:00?\n";
+  const e = reply("Re: Shipping", text);
+  assert.ok(e);
+  assert.equal(local(e.start), "2026-12-16 10:00");
+});
+
+test("A weekday or 「tomorrow」 with a time is no meeting without a meeting word", () => {
+  assert.equal(reply("Shipping", "The truck leaves tomorrow at 10:00 from the warehouse."), null);
+  assert.equal(reply("运费", "周一 18:35 已经发出。"), null);
+  // A weekday right after a date only names that day, it is not the next such weekday.
+  const e = reply("会议", "2026/12/17周四 15:00 开会");
+  assert.equal(local(e.start), "2026-12-17 15:00");
+  assert.equal(local(reply("会议", "12月21日（周一）下午3点开会").start), "2026-12-21 15:00");
 });

@@ -24,7 +24,7 @@ import { useAccounts } from "@/lib/account-features";
 import { requestCalendarOpen } from "@/lib/app-bus";
 import { hm, toDateInput, toLocalDateTime, toRFC3339 } from "@/lib/date";
 import { htmlToText } from "@/lib/html";
-import { findEvent, findEventInIcs, type FoundEvent } from "@/lib/meeting-parse";
+import { findEvent, findEventInIcs, withoutQuotedHtml, type FoundEvent } from "@/lib/meeting-parse";
 import { hasInvite, inviteAttachment, loadInvite } from "@/components/email-banners";
 import { main } from "@/wailsjs/go/models";
 
@@ -107,12 +107,23 @@ function senderOf(email: EmailDetail, ownAddresses: Set<string>): string {
   return from.name || from.email || "";
 }
 
+/**
+ * 识别用的正文：HTML 里有引用容器时用去掉引用后的 HTML 转成的文字（纯文本版里引用不一定带 `>`，
+ * 也没有容器可认）；没有引用的邮件照旧优先纯文本版，表格式的邀请转文字会把单元格粘在一起。
+ */
+function ownBodyText(email: EmailDetail): string {
+  const html = email.bodyHtml ?? "";
+  const own = html ? withoutQuotedHtml(html) : "";
+  if (own !== html) return htmlToText(own);
+  return email.bodyText || htmlToText(html);
+}
+
 /** 邮件正文提到的日程（草稿除外）。 */
 function eventIn(email: EmailDetail, ownAddresses: Set<string>): FoundEvent | null {
   if (!email.bodyFetched || email.isDraft) return null;
   return findEvent({
     subject: email.subject ?? "",
-    text: email.bodyText || htmlToText(email.bodyHtml ?? ""),
+    text: ownBodyText(email),
     sentAt: new Date(email.receivedAt),
     sender: senderOf(email, ownAddresses),
   });

@@ -85,7 +85,7 @@ const RELATIVE_RE = alt(Object.keys(RELATIVE_DAYS));
 
 /** 出现在日期附近、说明这是会议的词。 */
 const MEETING_WORDS = new RegExp(
-  `(?<![${L}])(?:schůz|sejdem|sejít|sejdu|setkán|porad|jednán|hovor|telefonát|videohovor|webinář|konferenc|pozvánk|rezervac|termín|návštěv|prohlídk|oběd|večeř|snídan|kafe|kávu|školení|workshop|meeting|meet\\b|call|appointment|reservation|booking|invitation|invite|webinar|conference|interview|lunch|dinner|breakfast|coffee|visit|training|besprechung|treffen|termin|einladung|sitzung|teams|zoom|webex)|会议|开会|例会|见面|会面|面谈|面试|约见|拜访|电话|通话|视频|聚餐|午饭|晚饭|培训|讲座|研讨`,
+  `(?<![${L}])(?:schůz|sejdem|sejít|sejdu|setkán|porad|jednán|hovor|telefonát|videohovor|webinář|konferenc|pozvánk|rezervac|termín|návštěv|prohlídk|oběd|večeř|snídan|kafe|kávu|školení|workshop|meeting|meet\\b|call|appointment|reservation|booking|invitation|invite|webinar|conference|interview|lunch|dinner|breakfast|coffee|visit|training|besprechung|treffen|termin(?!al|at)|einladung|sitzung|teams|zoom|webex)|会议|开会|例会|见面|会面|面谈|面试|约见|拜访|电话|通话|视频|聚餐|午饭|晚饭|培训|讲座|研讨`,
   "iu",
 );
 
@@ -104,6 +104,8 @@ interface DateHit {
   y: number;
   m: number;
   d: number;
+  /** 由星期几、「明天」这类词按发信日推出来的日期。 */
+  inferred?: boolean;
 }
 
 /** 捷克语、德语里 9/12 是 12 月 9 日，英语里是 9 月 12 日。 */
@@ -140,6 +142,10 @@ function findDates(text: string, sent: Date): DateHit[] {
   const dotted = /(?<![\d.])(\d{1,2})\.\s?(\d{1,2})\.(?:\s?(\d{4}|\d{2})(?![\d:.]))?/g;
   while ((r = dotted.exec(text))) add(r.index, r[0].length, fullYear(r[3]), +r[2], +r[1]);
 
+  // 2026/12/14（中文、日文的写法）
+  const ymd = /(?<![\d/])(\d{4})\/(\d{1,2})\/(\d{1,2})(?![\d/])/g;
+  while ((r = ymd.exec(text))) add(r.index, r[0].length, +r[1], +r[2], +r[3]);
+
   // 12/9/2026
   const slashed = /(?<![\d/])(\d{1,2})\/(\d{1,2})\/(\d{4}|\d{2})(?![\d/])/g;
   while ((r = slashed.exec(text))) {
@@ -171,19 +177,24 @@ function findDates(text: string, sent: Date): DateHit[] {
   const chineseRelative = /今天|明天|后天|今日|明日/g;
   while ((r = chineseRelative.exec(text))) {
     const day = addDays(sent, { 今天: 0, 今日: 0, 明天: 1, 明日: 1, 后天: 2 }[r[0]] ?? 0);
-    hits.push({ index: r.index, length: r[0].length, y: day.getFullYear(), m: day.getMonth() + 1, d: day.getDate() });
+    hits.push({ index: r.index, length: r[0].length, y: day.getFullYear(), m: day.getMonth() + 1, d: day.getDate(), inferred: true });
   }
+
+  // 紧跟在日期后的星期几只是注明（「2026/12/14周一」「12月9日（周三）」「December 9 (Wednesday)」），不另算一天。
+  const explicit = hits.filter((h) => !h.inferred);
+  const annotates = (index: number) =>
+    explicit.some((h) => h.index + h.length <= index && /^[\s,，(（]{0,3}$/.test(text.slice(h.index + h.length, index)));
 
   // (下)周三, 星期三, 礼拜天
   const chineseWeekday = /(下|这|本)?\s*(?:周|星期|礼拜)([一二三四五六日天])/g;
   while ((r = chineseWeekday.exec(text))) {
     const end = r.index + r[0].length;
-    if (hits.some((h) => h.index >= end && h.index - end <= 4)) continue;
+    if (hits.some((h) => h.index >= end && h.index - end <= 4) || annotates(r.index)) continue;
     const target = "日一二三四五六".indexOf(r[2] === "天" ? "日" : r[2]);
     let ahead = (target - sent.getDay() + 7) % 7 || 7;
     if (r[1] === "下" && ahead + ((sent.getDay() + 6) % 7) < 7) ahead += 7;
     const day = addDays(sent, ahead);
-    hits.push({ index: r.index, length: r[0].length, y: day.getFullYear(), m: day.getMonth() + 1, d: day.getDate() });
+    hits.push({ index: r.index, length: r[0].length, y: day.getFullYear(), m: day.getMonth() + 1, d: day.getDate(), inferred: true });
   }
 
   // zítra、tomorrow、morgen（「heute Morgen」是今天早上）
@@ -192,7 +203,7 @@ function findDates(text: string, sent: Date): DateHit[] {
     const word = r[1].toLowerCase();
     if (word === "morgen" && /heute\s*$/i.test(text.slice(Math.max(0, r.index - 8), r.index))) continue;
     const day = addDays(sent, RELATIVE_DAYS[word]);
-    hits.push({ index: r.index, length: r[0].length, y: day.getFullYear(), m: day.getMonth() + 1, d: day.getDate() });
+    hits.push({ index: r.index, length: r[0].length, y: day.getFullYear(), m: day.getMonth() + 1, d: day.getDate(), inferred: true });
   }
 
   // (příští) středu、(next) Wednesday、(nächsten) Mittwoch，后面紧跟日期时不算
@@ -202,7 +213,7 @@ function findDates(text: string, sent: Date): DateHit[] {
   );
   while ((r = weekdays.exec(text))) {
     const end = r.index + r[0].length;
-    if (hits.some((h) => h.index >= end && h.index - end <= 4)) continue; // "Wednesday, December 9"
+    if (hits.some((h) => h.index >= end && h.index - end <= 4) || annotates(r.index)) continue; // "Wednesday, December 9"
     const target = WEEKDAY_NAMES[r[2].toLowerCase()];
     let ahead = (target - sent.getDay() + 7) % 7 || 7;
     if (r[1]) {
@@ -211,7 +222,7 @@ function findDates(text: string, sent: Date): DateHit[] {
       if (sameWeek) ahead += 7;
     }
     const day = addDays(sent, ahead);
-    hits.push({ index: r.index, length: r[0].length, y: day.getFullYear(), m: day.getMonth() + 1, d: day.getDate() });
+    hits.push({ index: r.index, length: r[0].length, y: day.getFullYear(), m: day.getMonth() + 1, d: day.getDate(), inferred: true });
   }
 
   // 两个写法命中同一段时保留较长的。
@@ -450,12 +461,70 @@ const PEOPLE_LINE =
 
 // ---- 组合 --------------------------------------------------------------------------------
 
-/** 截掉引用的往来，回复下面的旧日期不再提供。 */
+/**
+ * 引用开始的地方：`>` 引用行、原始邮件 / 转发分隔线、Outlook 式的「From: / Sent:」头块、
+ * 各语言的归属行（「On … wrote:」「在 … 写道：」「Dne … napsal(a):」…）。
+ * 归属行按行尾认，被折成两行时（Gmail 纯文本）从「On / Am / 在 …」那一行算起。
+ */
+const QUOTE_START = new RegExp(
+  [
+    String.raw`^[ \t]*>`,
+    String.raw`^[ \t]*[-_=* \t]{2,}(?:original message|forwarded message|původní zpráva|přeposlaná zpráva|ursprüngliche nachricht|weitergeleitete nachricht|исходное сообщение|пересылаемое сообщение|пересланное сообщение|原始邮件|转发邮件|转发的邮件)[-_=* \t]*$`,
+    String.raw`^[ \t]*(?:begin forwarded message|anfang der weitergeleiteten nachricht|začátek přeposlané zprávy)[ \t]*:`,
+    String.raw`^[ \t]*_{5,}[ \t]*$`,
+    // 第二行起只认 Sent / Date / Subject 这类头：「From: 9:00 / To: 10:00」可能是正文里的时间。
+    String.raw`^[ \t]*\*?(?:from|od|von|от|发件人|寄件者)\*?[ \t]*[:：][^\n]*\n(?:[^\n]*\n){0,2}[ \t]*\*?(?:sent|date|subject|odesláno|datum|předmět|gesendet|betreff|отправлено|дата|тема|发送时间|日期|主题)\*?[ \t]*[:：]`,
+    String.raw`^(?:[ \t]*(?:(?:on|am|dne|le|el|il|в)[ \t]|在)[^\n]*\n)?[^\n]*(?:wrote|schrieb[^\n]{0,150}?|napsal(?:\(a\)|a)?|пишет|написал(?:\(а\)|а)?|a écrit|escribió|ha scritto|写道)[ \t]*[:：][ \t]*$`,
+  ].join("|"),
+  "imu",
+);
+
+/**
+ * 截掉引用的往来：回复下面的旧日期不是新安排（引用里「在 2026/12/14周一 18:35 … 写道」曾被当成下周一的日程）。
+ * 整封都是引用（只转发、没写字）时不留任何正文。
+ */
 function ownText(text: string): string {
-  const cut = text.search(
-    /^(?:>|-{2,}\s*(?:original message|původní zpráva|ursprüngliche nachricht|原始邮件)|_{5,}\s*$|(?:from|od|von|发件人)[:：]\s*.+\n(?:sent|odesláno|datum|gesendet|date|发送时间|日期)[:：]|on .{6,80} wrote:|dne .{6,80} napsal|am .{6,80} schrieb)/im,
-  );
-  return cut > 0 ? text.slice(0, cut) : text;
+  const cut = text.search(QUOTE_START);
+  return cut >= 0 ? text.slice(0, cut) : text;
+}
+
+/** 引用容器：本应用的 div.czl-quote、Gmail、Thunderbird、Yahoo 与所有 blockquote（含 Apple Mail 的 type=cite）。 */
+const QUOTE_ELEMENT =
+  /<(blockquote)\b[^>]*>|<(div)\b[^>]*\bclass\s*=\s*["']?[^"'>]*\b(?:czl-quote|gmail_quote|moz-cite-prefix|yahoo_quoted)\b[^>]*>/gi;
+/** Outlook 的回复 / 转发头：它之后全是原邮件。 */
+const QUOTE_TAIL = /<[a-z]+\b[^>]*\bid\s*=\s*["']?(?:appendonsend|divRplyFwdMsg)\b[^>]*>/i;
+
+/**
+ * 去掉 HTML 正文里的引用：引用容器整个删掉（穿插回复时引用之间的新内容保留），
+ * Outlook 的回复头之后整段截掉。按标签名计层数找配对的结束标签，不需要 DOM。
+ */
+export function withoutQuotedHtml(html: string): string {
+  let s = html;
+  const tail = s.search(QUOTE_TAIL);
+  if (tail >= 0) s = s.slice(0, tail);
+  let out = "";
+  let from = 0;
+  QUOTE_ELEMENT.lastIndex = 0;
+  let r: RegExpExecArray | null;
+  while ((r = QUOTE_ELEMENT.exec(s))) {
+    const tag = (r[1] || r[2]).toLowerCase();
+    const tags = new RegExp(`<(/?)${tag}\\b[^>]*>`, "gi");
+    tags.lastIndex = r.index + r[0].length;
+    let depth = 1;
+    let end = s.length;
+    let t: RegExpExecArray | null;
+    while ((t = tags.exec(s))) {
+      depth += t[1] ? -1 : 1;
+      if (depth === 0) {
+        end = t.index + t[0].length;
+        break;
+      }
+    }
+    out += s.slice(from, r.index);
+    from = end;
+    QUOTE_ELEMENT.lastIndex = end;
+  }
+  return out + s.slice(from);
 }
 
 function addDays(d: Date, n: number): Date {
@@ -482,7 +551,7 @@ function titleFrom(subject: string, cutAt: number): string {
 /** 邮件里最像日程的一个，没有为 null。 */
 export function findEvent({ subject, text, sentAt, sender }: MessageInput): FoundEvent | null {
   const head = (subject || "").replace(/\s+/g, " ").trim();
-  const body = ownText(text || "")
+  const body = ownText((text || "").replace(/\r\n?/g, "\n"))
     .replace(/[   ]/g, " ")
     .slice(0, 15000);
   const all = `${head}\n\n${body}`;
@@ -513,9 +582,12 @@ export function findEvent({ subject, text, sentAt, sender }: MessageInput): Foun
       }
     }
     const around = all.slice(Math.max(0, date.index - 150), dateEnd + 150);
+    const meeting = MEETING_WORDS.test(around);
+    // 「周一 18:35」「tomorrow 10:00」只说明哪天，不说明是约定：没有会议用词也不在主题里时不算。
+    if (date.inferred && !meeting && date.index >= subjectEnd) continue;
     let score = 0;
     if (time) score += 3;
-    if (MEETING_WORDS.test(around)) score += 2;
+    if (meeting) score += 2;
     if (date.index < subjectEnd) score += 2;
     if (NOT_EVENT_WORDS.test(all.slice(Math.max(0, date.index - 40), date.index))) score -= 5;
     // 早于发信时间的日期是往事，不是安排。
