@@ -372,7 +372,11 @@ mod tests {
             integration,
             dirs: dirs.clone(),
         };
-        let errs = targets.purge(&notify);
+        let mut errs = targets.purge(&notify);
+        if !keyring {
+            // 没有系统密钥库的会话 (CI 的 Linux): 删凭据必然失败, 其余步骤照样要做完。
+            errs.retain(|e| !format!("{e:?}").starts_with("Keychain("));
+        }
         assert!(errs.is_empty(), "{errs:?}");
         assert_eq!(notify.0.borrow().len(), 1);
         if keyring {
