@@ -40,13 +40,13 @@ core="${CZL_CORE:-$here/../czlmail}/desktop"
 version="$(git -C "$core" describe --tags --match 'v*' --abbrev=0 2>/dev/null || echo dev)"
 export IPHONEOS_DEPLOYMENT_TARGET=16.0
 for t in aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios; do
-  (cd "$core" && CZLMAIL_VERSION="$version" cargo build -p czlmail-mobile --lib --release --target "$t")
+  (cd "$core" && CZLMAIL_VERSION="$version" cargo build -p czlmail-mobile --lib --profile release-mobile --target "$t")
 done
 lib=libczlcore.a
 mkdir -p "$work/device" "$work/sim"
-cp "$core/target/aarch64-apple-ios/release/$lib" "$work/device/libczl.a"
-lipo -create "$core/target/aarch64-apple-ios-sim/release/$lib" \
-             "$core/target/x86_64-apple-ios/release/$lib" -output "$work/sim/libczl.a"
+cp "$core/target/aarch64-apple-ios/release-mobile/$lib" "$work/device/libczl.a"
+lipo -create "$core/target/aarch64-apple-ios-sim/release-mobile/$lib" \
+             "$core/target/x86_64-apple-ios/release-mobile/$lib" -output "$work/sim/libczl.a"
 for d in device sim; do
   mkdir -p "$work/$d/include"
   cp "$core/rust-mobile/include/czlmail.h" "$work/$d/include/"
@@ -61,6 +61,7 @@ xcodebuild -create-xcframework \
 只想确认能编过时: `cargo check -p czlmail-mobile --target aarch64-apple-ios`。
 
 注意:
+- `release-mobile` 是 `desktop/Cargo.toml` 里偏体积的配置 (opt-level s + 完整 LTO, panic 仍是 unwind: FFI 入口靠 `catch_unwind`), Android 的 `build-core.sh` 用同一个。
 - `cargo` 出的 `libczlcore.a` 带全部依赖 (含 SQLite、aws-lc), 每个切片几十 MB, 链进 App 后由链接器裁掉没用的部分。
 - 远程 (SSH) 编译不碰钥匙串与签名, 只出静态库; 签名、装机仍按 `czlmail-mobile/CLAUDE.md` 交给登录会话。
 - Mac 磁盘紧张时编完删掉 `desktop/target/*-apple-ios*`。
