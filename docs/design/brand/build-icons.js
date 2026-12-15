@@ -66,7 +66,8 @@ const write = (file, data) => {
 }
 const tmp = (name, s) => write(path.join(TMP, name), png(s))
 
-// 桌面端: 透明底完整标志, Tauri 打包时由 appicon.png 生成 macOS icns (tauri.conf.json 的 bundle.icon)
+// 桌面端: 透明底完整标志。macOS 的 desktop/build/darwin/icon.icns 由 appicon.png 在 Mac 上用 sips + iconutil 生成
+// (Tauri 不认单张 1024px 的 PNG), 改了 appicon.png 要重新生成一次。
 write(path.join(DESK, 'build/appicon.png'), png(markIcon(1024)))
 // Windows icon.ico (安装包与程序图标): 16 / 20 小尺寸符号, 24 起透明底完整标志
 for (const s of [16, 20]) tmp(`app-${s}.png`, glyphIcon(s))

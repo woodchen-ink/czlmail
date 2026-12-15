@@ -36,7 +36,7 @@
     "copyright": "Copyright © 2026 CZL",
     "category": "Productivity",
     "shortDescription": "JMAP desktop mail client",
-    "icon": ["../build/appicon.png", "../build/windows/icon.ico"],
+    "icon": ["../build/appicon.png", "../build/darwin/icon.icns", "../build/windows/icon.ico"],
     "windows": {
       "webviewInstallMode": {
         "type": "embedBootstrapper",
