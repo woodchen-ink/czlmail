@@ -2284,7 +2284,7 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
                     </button>
                   ) : (
                     searchHint && (
-                      <kbd className="text-muted-foreground border-border pointer-events-none rounded border px-1 font-mono text-[10px] leading-4">
+                      <kbd className="text-muted-foreground border-border pointer-events-none rounded pointer-coarse:hidden border px-1 font-mono text-[10px] leading-4">
                         {searchHint}
                       </kbd>
                     )
