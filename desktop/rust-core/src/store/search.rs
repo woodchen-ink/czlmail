@@ -5,7 +5,7 @@ use rusqlite::{params, params_from_iter, types::Value};
 use super::{
     Store, StoreError, StoreResult,
     query::{EmailSummary, list_columns, paged_list_sql, query_summaries},
-    sql_util::{count, escape_like, placeholders, text},
+    sql_util::{count, fold_like, folded_like, placeholders, text},
     unified::{EmailFilter, MailboxRef, filter_conds, filter_where},
 };
 
@@ -23,10 +23,6 @@ pub struct SearchText {
 
 fn too_short_for_fts(q: &str) -> bool {
     q.chars().count() < MIN_SEARCH_LENGTH
-}
-
-fn like_pattern(q: &str) -> String {
-    format!("%{}%", escape_like(q))
 }
 
 impl Store {
@@ -73,15 +69,24 @@ impl Store {
         query: &str,
         limit: usize,
     ) -> StoreResult<Vec<EmailSummary>> {
-        let pattern = like_pattern(query);
         let sql = paged_list_sql(
-            r"FROM emails e
-             WHERE e.account_id = ?1
-               AND (e.subject LIKE ?2 ESCAPE '\' OR e.from_json LIKE ?2 ESCAPE '\')",
+            &format!(
+                "FROM emails e
+             WHERE e.account_id = ?
+               AND ({} OR {})",
+                folded_like("e.subject"),
+                folded_like("e.from_json")
+            ),
             false,
-            "LIMIT ?3",
+            "LIMIT ?",
         );
-        self.read(|db| query_summaries(db, &sql, params![account_id, pattern, count(limit)]))
+        let args = [
+            text(account_id),
+            fold_like(query),
+            fold_like(query),
+            count(limit),
+        ];
+        self.read(|db| query_summaries(db, &sql, params_from_iter(args)))
     }
 
     /// 在本地缓存里搜索满足 q 与全部 filters 的邮件, 按收件时间倒序。
@@ -106,10 +111,13 @@ impl Store {
         let query = q.text.trim();
         if !query.is_empty() {
             if too_short_for_fts(query) {
-                wheres
-                    .push(r"(e.subject LIKE ? ESCAPE '\' OR e.from_json LIKE ? ESCAPE '\')".into());
-                args.push(text(&like_pattern(query)));
-                args.push(text(&like_pattern(query)));
+                wheres.push(format!(
+                    "({} OR {})",
+                    folded_like("e.subject"),
+                    folded_like("e.from_json")
+                ));
+                args.push(fold_like(query));
+                args.push(fold_like(query));
             } else {
                 matches.push(fts_quote(query));
             }
@@ -117,10 +125,13 @@ impl Store {
         let body = q.body.trim();
         if !body.is_empty() {
             if too_short_for_fts(body) {
-                wheres
-                    .push(r"(e.preview LIKE ? ESCAPE '\' OR e.body_text LIKE ? ESCAPE '\')".into());
-                args.push(text(&like_pattern(body)));
-                args.push(text(&like_pattern(body)));
+                wheres.push(format!(
+                    "({} OR {})",
+                    folded_like("e.preview"),
+                    folded_like("COALESCE(e.body_text, '')")
+                ));
+                args.push(fold_like(body));
+                args.push(fold_like(body));
             } else {
                 matches.push(format!("{{preview body_text}} : {}", fts_quote(body)));
             }
@@ -436,5 +447,62 @@ mod tests {
                 .map_err(crate::store::StoreError::query)
         })
         .unwrap();
+    }
+    /// 不分大小写与变音符号: 「novak」找得到发件人「Nováková」, 「jicin」找得到「Jičín」。
+    #[test]
+    fn search_ignores_accents() {
+        use crate::store::email::Address;
+        let (s, _dir) = testing::open();
+        let jana = Email {
+            subject: "Smlouva Jičín".into(),
+            from: vec![Address {
+                name: "Jana Nováková".into(),
+                email: "jana@example.test".into(),
+            }],
+            ..mail("j", &["inbox"], at(2), &[])
+        };
+        let other = Email {
+            subject: "Nový rok".into(),
+            ..mail("o", &["inbox"], at(1), &[])
+        };
+        s.write(|tx| upsert_emails(tx, "c", &[jana, other]))
+            .unwrap();
+        for q in ["novak", "NOVÁKOVÁ", "jicin", "JIČÍN", "ji"] {
+            assert_eq!(ids(&s.search_emails("c", q, 20).unwrap()), ["j"], "{q}");
+            let got = s
+                .search_filtered(
+                    "c",
+                    &[],
+                    &[],
+                    &SearchText {
+                        text: q.into(),
+                        ..SearchText::default()
+                    },
+                    20,
+                )
+                .unwrap();
+            assert_eq!(ids(&got), ["j"], "filtered {q}");
+        }
+        let by = |f: EmailFilter| {
+            let got = s
+                .search_filtered("c", &[], &[f], &SearchText::default(), 20)
+                .unwrap();
+            ids(&got)
+        };
+        assert_eq!(
+            by(EmailFilter {
+                from: "novakova".into(),
+                ..EmailFilter::default()
+            }),
+            ["j"]
+        );
+        assert_eq!(
+            by(EmailFilter {
+                subject: "jicin".into(),
+                ..EmailFilter::default()
+            }),
+            ["j"]
+        );
+        assert_eq!(ids(&s.search_emails("c", "novy", 20).unwrap()), ["o"]);
     }
 }

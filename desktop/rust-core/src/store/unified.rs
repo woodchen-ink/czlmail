@@ -9,7 +9,7 @@ use serde::Serialize;
 use super::{
     Store, StoreError, StoreResult,
     query::{EmailSummary, paged_list_sql, query_summaries},
-    sql_util::{count, escape_like, int, placeholders, text},
+    sql_util::{count, fold_like, folded_like, int, placeholders, text},
 };
 
 /// 指定某个账号的一个文件夹。
@@ -113,25 +113,29 @@ pub(super) fn filter_conds(f: &EmailFilter) -> (Vec<String>, Vec<Value>) {
     if f.attachment {
         wheres.push("e.has_attachment = 1".to_owned());
     }
-    let contains = |s: &str| text(&format!("%{}%", escape_like(s)));
+    // 姓名、地址与主题不分大小写与变音符号: 「novak」找得到「Nováková」。
     let from = f.from.trim();
     if !from.is_empty() {
-        wheres.push(r"e.from_json LIKE ? ESCAPE '\'".to_owned());
-        args.push(contains(from));
+        wheres.push(folded_like("e.from_json"));
+        args.push(fold_like(from));
     }
     if f.read {
         wheres.push(has_keyword_sql("$seen"));
     }
     let to = f.to.trim();
     if !to.is_empty() {
-        wheres.push(r"(e.to_json LIKE ? ESCAPE '\' OR e.cc_json LIKE ? ESCAPE '\')".to_owned());
-        args.push(contains(to));
-        args.push(contains(to));
+        wheres.push(format!(
+            "({} OR {})",
+            folded_like("e.to_json"),
+            folded_like("e.cc_json")
+        ));
+        args.push(fold_like(to));
+        args.push(fold_like(to));
     }
     let subject = f.subject.trim();
     if !subject.is_empty() {
-        wheres.push(r"e.subject LIKE ? ESCAPE '\'".to_owned());
-        args.push(contains(subject));
+        wheres.push(folded_like("e.subject"));
+        args.push(fold_like(subject));
     }
     if let Some(after) = f.after {
         wheres.push("e.received_at >= ?".to_owned());

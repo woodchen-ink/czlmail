@@ -43,5 +43,63 @@ pub(super) fn run(db: &mut Connection) -> StoreResult<()> {
             .map_err(StoreError::migrate)?;
         tx.commit().map_err(StoreError::migrate)?;
     }
-    Ok(())
+    accent_insensitive_fts(db)
+}
+
+/// 全文索引不分变音符号, 并带上收发件人: 搜「novak」要找到「Nováková」。
+///
+/// 不占迁移编号 (新增迁移编号归上游), 每次打开时按表定义判断; 旧版程序照常使用
+/// 这张表: 触发器与列名都在库里, `{preview body_text}` 之类的列过滤不变。
+const ACCENT_FTS: &str = "
+DROP TRIGGER IF EXISTS emails_fts_insert;
+DROP TRIGGER IF EXISTS emails_fts_delete;
+DROP TRIGGER IF EXISTS emails_fts_update;
+DROP TABLE IF EXISTS emails_fts;
+CREATE VIRTUAL TABLE emails_fts USING fts5(
+    subject,
+    preview,
+    body_text,
+    from_json,
+    to_json,
+    cc_json,
+    content='emails',
+    content_rowid='rowid',
+    tokenize='trigram remove_diacritics 1'
+);
+CREATE TRIGGER emails_fts_insert AFTER INSERT ON emails BEGIN
+    INSERT INTO emails_fts(rowid, subject, preview, body_text, from_json, to_json, cc_json)
+    VALUES (new.rowid, new.subject, new.preview, COALESCE(new.body_text, ''),
+            new.from_json, new.to_json, new.cc_json);
+END;
+CREATE TRIGGER emails_fts_delete AFTER DELETE ON emails BEGIN
+    INSERT INTO emails_fts(emails_fts, rowid, subject, preview, body_text, from_json, to_json, cc_json)
+    VALUES ('delete', old.rowid, old.subject, old.preview, COALESCE(old.body_text, ''),
+            old.from_json, old.to_json, old.cc_json);
+END;
+CREATE TRIGGER emails_fts_update AFTER UPDATE ON emails BEGIN
+    INSERT INTO emails_fts(emails_fts, rowid, subject, preview, body_text, from_json, to_json, cc_json)
+    VALUES ('delete', old.rowid, old.subject, old.preview, COALESCE(old.body_text, ''),
+            old.from_json, old.to_json, old.cc_json);
+    INSERT INTO emails_fts(rowid, subject, preview, body_text, from_json, to_json, cc_json)
+    VALUES (new.rowid, new.subject, new.preview, COALESCE(new.body_text, ''),
+            new.from_json, new.to_json, new.cc_json);
+END;
+INSERT INTO emails_fts(rowid, subject, preview, body_text, from_json, to_json, cc_json)
+SELECT rowid, subject, preview, COALESCE(body_text, ''), from_json, to_json, cc_json FROM emails;
+";
+
+fn accent_insensitive_fts(db: &mut Connection) -> StoreResult<()> {
+    let sql: String = db
+        .query_row(
+            "SELECT COALESCE((SELECT sql FROM sqlite_master WHERE name = 'emails_fts'), '')",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(StoreError::migrate)?;
+    if sql.contains("remove_diacritics") && sql.contains("cc_json") {
+        return Ok(());
+    }
+    let tx = db.transaction().map_err(StoreError::migrate)?;
+    tx.execute_batch(ACCENT_FTS).map_err(StoreError::migrate)?;
+    tx.commit().map_err(StoreError::migrate)
 }

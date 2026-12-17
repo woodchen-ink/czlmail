@@ -50,6 +50,65 @@ pub(super) fn escape_like(s: &str) -> String {
     out
 }
 
+/// 带变音符号的拉丁字母与检索时折成的基本字母: 搜「novak」要能找到「Nováková」,
+/// 搜「NOVÁK」要能找到「novák」。
+#[rustfmt::skip]
+const FOLDS: &[(char, &str)] = &[
+    ('á', "a"), ('à', "a"), ('â', "a"), ('ä', "a"), ('ã', "a"), ('å', "a"), ('ą', "a"), ('ă', "a"),
+    ('č', "c"), ('ć', "c"), ('ç', "c"),
+    ('ď', "d"), ('đ', "d"),
+    ('é', "e"), ('è', "e"), ('ê', "e"), ('ë', "e"), ('ě', "e"), ('ę', "e"),
+    ('í', "i"), ('ì', "i"), ('î', "i"), ('ï', "i"),
+    ('ĺ', "l"), ('ľ', "l"), ('ł', "l"),
+    ('ň', "n"), ('ń', "n"), ('ñ', "n"),
+    ('ó', "o"), ('ò', "o"), ('ô', "o"), ('ö', "o"), ('õ', "o"), ('ő', "o"), ('ø', "o"),
+    ('ŕ', "r"), ('ř', "r"),
+    ('š', "s"), ('ś', "s"), ('ş', "s"), ('ș', "s"), ('ß', "ss"),
+    ('ť', "t"), ('ţ', "t"), ('ț', "t"),
+    ('ú', "u"), ('ù', "u"), ('û', "u"), ('ü', "u"), ('ů', "u"), ('ű', "u"),
+    ('ý', "y"), ('ÿ', "y"),
+    ('ž', "z"), ('ź', "z"), ('ż', "z"),
+];
+
+/// 转成小写并按 [`FOLDS`] 去掉变音符号, 与 [`fold_sql`] 的结果一致。
+pub(super) fn fold(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars().flat_map(char::to_lowercase) {
+        match FOLDS.iter().find(|(c, _)| *c == ch) {
+            Some((_, plain)) => out.push_str(plain),
+            None => out.push(ch),
+        }
+    }
+    out
+}
+
+/// 对 SQL 表达式做 [`fold`] 同样的折叠。SQLite 的 lower() 只认 ASCII,
+/// 所以 [`FOLDS`] 的大写字母也要逐个替换。
+pub(super) fn fold_sql(expr: &str) -> String {
+    let mut sql = format!("lower({expr})");
+    for (c, plain) in FOLDS {
+        let mut upper = c.to_uppercase();
+        let cap = match (upper.next(), upper.next()) {
+            (Some(u), None) if u != *c => Some(u),
+            _ => None,
+        };
+        for v in std::iter::once(*c).chain(cap) {
+            sql = format!("replace({sql}, '{v}', '{plain}')");
+        }
+    }
+    sql
+}
+
+/// `expr LIKE ?` 的不分大小写、不分变音符号的写法; 参数用 [`fold_like`]。
+pub(super) fn folded_like(expr: &str) -> String {
+    format!(r"{} LIKE ? ESCAPE '\'", fold_sql(expr))
+}
+
+/// [`folded_like`] 的参数: 子串匹配 s。
+pub(super) fn fold_like(s: &str) -> Value {
+    text(&format!("%{}%", escape_like(&fold(s))))
+}
+
 #[cfg(test)]
 mod tests {
     use super::escape_like;
