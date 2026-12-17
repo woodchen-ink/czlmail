@@ -6,8 +6,24 @@ use jiff::Timestamp;
 use serde_json::{Map, Value, json};
 
 use super::actions::{email_set, first_set_error};
+use super::page::email_query;
 use super::{SyncError, SyncResult, Syncer, keyword_value};
-use crate::jmap::{Call, ImportResponse, JmapError, Request};
+use crate::jmap::{
+    Call, Comparator, DataType, GetResponse, ImportResponse, JmapError, QueryResponse, Request,
+};
+
+/// 导出整个文件夹时每轮取的邮件数, 还会按 maxObjectsInGet 再收窄。
+const EXPORT_BATCH: usize = 500;
+
+/// 导出时要的一封邮件: 原文的 blob 与起文件名用的主题、收件时间。
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MessageRef {
+    pub id: String,
+    pub blob_id: String,
+    pub subject: String,
+    pub received_at: Option<Timestamp>,
+}
 
 /// 单封原始邮件读入内存的上限。
 ///
@@ -44,6 +60,67 @@ impl Syncer {
                 source,
             }),
         }
+    }
+
+    /// 文件夹在服务端的全部邮件 (按收件时间从旧到新), 供导出; 不依赖本地缓存 ——
+    /// 本地只有最近一段邮件。导出期间有邮件进出时, 以每批取到的为准。
+    pub async fn mailbox_message_refs(
+        &self,
+        account_id: &str,
+        mailbox_id: &str,
+    ) -> SyncResult<Vec<MessageRef>> {
+        let sid = self.server(account_id);
+        let batch = EXPORT_BATCH.min(self.max_objects_in_get.max(1));
+        let mut out: Vec<MessageRef> = Vec::new();
+        let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+        loop {
+            let mut req = Request::new();
+            let q = req.invoke(
+                email_query(
+                    &sid,
+                    Some(json!({"inMailbox": mailbox_id})),
+                    out.len() as u64,
+                    batch as u64,
+                    false,
+                )
+                .sort([Comparator::asc("receivedAt")]),
+            );
+            let g = req.invoke(
+                Call::get(DataType::Email, &sid)
+                    .ids_ref(q.ids())
+                    .properties(["id", "blobId", "subject", "receivedAt"]),
+            );
+            let resp = self.call(&req).await?;
+            let ids: QueryResponse = resp
+                .get(&q)
+                .map_err(|_| SyncError::Unhandled("unexpected response to Email/query"))?;
+            if ids.ids.is_empty() {
+                break;
+            }
+            let got: GetResponse<MessageRef> = resp
+                .get(&g)
+                .map_err(|_| SyncError::Unhandled("unexpected response to Email/get"))?;
+            // 按 query 的顺序排, Email/get 不保证顺序。
+            let mut by_id: std::collections::HashMap<String, MessageRef> =
+                got.list.into_iter().map(|m| (m.id.clone(), m)).collect();
+            // 一直取到服务器给不出新的为止, 不按"这一批不满"收尾: 服务器单次查询的上限可以比 batch 小
+            // (RFC 8620 允许它把 limit 收窄), 那样第一批就不满, 后面的邮件会被悄悄漏掉。
+            // 一批里一封新的都没有 (服务器不认 position) 时也停下, 免得原地打转。
+            let mut fresh = false;
+            for id in ids.ids {
+                fresh |= seen.insert(id.clone());
+                // 查询与取回之间被删掉的跳过, 但位置仍要前进。
+                out.push(by_id.remove(&id).unwrap_or(MessageRef {
+                    id,
+                    ..Default::default()
+                }));
+            }
+            if !fresh {
+                break;
+            }
+        }
+        out.retain(|m| !m.blob_id.is_empty());
+        Ok(out)
     }
 
     /// 把一封 RFC 5322 原文导入到指定邮箱。

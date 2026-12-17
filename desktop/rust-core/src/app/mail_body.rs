@@ -38,6 +38,9 @@ pub(super) const ASYNC_METHODS: &[&str] = &[
     "GetHeaderInfo",
     "ViewSource",
     "ExportEmail",
+    "ExportEmails",
+    "ExportMailbox",
+    "ExportMailboxes",
     "ImportEmails",
 ];
 
@@ -53,6 +56,9 @@ pub(super) async fn dispatch(
         "GetHeaderInfo" => get_header_info(app, args).await,
         "ViewSource" => view_source(app, args).await,
         "ExportEmail" => export_email(app, args).await,
+        "ExportEmails" => export_emails(app, args).await,
+        "ExportMailbox" => export_mailbox(app, args).await,
+        "ExportMailboxes" => export_mailboxes(app, args).await,
         "ImportEmails" => import_emails(app, args).await,
         _ => return None,
     })
@@ -175,24 +181,338 @@ async fn export_email(app: &Arc<App>, args: &Args) -> AppResult<Value> {
     reply(path.to_string_lossy())
 }
 
+/// 导出几封或整个文件夹的结果。path 为空表示用户取消了保存对话框。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ExportResult {
+    path: String,
+    exported: u64,
+    failed: u64,
+    first_error: String,
+}
+
+/// 导出时同时在下载的原文封数: 逐封下载一个大文件夹太慢, 全部并发又会把服务器打满。
+const EXPORT_PARALLEL: usize = 4;
+
+/// 要放进压缩包的一封邮件。
+struct ExportItem {
+    account: String,
+    /// 压缩包里的子文件夹, 空串放在根下 (统一视图一次导出几个账号的同类文件夹时按账号分开)。
+    dir: String,
+    /// 列表里的邮件按 id 取 (也可能是打开着的 .eml), 整个文件夹导出时已经拿到了 blob id。
+    source: ExportSource,
+    subject: String,
+    received_at: Option<jiff::Timestamp>,
+}
+
+enum ExportSource {
+    Email(String),
+    Blob(String),
+}
+
+/// 把选中的几封邮件 (「账号/id」键, 统一视图里可能跨账号) 存成一个 .zip, 每封一个 .eml;
+/// name 是建议的文件名 (不含扩展名)。导入 .zip 读的正是这种包。
+async fn export_emails(app: &Arc<App>, args: &Args) -> AppResult<Value> {
+    let (keys, name): (Vec<String>, String) = (id_list(args, 0)?, args.get(1)?);
+    let Some(path) = app.export_zip_dialog(&name).await? else {
+        return reply(ExportResult::default());
+    };
+    let mut items = Vec::with_capacity(keys.len());
+    for key in keys {
+        let (account, id) = key.split_once('/').unwrap_or(("", key.as_str()));
+        let (account, id) = (account.to_owned(), id.to_owned());
+        let (subject, received_at) = if eml::is_eml_id(&id) {
+            (
+                app.email_subject(&account, &id).await.unwrap_or_default(),
+                None,
+            )
+        } else {
+            let (acc, eid) = (account.clone(), id.clone());
+            match app
+                .blocking(move |a| Ok(a.store()?.email(&acc, &eid)?.summary))
+                .await
+            {
+                Ok(s) => (s.subject, Some(s.received_at)),
+                Err(_) => (String::new(), None),
+            }
+        };
+        items.push(ExportItem {
+            account,
+            dir: String::new(),
+            source: ExportSource::Email(id),
+            subject,
+            received_at,
+        });
+    }
+    reply(app.write_export_zip(path, items).await?)
+}
+
+/// 把文件夹在服务端的全部邮件存成一个 .zip (不只是本地缓存里的那一段); name 是文件夹的显示名。
+async fn export_mailbox(app: &Arc<App>, args: &Args) -> AppResult<Value> {
+    let (account, mailbox, name): (String, String, String) =
+        (args.get(0)?, args.get(1)?, args.get(2)?);
+    // 未登录的账号先报错, 不弹保存对话框。
+    app.mail_syncer(&account).await?;
+    if mailbox.is_empty() {
+        return Err(AppError::new(2038, "no mailbox selected"));
+    }
+    let Some(path) = app.export_zip_dialog(&name).await? else {
+        return reply(ExportResult::default());
+    };
+    let items = app.mailbox_items(&account, &mailbox, "").await?;
+    reply(app.write_export_zip(path, items).await?)
+}
+
+/// 统一视图里一类文件夹 (如各账号的收件箱) 一起存成一个 .zip: keys 是「账号/文件夹 id」,
+/// dirs 是对应的子文件夹名 (账号的显示名), name 是建议的文件名。
+async fn export_mailboxes(app: &Arc<App>, args: &Args) -> AppResult<Value> {
+    let (keys, dirs, name): (Vec<String>, Vec<String>, String) =
+        (id_list(args, 0)?, id_list(args, 1)?, args.get(2)?);
+    let boxes: Vec<(String, String, String)> = keys
+        .iter()
+        .enumerate()
+        .filter_map(|(i, key)| {
+            let (acc, mailbox) = key.split_once('/')?;
+            let dir = dirs.get(i).map(|d| safe_filename(d)).unwrap_or_default();
+            Some((acc.to_owned(), mailbox.to_owned(), dir))
+        })
+        .collect();
+    if boxes.is_empty() {
+        return Err(AppError::new(2038, "no mailbox selected"));
+    }
+    for (acc, _, _) in &boxes {
+        app.mail_syncer(acc).await?;
+    }
+    let Some(path) = app.export_zip_dialog(&name).await? else {
+        return reply(ExportResult::default());
+    };
+    let mut items = Vec::new();
+    for (acc, mailbox, dir) in &boxes {
+        items.extend(app.mailbox_items(acc, mailbox, dir).await?);
+    }
+    reply(app.write_export_zip(path, items).await?)
+}
+
+impl App {
+    /// 文件夹在服务端的全部邮件, 作为导出的条目放进压缩包的 dir 子文件夹。
+    async fn mailbox_items(
+        self: &Arc<Self>,
+        account: &str,
+        mailbox: &str,
+        dir: &str,
+    ) -> AppResult<Vec<ExportItem>> {
+        let s = self.mail_syncer(account).await?;
+        let refs = s.mailbox_message_refs(account, mailbox).await?;
+        Ok(refs
+            .into_iter()
+            .map(|m| ExportItem {
+                account: account.to_owned(),
+                dir: dir.to_owned(),
+                source: ExportSource::Blob(m.blob_id),
+                subject: m.subject,
+                received_at: m.received_at,
+            })
+            .collect())
+    }
+
+    /// 选 .zip 的保存位置; 用户取消时为 None。
+    async fn export_zip_dialog(self: &Arc<Self>, name: &str) -> AppResult<Option<PathBuf>> {
+        let host = self.desktop_host().ok_or_else(save_dialog_failed)?;
+        let dialog = FileDialog {
+            title: self.t("将邮件导出为 .zip", &[]),
+            default_filename: format!("{}.zip", safe_filename(name)),
+            filters: vec![FileFilter {
+                name: self.t("压缩包 (*.zip)", &[]),
+                pattern: "*.zip".into(),
+            }],
+        };
+        host.save_file_dialog(dialog).await.map_err(|err| {
+            tracing::warn!(error = %err, "export emails dialog");
+            save_dialog_failed()
+        })
+    }
+
+    /// 逐封下载原文写进 path 处的 .zip。下载失败的跳过并计数, 写文件失败报 2037。
+    /// 一封都没导出时不留下空的压缩包。
+    async fn write_export_zip(
+        self: &Arc<Self>,
+        path: PathBuf,
+        items: Vec<ExportItem>,
+    ) -> AppResult<ExportResult> {
+        let mut res = ExportResult {
+            path: path.to_string_lossy().into_owned(),
+            ..Default::default()
+        };
+        // 写文件放在阻塞线程上, 原文经通道一封一封交过去, 不把整个文件夹攒在内存里。
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<(String, Vec<u8>, zip::DateTime)>(2);
+        let target = path.clone();
+        let writer = tokio::task::spawn_blocking(move || -> std::io::Result<u64> {
+            let mut zip: Option<zip::ZipWriter<std::fs::File>> = None;
+            let mut n = 0;
+            while let Some((name, raw, time)) = rx.blocking_recv() {
+                let w = match zip {
+                    Some(ref mut w) => w,
+                    None => zip.insert(zip::ZipWriter::new(create_private(&target)?)),
+                };
+                w.start_file(
+                    name,
+                    zip::write::SimpleFileOptions::default().last_modified_time(time),
+                )
+                .map_err(std::io::Error::other)?;
+                std::io::Write::write_all(w, &raw)?;
+                n += 1;
+            }
+            if let Some(w) = zip {
+                w.finish().map_err(std::io::Error::other)?;
+            }
+            Ok(n)
+        });
+
+        let mut names = ZipNames::default();
+        let mut pending = std::collections::VecDeque::new();
+        let mut items = items.into_iter();
+        loop {
+            while pending.len() < EXPORT_PARALLEL
+                && let Some(item) = items.next()
+            {
+                let app = Arc::clone(self);
+                let ExportItem {
+                    account,
+                    dir,
+                    source,
+                    subject,
+                    received_at,
+                } = item;
+                let job = tokio::spawn(async move {
+                    match source {
+                        ExportSource::Email(id) => app.raw_message(&account, &id).await,
+                        ExportSource::Blob(blob) => {
+                            let s = app.mail_syncer(&account).await?;
+                            Ok(s.raw_message(&account, &blob).await?)
+                        }
+                    }
+                });
+                pending.push_back((job, dir, subject, received_at));
+            }
+            let Some((job, dir, subject, received_at)) = pending.pop_front() else {
+                break;
+            };
+            let raw = match job.await {
+                Ok(Ok(raw)) => raw,
+                Ok(Err(err)) => {
+                    res.fail(&err);
+                    continue;
+                }
+                Err(_) => {
+                    res.fail(&AppError::new(2037, "export task failed"));
+                    continue;
+                }
+            };
+            let name = names.next(&dir, &subject, received_at);
+            if tx.send((name, raw, zip_time(received_at))).await.is_err() {
+                // 写文件的线程已经出错退出, 错误在下面取。
+                break;
+            }
+        }
+        drop(tx);
+        match writer.await {
+            Ok(Ok(n)) => res.exported = n,
+            Ok(Err(err)) => {
+                tracing::warn!(error = %err, "write exported zip");
+                return Err(AppError::new(2037, "write file failed"));
+            }
+            Err(_) => return Err(AppError::new(2037, "write file failed")),
+        }
+        if res.exported == 0 {
+            res.path.clear();
+        }
+        Ok(res)
+    }
+}
+
+impl ExportResult {
+    fn fail(&mut self, err: &AppError) {
+        self.failed += 1;
+        if self.first_error.is_empty() {
+            self.first_error = err.to_string();
+        }
+    }
+}
+
+/// 压缩包里的文件名: "2026-12-16 1008 主题.eml", 按收件时间 (本地时区) 排序即是时间顺序;
+/// 同名的加 " (2)"、" (3)" (Windows 不分大小写, 比较时也不分); dir 不空时放在这个子文件夹里。
+#[derive(Default)]
+struct ZipNames {
+    used: std::collections::HashSet<String>,
+}
+
+impl ZipNames {
+    fn next(&mut self, dir: &str, subject: &str, received_at: Option<jiff::Timestamp>) -> String {
+        let stem = match received_at {
+            Some(t) => format!(
+                "{} {}",
+                t.to_zoned_datetime(jiff::tz::TimeZone::system())
+                    .strftime("%Y-%m-%d %H%M"),
+                safe_filename(subject)
+            ),
+            None => safe_filename(subject),
+        };
+        let stem = if dir.is_empty() {
+            stem
+        } else {
+            format!("{dir}/{stem}")
+        };
+        let mut name = format!("{stem}.eml");
+        let mut i = 2;
+        while !self.used.insert(name.to_lowercase()) {
+            name = format!("{stem} ({i}).eml");
+            i += 1;
+        }
+        name
+    }
+}
+
+/// zip 里记的修改时间取收件时间 (本地时区, zip 只能表示 1980–2107 年), 解压后的文件按它排序。
+fn zip_time(received_at: Option<jiff::Timestamp>) -> zip::DateTime {
+    received_at
+        .map(|t| t.to_zoned_datetime(jiff::tz::TimeZone::system()))
+        .and_then(|z| {
+            zip::DateTime::from_date_and_time(
+                u16::try_from(z.year()).ok()?,
+                u8::try_from(z.month()).ok()?,
+                u8::try_from(z.day()).ok()?,
+                u8::try_from(z.hour()).ok()?,
+                u8::try_from(z.minute()).ok()?,
+                u8::try_from(z.second()).ok()?,
+            )
+            .ok()
+        })
+        .unwrap_or_default()
+}
+
 fn save_dialog_failed() -> AppError {
     AppError::new(2036, "open save dialog failed")
 }
 
 /// 写导出的文件。邮件原文可能含隐私, 在类 Unix 系统上只给自己读写 (同 Go 的 0600)。
 fn write_private(path: &Path, data: &[u8]) -> AppResult<()> {
-    let mut opts = std::fs::OpenOptions::new();
-    opts.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
     let write = || -> std::io::Result<()> {
-        let mut f = opts.open(path)?;
+        let mut f = create_private(path)?;
         std::io::Write::write_all(&mut f, data)
     };
     write().map_err(|err| {
         tracing::warn!(error = %err, "write exported email");
         AppError::new(2037, "write file failed")
     })
+}
+
+/// 新建 (或清空) 要写导出内容的文件, 类 Unix 系统上只给自己读写。
+fn create_private(path: &Path) -> std::io::Result<std::fs::File> {
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+    opts.open(path)
 }
 
 /// 一次导入的结果。
@@ -470,6 +790,206 @@ mod tests {
         assert_eq!(
             read_limited(&dir.path().join("none"), 10).unwrap_err().code,
             2042
+        );
+    }
+
+    #[test]
+    fn zip_names_are_unique_and_dated() {
+        let mut n = ZipNames::default();
+        let t: jiff::Timestamp = "2026-03-02T10:05:00Z".parse().unwrap();
+        let first = n.next("", "Re: nabídka/ceník", Some(t));
+        assert!(first.ends_with(" Re_ nabídka_ceník.eml"), "{first}");
+        assert!(first.starts_with("2026-03-0"), "{first}");
+        let second = n.next("", "RE: NABÍDKA/CENÍK", Some(t));
+        assert!(second.ends_with(" (2).eml"), "{second}");
+        assert_eq!(n.next("", "", None), "email.eml");
+        assert_eq!(n.next("", "", None), "email (2).eml");
+        assert_eq!(n.next("", "", None), "email (3).eml");
+        assert_eq!(n.next("martin", "", None), "martin/email.eml");
+        assert_eq!(zip_time(None), zip::DateTime::default());
+        let old: jiff::Timestamp = "1970-01-02T00:00:00Z".parse().unwrap();
+        assert_eq!(zip_time(Some(old)), zip::DateTime::default());
+        assert_eq!(zip_time(Some(t)).year(), 2026);
+    }
+
+    #[tokio::test]
+    async fn export_selection_and_whole_mailbox_to_zip() {
+        let m = MailServer::start().await;
+        let t0: jiff::Timestamp = "2026-03-02T10:00:00Z".parse().unwrap();
+        let add = |subject: &str, mailbox: &str, minutes: i64| {
+            m.acc.add_email(jmaptest::Email {
+                subject: subject.into(),
+                mailbox: mailbox.into(),
+                received_at: Some(t0 + jiff::SignedDuration::from_mins(minutes)),
+                body: format!("{subject} body"),
+                ..Default::default()
+            })
+        };
+        let newest = add("Other", "archive", 60);
+        let a = add("Same", "archive", 0);
+        add("Same", "archive", 0);
+        add("Inbox only", "inbox", 0);
+        m.sync().await;
+
+        // 整个文件夹: 服务端的全部邮件, 从旧到新。
+        let refs = m.syncer.mailbox_message_refs("a", "archive").await.unwrap();
+        let subjects: Vec<&str> = refs.iter().map(|r| r.subject.as_str()).collect();
+        assert_eq!(subjects, ["Same", "Same", "Other"]);
+        assert_eq!(refs[2].id, newest);
+        assert!(
+            refs.iter()
+                .all(|r| !r.blob_id.is_empty() && r.received_at.is_some())
+        );
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("archive.zip");
+        let items = refs
+            .into_iter()
+            .map(|r| ExportItem {
+                account: "a".into(),
+                dir: String::new(),
+                source: ExportSource::Blob(r.blob_id),
+                subject: r.subject,
+                received_at: r.received_at,
+            })
+            .collect();
+        let res = m.t.app.write_export_zip(path.clone(), items).await.unwrap();
+        assert_eq!((res.exported, res.failed), (3, 0));
+        assert_eq!(res.path, path.to_string_lossy());
+        let mut zip = zip::ZipArchive::new(std::fs::File::open(&path).unwrap()).unwrap();
+        let mut names: Vec<String> = (0..zip.len())
+            .map(|i| zip.by_index(i).unwrap().name().unwrap().into_owned())
+            .collect();
+        names.sort();
+        // 同一分钟、同一主题的第二封加 " (2)"。时间按本机时区写, 期望值也按本机时区算。
+        let hm = |minutes: i64| {
+            (t0 + jiff::SignedDuration::from_mins(minutes))
+                .to_zoned_datetime(jiff::tz::TimeZone::system())
+                .strftime("%H%M")
+                .to_string()
+        };
+        assert!(
+            names[0].ends_with(&format!(" {} Same (2).eml", hm(0))),
+            "{names:?}"
+        );
+        assert!(
+            names[1].ends_with(&format!(" {} Same.eml", hm(0))),
+            "{names:?}"
+        );
+        assert!(
+            names[2].ends_with(&format!(" {} Other.eml", hm(60))),
+            "{names:?}"
+        );
+        // 导出的包可以原样再导入。
+        let mut raws = Vec::new();
+        for_each_zip_message(&path, |raw| raws.push(raw)).unwrap();
+        assert_eq!(raws.len(), 3);
+        assert!(String::from_utf8_lossy(&raws[0]).contains("Same"));
+
+        // 选中的几封: 找不到的跳过并计数。
+        let sel = dir.path().join("sel.zip");
+        let items = vec![
+            ExportItem {
+                account: "a".into(),
+                dir: String::new(),
+                source: ExportSource::Email(a),
+                subject: "Same".into(),
+                received_at: None,
+            },
+            ExportItem {
+                account: "a".into(),
+                dir: String::new(),
+                source: ExportSource::Email("missing".into()),
+                subject: "x".into(),
+                received_at: None,
+            },
+        ];
+        let res = m.t.app.write_export_zip(sel.clone(), items).await.unwrap();
+        assert_eq!((res.exported, res.failed), (1, 1));
+        assert!(!res.first_error.is_empty());
+
+        // 一封都没导出时不留空包。
+        let none = dir.path().join("none.zip");
+        let items = vec![ExportItem {
+            account: "a".into(),
+            dir: String::new(),
+            source: ExportSource::Email("missing".into()),
+            subject: String::new(),
+            received_at: None,
+        }];
+        let res = m.t.app.write_export_zip(none.clone(), items).await.unwrap();
+        assert_eq!((res.exported, res.failed, res.path.as_str()), (0, 1, ""));
+        assert!(!none.exists());
+
+        // 没有桌面壳时保存对话框打不开。
+        let err =
+            m.t.app
+                .call("ExportEmails", vec![json!(["a/x", "a/y"]), json!("n")])
+                .await
+                .unwrap_err();
+        assert_eq!(err.code, 2036);
+        let err =
+            m.t.app
+                .call(
+                    "ExportMailbox",
+                    vec![json!("a"), json!("archive"), json!("Archiv")],
+                )
+                .await
+                .unwrap_err();
+        assert_eq!(err.code, 2036);
+        let err =
+            m.t.app
+                .call("ExportMailbox", vec![json!("a"), json!(""), json!("")])
+                .await
+                .unwrap_err();
+        assert_eq!(err.code, 2038);
+        let err =
+            m.t.app
+                .call(
+                    "ExportMailboxes",
+                    vec![
+                        json!(["a/archive", "a/inbox"]),
+                        json!(["Martin", "Martin 2"]),
+                        json!("Příchozí"),
+                    ],
+                )
+                .await
+                .unwrap_err();
+        assert_eq!(err.code, 2036);
+        let err =
+            m.t.app
+                .call("ExportMailboxes", vec![json!([]), json!([]), json!("x")])
+                .await
+                .unwrap_err();
+        assert_eq!(err.code, 2038);
+
+        // 统一视图: 各账号的文件夹进各自的子文件夹。
+        let mut items =
+            m.t.app
+                .mailbox_items("a", "archive", "Martin")
+                .await
+                .unwrap();
+        items.extend(m.t.app.mailbox_items("a", "inbox", "Druhý").await.unwrap());
+        let multi = dir.path().join("multi.zip");
+        let res =
+            m.t.app
+                .write_export_zip(multi.clone(), items)
+                .await
+                .unwrap();
+        assert_eq!((res.exported, res.failed), (4, 0));
+        let mut zip = zip::ZipArchive::new(std::fs::File::open(&multi).unwrap()).unwrap();
+        let names: Vec<String> = (0..zip.len())
+            .map(|i| zip.by_index(i).unwrap().name().unwrap().into_owned())
+            .collect();
+        assert_eq!(
+            names.iter().filter(|n| n.starts_with("Martin/")).count(),
+            3,
+            "{names:?}"
+        );
+        assert_eq!(
+            names.iter().filter(|n| n.starts_with("Druhý/")).count(),
+            1,
+            "{names:?}"
         );
     }
 

@@ -58,6 +58,7 @@ pub use header_info::{AuthResult, HeaderInfo, parse_header_info};
 pub use page::PullProgress;
 pub use pim::{contact_row_from, event_row_from, file_node_from};
 pub use push_subscription::{EmailPushConfig, PushSubscription};
+pub use raw::MessageRef;
 pub use round::RoundStatus;
 pub use search::EmailFilter;
 pub use session_refresh::AccountDiff;

@@ -208,6 +208,9 @@ export const api = {
   deleteMessageTag: guard(App.DeleteMessageTag),
   viewSource: guard(App.ViewSource),
   exportEmail: guard(App.ExportEmail),
+  exportEmails: guard(App.ExportEmails),
+  exportMailbox: guard(App.ExportMailbox),
+  exportMailboxes: guard(App.ExportMailboxes),
   importEmails: guard(App.ImportEmails),
 
   listTemplates: guard(App.ListTemplates),

@@ -7,6 +7,7 @@ import { useEffect, useMemo, useState } from "react";
 import {
   Archive,
   CloudDownload,
+  Download,
   CalendarClock,
   FileText,
   Folder,
@@ -47,6 +48,7 @@ export type FolderMenuAction =
   | "rename"
   | "move"
   | "import"
+  | "export"
   | "pull"
   | "empty"
   | "delete"
@@ -254,6 +256,9 @@ export function MailboxRow({
         <ContextMenuItem onSelect={act("import")} disabled={rights.mayAddItems === false}>
           <Upload />
           {t("导入 .eml 或 .zip…")}</ContextMenuItem>
+        <ContextMenuItem onSelect={act("export")} disabled={node.totalEmails === 0}>
+          <Download />
+          {t("将文件夹导出为 .zip…")}</ContextMenuItem>
         <ContextMenuItem onSelect={act("pull")}>
           <CloudDownload />
           {t("从服务器拉取全部邮件")}</ContextMenuItem>

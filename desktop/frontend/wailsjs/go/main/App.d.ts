@@ -101,6 +101,12 @@ export function EnableSignInSync(arg1:string):Promise<void>;
 
 export function ExportEmail(arg1:string,arg2:string):Promise<string>;
 
+export function ExportEmails(arg1:Array<string>,arg2:string):Promise<main.ExportResult>;
+
+export function ExportMailbox(arg1:string,arg2:string,arg3:string):Promise<main.ExportResult>;
+
+export function ExportMailboxes(arg1:Array<string>,arg2:Array<string>,arg3:string):Promise<main.ExportResult>;
+
 export function ExportNoteVault(arg1:string):Promise<string>;
 
 export function FetchBody(arg1:string,arg2:string):Promise<store.EmailDetail>;

@@ -5,7 +5,7 @@ import { useI18n } from "@/components/locale-provider";
 
 import { Fragment, useEffect, useState } from "react";
 import { toast } from "sonner";
-import { ChevronDown, ExternalLink, FolderSearch, ListChecks, MailWarning, Pencil, Plus, Trash2, UserRound } from "lucide-react";
+import { ChevronDown, Download, ExternalLink, FolderSearch, ListChecks, MailOpen, MailWarning, Pencil, Plus, Trash2, UserRound } from "lucide-react";
 
 import { accountColor, accountName, signInLookKey, type AccountLooks } from "@/lib/account-looks";
 import type { FavoriteFolder } from "@/lib/favorite-folders";
@@ -63,7 +63,9 @@ interface Props {
   /** 文件夹结构变化后刷新该账号的文件夹列表。 */
   onMailboxesChanged: (accountId: string) => void;
   /** 右键菜单里涉及邮件列表的操作(标记已读、导入、清空、刷新), 由外壳处理。 */
-  onFolderAction: (accountId: string, action: "markRead" | "import" | "empty" | "refresh", mailbox: Mailbox) => void;
+  onFolderAction: (accountId: string, action: "markRead" | "import" | "export" | "empty" | "refresh", mailbox: Mailbox) => void;
+  /** 「全部账号」里一类文件夹 (如各账号的收件箱) 一起导出成一个 .zip, 每个账号一个子文件夹; label 是这类文件夹的显示名。 */
+  onExportUnified?: (boxes: { accountId: string; mailbox: Mailbox; accountLabel: string }[], label: string) => void;
   /** 首次同步还没把文件夹取回来: 一个文件夹都没有时显示占位而不是空白。 */
   syncing?: boolean;
   /** 邮件从列表拖到 accountId 账号的 mailboxId 文件夹上放下。 */
@@ -98,6 +100,7 @@ export function MailSidebar({
   onSelectUnified,
   onMailboxesChanged,
   onFolderAction,
+  onExportUnified,
   syncing,
   onDropEmails,
   looks,
@@ -371,6 +374,44 @@ export function MailSidebar({
     </ContextMenu>
   );
 
+  /**
+   * 「全部账号」里一类文件夹那一行 (收件箱、已发送…) 的右键菜单: 作用于各账号的同类文件夹。
+   * 没有它时这一行右键会弹出 WebView 自带的菜单。
+   */
+  const kindMenu = (label: string, boxes: { account: Account; box: Mailbox }[], row: React.ReactNode) => (
+    <ContextMenu>
+      <ContextMenuTrigger asChild>{row}</ContextMenuTrigger>
+      <ContextMenuContent className="w-56">
+        <ContextMenuLabel className="truncate" title={label}>
+          {label}
+        </ContextMenuLabel>
+        <ContextMenuItem
+          onSelect={() => {
+            for (const { account, box } of boxes) if (box.unreadEmails > 0) onFolderAction(account.id, "markRead", box);
+          }}
+          disabled={!boxes.some(({ box }) => box.unreadEmails > 0)}
+        >
+          <MailOpen className="size-4" />
+          {t("将文件夹标记为已读")}
+        </ContextMenuItem>
+        {onExportUnified && (
+          <ContextMenuItem
+            onSelect={() =>
+              onExportUnified(
+                boxes.map(({ account, box }) => ({ accountId: account.id, mailbox: box, accountLabel: accountName(account, looks) })),
+                label,
+              )
+            }
+            disabled={!boxes.some(({ box }) => box.totalEmails > 0)}
+          >
+            <Download className="size-4" />
+            {t("将文件夹导出为 .zip…")}
+          </ContextMenuItem>
+        )}
+      </ContextMenuContent>
+    </ContextMenu>
+  );
+
   /** 筛选文件夹那一行的右键菜单。 */
   const smartMenu = (f: SmartFolder, row: React.ReactNode) => (
     <ContextMenu>
@@ -585,7 +626,8 @@ export function MailSidebar({
                         />
                       );
                       if (row.smart) return smartMenu(row.smart, button);
-                      return row.view === UNIFIED_UNREAD ? unreadMenu(button) : button;
+                      if (row.view === UNIFIED_UNREAD) return unreadMenu(button);
+                      return row.perAccount?.length ? kindMenu(row.label, row.perAccount, button) : button;
                     })()}
                   </div>
                   {open &&
