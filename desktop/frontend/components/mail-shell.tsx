@@ -2316,8 +2316,9 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
                 </div>
               </div>
 
-              {/* 只改这个文件夹 (同 Outlook 的「按对话显示 → 此文件夹」); 默认在设置 → 阅读。草稿与定时发送总是逐封, 不给按钮。 */}
-              {folderViewKey && !alwaysFlat && (
+              {/* 只改这个文件夹 (同 Outlook 的「按对话显示 → 此文件夹」); 默认在设置 → 阅读。草稿与定时发送总是逐封, 不给按钮。
+                  手机上这一行只够放搜索框与同步, 不放这个按钮 (设置里的默认照常生效)。 */}
+              {folderViewKey && !alwaysFlat && !compact && (
                 <Button
                   variant="ghost"
                   size="icon"

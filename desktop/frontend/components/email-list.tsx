@@ -217,11 +217,11 @@ export function EmailList({
   const items = useMemo(() => {
     if (!groupOfRow) return allRows.map((row) => ({ row }) as ListItem);
     const out: ListItem[] = [];
-    let header = null as { header: DateGroupKey; count: number } | null;
+    let header = null as { header: DateGroupKey; count: number; at: number } | null;
     for (let i = 0; i < allRows.length; i++) {
       const group = groupOfRow[i];
       if (header?.header !== group) {
-        header = { header: group, count: 0 };
+        header = { header: group, count: 0, at: i };
         out.push(header);
       }
       header.count++;
@@ -503,7 +503,7 @@ export function EmailList({
           if ("header" in item)
             return (
               <DateGroupHeader
-                key={`group:${item.header}`}
+                key={`group:${item.header}:${item.at}`}
                 group={item.header}
                 count={item.count}
                 collapsed={collapsedGroups.has(item.header)}
@@ -885,8 +885,11 @@ export function EmailList({
   );
 }
 
-/** 列表里的一项: 日期组的标题 (count: 组里的行数) 或一行。 */
-type ListItem = { header: DateGroupKey; count: number } | { row: ThreadRow };
+/**
+ * 列表里的一项: 日期组的标题 (count: 组里的行数, at: 组里第一行在全部行里的位置) 或一行。
+ * at 只用来区分标题: 列表不是严格按时间排的时候 (服务器搜索结果接在本地结果后面), 同一个组会出现两段。
+ */
+type ListItem = { header: DateGroupKey; count: number; at: number } | { row: ThreadRow };
 
 /** 日期组的名字; 本周早些的各天用当前语言的星期几。 */
 function dateGroupLabel(group: DateGroupKey): string {
@@ -934,13 +937,14 @@ function DateGroupHeader({
 }) {
   const label = dateGroupLabel(group);
   return (
-    <li className="bg-muted sticky top-0 z-10 border-b">
+    // 两层底色: --muted 在亮色主题下是半透明的, 单用它吸顶时下面滚过的邮件行会透出来。
+    <li className="bg-background sticky top-0 z-10 border-b">
       <button
         type="button"
         onClick={onToggle}
         aria-expanded={!collapsed}
         title={collapsed ? t("展开 {0}", label) : t("收起 {0}", label)}
-        className="text-muted-foreground hover:text-foreground flex h-7 w-full items-center gap-1.5 px-3 text-left text-xs font-semibold"
+        className="bg-muted text-muted-foreground hover:text-foreground flex h-7 w-full items-center gap-1.5 px-3 text-left text-xs font-semibold"
       >
         <ChevronRight className={cn("size-3.5 shrink-0 transition-transform", !collapsed && "rotate-90")} />
         <span className="min-w-0 flex-1 truncate">{label}</span>
