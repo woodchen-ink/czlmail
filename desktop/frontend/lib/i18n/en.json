@@ -1675,5 +1675,22 @@
   "没能用系统程序打开这个文件，请确认本机装有能打开这类文件的程序。": "The file could not be opened with a system app. Make sure an app that opens this type of file is installed.",
   "图片没能嵌入正文：{0}": "Couldn't embed the image in the message: {0}",
   "粘贴": "Paste",
-  "添加到通讯录": "Add to contacts"
+  "添加到通讯录": "Add to contacts",
+  "按会话显示": "Show as conversations",
+  "已按会话显示，点击改为逐封显示（仅此文件夹）": "Shown as conversations – click to show individual messages (this folder only)",
+  "已逐封显示，点击改为按会话显示（仅此文件夹）": "Shown as individual messages – click to group them into conversations (this folder only)",
+  "同一会话的邮件在列表里合并为一行。单个文件夹可以用邮件列表上方的按钮另行切换。": "Messages from the same conversation share one row in the list. Switch it for a single folder with the button above the message list.",
+  "单独设置的文件夹：{0}。": "Folders with their own setting: {0}.",
+  "将来": "Later",
+  "昨天": "Yesterday",
+  "上周": "Last week",
+  "两周前": "Two weeks ago",
+  "三周前": "Three weeks ago",
+  "本月早些时候": "Earlier this month",
+  "上月": "Last month",
+  "更早": "Older",
+  "展开 {0}": "Expand {0}",
+  "收起 {0}": "Collapse {0}",
+  "按日期分组": "Group by date",
+  "邮件列表分成今天、昨天、上周、上月等可以收起的组，搜索结果也一样": "The message list is split into collapsible groups such as Today, Yesterday, Last week and Last month, search results too"
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { t } from "@/lib/i18n";
+import { dateLocale, t } from "@/lib/i18n";
 import { useI18n } from "@/components/locale-provider";
 
 import {
@@ -14,6 +14,7 @@ import {
 } from "react";
 import {
   Check,
+  ChevronRight,
   Paperclip,
   Pin,
   Trash2,
@@ -31,7 +32,8 @@ import { SELECTED_ROW } from "@/lib/selection";
 import { displayAddressList, listDate } from "@/lib/format";
 import { api, type EmailSummary } from "@/lib/api";
 import { emailKey } from "@/lib/email-key";
-import { threadKey, threadRows } from "@/lib/thread-rows";
+import { threadKey, threadRows, type ThreadRow } from "@/lib/thread-rows";
+import { dateGroups as groupRowsByDate, type DateGroupKey } from "@/lib/date-groups";
 import { endEmailDrag, onEmailDrag, startEmailDrag } from "@/lib/email-drag";
 
 /**
@@ -128,6 +130,8 @@ interface Props {
    * 同 Outlook; 合并后较早的草稿藏在会话行下面, 展开区又混进收发的往来)。
    */
   flat?: boolean;
+  /** 按日期分组 (今天、昨天、上周……), 同 Outlook; 组可以收起 (设置 → 阅读)。 */
+  dateGroups?: boolean;
   /** 上下键 / J/K 由 mail-shell 的全局快捷键处理, 通过它问列表下一行是哪封。 */
   navRef?: React.Ref<ListNav>;
 }
@@ -155,6 +159,7 @@ export function EmailList({
   emptyState,
   draggable = false,
   flat = false,
+  dateGroups = false,
   navRef,
 }: Props) {
   useI18n();
@@ -198,7 +203,51 @@ export function EmailList({
   const [expanded, setExpanded] = useState("");
   const [threads, setThreads] = useState<Record<string, EmailSummary[]>>({});
 
-  const rows = useMemo(() => threadRows(emails, flat), [emails, flat]);
+  const allRows = useMemo(() => threadRows(emails, flat), [emails, flat]);
+  // 日期分组: 收起的组只留组标题, 组里的行既不显示也不参与键盘移动与多选范围 (rows 只含看得见的行)。
+  const [collapsedGroups, setCollapsedGroups] = useState<Set<DateGroupKey>>(new Set());
+  const groupOfRow = useMemo(
+    () => (dateGroups ? groupRowsByDate(allRows, (r) => r.head.receivedAt, (r) => r.head.isPinned, new Date()) : null),
+    [allRows, dateGroups],
+  );
+  const rows = useMemo(
+    () => (groupOfRow ? allRows.filter((_, i) => !collapsedGroups.has(groupOfRow[i])) : allRows),
+    [allRows, groupOfRow, collapsedGroups],
+  );
+  const items = useMemo(() => {
+    if (!groupOfRow) return allRows.map((row) => ({ row }) as ListItem);
+    const out: ListItem[] = [];
+    let header = null as { header: DateGroupKey; count: number } | null;
+    for (let i = 0; i < allRows.length; i++) {
+      const group = groupOfRow[i];
+      if (header?.header !== group) {
+        header = { header: group, count: 0 };
+        out.push(header);
+      }
+      header.count++;
+      if (!collapsedGroups.has(group)) out.push({ row: allRows[i] });
+    }
+    return out;
+  }, [allRows, groupOfRow, collapsedGroups]);
+  const toggleGroup = useCallback(
+    (group: DateGroupKey) =>
+      setCollapsedGroups((prev) => {
+        const next = new Set(prev);
+        if (!next.delete(group)) next.add(group);
+        return next;
+      }),
+    [],
+  );
+  // 选中的邮件 (如键盘、打开通知) 落在收起的组里时展开那一组, 否则选中的行看不见。
+  useEffect(() => {
+    if (!groupOfRow || !selectedKey) return;
+    const i = allRows.findIndex((r) => emailKey(r.head) === selectedKey);
+    const group = i >= 0 ? groupOfRow[i] : undefined;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- 只在选中换了时跟着展开, 不是派生状态。
+    if (group && collapsedGroups.has(group)) toggleGroup(group);
+    // 只看选中的变化: 用户收起选中那一组时不能立刻又展开。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedKey]);
 
 
   // 列表刷新(新邮件到达、标记已读)后, 展开的会话重新读取。
@@ -450,7 +499,18 @@ export function EmailList({
   return (
     <ScrollArea ref={setScrollEl} onScroll={reportScroll} data-mail-list="" className="h-full overflow-x-hidden">
       <ul className="flex flex-col" onFocus={onRowFocus}>
-        {rows.map(({ head: email, unread }) => {
+        {items.map((item) => {
+          if ("header" in item)
+            return (
+              <DateGroupHeader
+                key={`group:${item.header}`}
+                group={item.header}
+                count={item.count}
+                collapsed={collapsedGroups.has(item.header)}
+                onToggle={() => toggleGroup(item.header)}
+              />
+            );
+          const { head: email, unread } = item.row;
           const key = emailKey(email);
           const tk = threadKey(email);
           const count = flat ? 0 : (email.threadCount ?? 0);
@@ -822,6 +882,71 @@ export function EmailList({
 
       <div ref={sentinelRef} className="h-1" />
     </ScrollArea>
+  );
+}
+
+/** 列表里的一项: 日期组的标题 (count: 组里的行数) 或一行。 */
+type ListItem = { header: DateGroupKey; count: number } | { row: ThreadRow };
+
+/** 日期组的名字; 本周早些的各天用当前语言的星期几。 */
+function dateGroupLabel(group: DateGroupKey): string {
+  if (group.startsWith("weekday:")) {
+    const day = Number(group.slice("weekday:".length));
+    // 2023-01-01 是星期日: 加 day 天就是对应的星期几。
+    const name = new Intl.DateTimeFormat(dateLocale(), { weekday: "long" }).format(new Date(2023, 0, 1 + day));
+    return name.charAt(0).toLocaleUpperCase(dateLocale()) + name.slice(1);
+  }
+  switch (group) {
+    case "pinned":
+      return t("已固定");
+    case "future":
+      return t("将来");
+    case "today":
+      return t("今天");
+    case "yesterday":
+      return t("昨天");
+    case "lastWeek":
+      return t("上周");
+    case "twoWeeksAgo":
+      return t("两周前");
+    case "threeWeeksAgo":
+      return t("三周前");
+    case "earlierThisMonth":
+      return t("本月早些时候");
+    case "lastMonth":
+      return t("上月");
+    default:
+      return t("更早");
+  }
+}
+
+/** 日期组的标题行: 点一下收起 / 展开, 滚动时贴在列表顶部, 同 Outlook。 */
+function DateGroupHeader({
+  group,
+  count,
+  collapsed,
+  onToggle,
+}: {
+  group: DateGroupKey;
+  count: number;
+  collapsed: boolean;
+  onToggle: () => void;
+}) {
+  const label = dateGroupLabel(group);
+  return (
+    <li className="bg-muted sticky top-0 z-10 border-b">
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-expanded={!collapsed}
+        title={collapsed ? t("展开 {0}", label) : t("收起 {0}", label)}
+        className="text-muted-foreground hover:text-foreground flex h-7 w-full items-center gap-1.5 px-3 text-left text-xs font-semibold"
+      >
+        <ChevronRight className={cn("size-3.5 shrink-0 transition-transform", !collapsed && "rotate-90")} />
+        <span className="min-w-0 flex-1 truncate">{label}</span>
+        {collapsed && <span className="font-normal tabular-nums">{count}</span>}
+      </button>
+    </li>
   );
 }
 

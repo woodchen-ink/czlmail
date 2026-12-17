@@ -10,8 +10,10 @@ import {
   FolderInput,
   Forward,
   Funnel,
+  List as ListIcon,
   Loader2,
   MailOpen,
+  MessagesSquare,
   MoreHorizontal,
   Mail as MailIcon,
   PenSquare,
@@ -76,6 +78,7 @@ import { MAIL_SIDEBAR_ROW_HEIGHT, MAIL_TOOLBAR_ROW } from "@/lib/mail-toolbar-la
 import { useCompact } from "@/lib/use-compact";
 import { ShortcutsDialog } from "@/components/shortcuts-dialog";
 import { threadKey } from "@/lib/thread-rows";
+import { useConversationView } from "@/lib/conversation-view";
 import { SourceDialog } from "@/components/source-dialog";
 import { TaskFlagItems, type ToolbarActions } from "@/components/email-toolbar";
 import { UserMenu } from "@/components/user-menu";
@@ -344,7 +347,11 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
       ((scopeKind === "folder" || scopeKind === "subfolders") && isUnreadOnlyView(unified, smartFolders.folders))
     : isUnreadOnlyView(unified, smartFolders.folders);
   // 新写的信从哪个账号发: 在看某个账号的文件夹时用它, 统一视图里用个人账号。
-  const flatList = !searching && ["drafts", "scheduled"].includes(currentKind);
+  // 按会话显示还是逐封显示 (设置 → 阅读里的默认, 列表上方的按钮只改这个文件夹); 草稿与定时发送总是逐封。
+  const folderViewKey = unified ? `unified:${unified}` : accountId && mailboxId ? `${accountId}/${mailboxId}` : "";
+  const { conversations, setConversations, dateGroups } = useConversationView(folderViewKey);
+  const alwaysFlat = ["drafts", "scheduled"].includes(currentKind);
+  const flatList = !conversations || (!searching && alwaysFlat);
   // 只看一个账号的统一视图 (按账号展开的行) 里用那个账号。
   const composeAccount = unified
     ? splitViewAccount(unified).account || defaultComposeAccount(accounts, composeDefault) || accountId
@@ -2309,6 +2316,28 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
                 </div>
               </div>
 
+              {/* 只改这个文件夹 (同 Outlook 的「按对话显示 → 此文件夹」); 默认在设置 → 阅读。草稿与定时发送总是逐封, 不给按钮。 */}
+              {folderViewKey && !alwaysFlat && (
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="size-8 shrink-0"
+                  onClick={() => {
+                    // 多选的单位跟着变 (会话行 ↔ 单封), 原来的勾选对不上新的行。
+                    setChecked(new Set());
+                    setConversations(!conversations);
+                  }}
+                  aria-pressed={conversations}
+                  aria-label={t("按会话显示")}
+                  title={
+                    conversations
+                      ? t("已按会话显示，点击改为逐封显示（仅此文件夹）")
+                      : t("已逐封显示，点击改为按会话显示（仅此文件夹）")
+                  }
+                >
+                  {conversations ? <MessagesSquare className="size-4" /> : <ListIcon className="size-4" />}
+                </Button>
+              )}
               {scrolledAway ? (
                 <Button
                   variant="ghost"
@@ -2440,6 +2469,7 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
                 accountOf={searching || unified ? accountOf : undefined}
                 showRecipients={!searching && ["sent", "drafts", "scheduled"].includes(currentKind)}
                 flat={flatList}
+                dateGroups={dateGroups}
                 navRef={listNav}
                 checked={checked}
                 onCheck={checkEmail}

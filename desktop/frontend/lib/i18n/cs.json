@@ -1675,5 +1675,22 @@
   "没能用系统程序打开这个文件，请确认本机装有能打开这类文件的程序。": "Soubor se nepodařilo otevřít systémovou aplikací. Ověřte, že je nainstalovaná aplikace, která tento typ souboru otevírá.",
   "图片没能嵌入正文：{0}": "Obrázek se nepodařilo vložit do zprávy: {0}",
   "粘贴": "Vložit",
-  "添加到通讯录": "Přidat do kontaktů"
+  "添加到通讯录": "Přidat do kontaktů",
+  "按会话显示": "Zobrazit jako konverzace",
+  "已按会话显示，点击改为逐封显示（仅此文件夹）": "Zobrazeno jako konverzace – kliknutím zobrazíte jednotlivé zprávy (jen tato složka)",
+  "已逐封显示，点击改为按会话显示（仅此文件夹）": "Zobrazeny jednotlivé zprávy – kliknutím je seskupíte do konverzací (jen tato složka)",
+  "同一会话的邮件在列表里合并为一行。单个文件夹可以用邮件列表上方的按钮另行切换。": "Zprávy ze stejné konverzace se v seznamu spojí do jednoho řádku. U jednotlivé složky to můžete přepnout tlačítkem nad seznamem zpráv.",
+  "单独设置的文件夹：{0}。": "Složky s vlastním nastavením: {0}.",
+  "将来": "Později",
+  "昨天": "Včera",
+  "上周": "Minulý týden",
+  "两周前": "Před dvěma týdny",
+  "三周前": "Před třemi týdny",
+  "本月早些时候": "Dříve tento měsíc",
+  "上月": "Minulý měsíc",
+  "更早": "Starší",
+  "展开 {0}": "Rozbalit: {0}",
+  "收起 {0}": "Sbalit: {0}",
+  "按日期分组": "Seskupovat podle data",
+  "邮件列表分成今天、昨天、上周、上月等可以收起的组，搜索结果也一样": "Seznam zpráv se rozdělí do sbalitelných skupin Dnes, Včera, Minulý týden, Minulý měsíc atd., stejně i výsledky hledání"
 }

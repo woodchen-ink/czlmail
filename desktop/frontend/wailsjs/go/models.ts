@@ -116,6 +116,8 @@ export namespace main {
 	    taskFlags: boolean;
 	    markRead: string;
 	    meetingSuggestions: boolean;
+	    conversationView: boolean;
+	    listDateGroups: boolean;
 	    signatureSeparator: boolean;
 	    readReceiptDefault: boolean;
 	    warnEmptySubject: boolean;
@@ -140,6 +142,8 @@ export namespace main {
 	        this.taskFlags = source["taskFlags"];
 	        this.markRead = source["markRead"];
 	        this.meetingSuggestions = source["meetingSuggestions"];
+	        this.conversationView = source["conversationView"];
+	        this.listDateGroups = source["listDateGroups"];
 	        this.signatureSeparator = source["signatureSeparator"];
 	        this.readReceiptDefault = source["readReceiptDefault"];
 	        this.warnEmptySubject = source["warnEmptySubject"];
