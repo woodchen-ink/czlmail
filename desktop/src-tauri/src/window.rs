@@ -354,17 +354,46 @@ fn popout_url(request: &PopoutRequest, label: &str) -> Url {
     url
 }
 
+/// 把已经开着的弹出窗口置前 (最小化的先还原)。
+fn bring_to_front(window: &WebviewWindow<Wry>) {
+    if window.is_minimized().unwrap_or(false) {
+        let _ = window.unminimize();
+    }
+    let _ = window.show();
+    window_state::raise(window);
+}
+
+/// 按标签把一个弹出窗口置前: 草稿在写信窗口里存过之后 id 变了 (存草稿是建新删旧),
+/// 按新 id 算出的标签找不到它, 界面记着窗口自己报来的标签 (lib/popout.ts 的草稿窗口登记)。
+/// 没有这个窗口时返回 `false`。
+pub(crate) fn focus_popout(app: &AppHandle<Wry>, label: &str) -> bool {
+    // 草稿开在主窗口的写信面板里时, 别的窗口请主窗口露面 (同从托盘恢复)。
+    if label == LABEL {
+        if app.get_webview_window(LABEL).is_none() {
+            return false;
+        }
+        show(app);
+        return true;
+    }
+    if !is_popout(label) {
+        return false;
+    }
+    match app.get_webview_window(label) {
+        Some(window) => {
+            bring_to_front(&window);
+            true
+        }
+        None => false,
+    }
+}
+
 /// 打开弹出窗口; 这封邮件 (草稿) 已经开着窗口时把那个窗口置前。
 /// 要在异步命令里调用: Windows 上同步命令里建窗口会死锁 (Tauri 的已知限制)。
 pub(crate) fn open_popout(app: &AppHandle<Wry>, request: &PopoutRequest) -> tauri::Result<()> {
     let popouts = app.state::<Popouts>();
     let label = popout_label(request, popouts.next.fetch_add(1, Ordering::Relaxed));
     if let Some(window) = app.get_webview_window(&label) {
-        if window.is_minimized().unwrap_or(false) {
-            let _ = window.unminimize();
-        }
-        let _ = window.show();
-        window_state::raise(&window);
+        bring_to_front(&window);
         return Ok(());
     }
     let title = match request.title.trim() {

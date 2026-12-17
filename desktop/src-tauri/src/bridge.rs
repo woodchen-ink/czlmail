@@ -88,6 +88,17 @@ pub(crate) async fn czl_call(
             })?;
             return Ok(Value::Null);
         }
+        // 把已经开着的弹出窗口置前 (按窗口标签): 返回是否找到了这个窗口。
+        "FocusWindow" => {
+            let label = args
+                .first()
+                .and_then(Value::as_str)
+                .ok_or_else(|| "2993 invalid window request".to_owned())?;
+            return Ok(Value::Bool(window::focus_popout(
+                window.app_handle(),
+                label,
+            )));
+        }
         // 报到照样交给内核记日志 (带导航类型与地址)。看门狗只看主页面, 弹出窗口不报到。
         "ReportPageLoad" if window.label() == window::LABEL => shell.watchdog().report(),
         _ => {}
@@ -103,8 +114,6 @@ pub(crate) enum WindowAction {
     Minimise,
     ToggleMaximise,
     IsMaximised,
-    /// 把这个窗口唤到前台 (最小化时先还原): 草稿已经开在独立窗口里时, 主窗口请它露面而不是再开一份。
-    Show,
     /// 在 `--wails-draggable: drag` 的区域按住鼠标拖动 (boot.js 判断)。
     StartDrag,
 }
@@ -123,14 +132,6 @@ pub(crate) fn czl_window(window: WebviewWindow, action: WindowAction) -> Result<
             .map(|()| !maximized)
         }),
         WindowAction::IsMaximised => window.is_maximized(),
-        WindowAction::Show => {
-            if window.is_minimized().unwrap_or(false) {
-                let _ = window.unminimize();
-            }
-            let shown = window.show().map(|()| false);
-            crate::window_state::raise(&window);
-            shown
-        }
         WindowAction::StartDrag => window.start_dragging().map(|()| false),
     };
     result.map_err(|err| {

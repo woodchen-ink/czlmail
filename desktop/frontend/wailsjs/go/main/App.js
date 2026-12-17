@@ -222,6 +222,10 @@ export function FilePath(arg1, arg2) {
   return window['go']['main']['App']['FilePath'](arg1, arg2);
 }
 
+export function FocusWindow(arg1) {
+  return window['go']['main']['App']['FocusWindow'](arg1);
+}
+
 export function GetAIConfig() {
   return window['go']['main']['App']['GetAIConfig']();
 }

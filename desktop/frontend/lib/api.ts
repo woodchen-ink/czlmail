@@ -340,6 +340,8 @@ export const api = {
   openDefaultAppsSettings: guard(App.OpenDefaultAppsSettings),
   /** 在新窗口中打开邮件 / 接着写草稿 (桌面壳处理, 见 desktop/src-tauri/src/window.rs 与 lib/popout.ts)。 */
   openWindow: guard(App.OpenWindow),
+  /** 按标签把已经开着的弹出窗口置前; 窗口已经关了时为 false。 */
+  focusWindow: guard(App.FocusWindow),
   prefetchBodies: guard(App.PrefetchBodies),
   renameMailbox: guard(App.RenameMailbox),
   respondEvent: guard(App.RespondEvent),

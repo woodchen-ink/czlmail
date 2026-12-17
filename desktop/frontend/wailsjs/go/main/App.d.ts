@@ -117,6 +117,8 @@ export function FileFavorites():Promise<Array<store.FileNode>>;
 
 export function FilePath(arg1:string,arg2:string):Promise<Array<store.FileNode>>;
 
+export function FocusWindow(arg1:string):Promise<boolean>;
+
 export function GetAIConfig():Promise<main.AIConfig>;
 
 export function GetAccountLooks():Promise<Record<string, main.AccountLook>>;

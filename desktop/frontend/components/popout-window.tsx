@@ -24,10 +24,13 @@ import { MessageMarksContext, nextTaskFlag, taskFlagState, useMessageMarksState 
 import {
   CLOSE_REQUESTED_EVENT,
   WINDOW_CLOSE_EVENT,
+  announceDraftWindow,
+  announceDraftWindowClosed,
+  DraftWindows,
   announceMailChanged,
-  answerDraftFocus,
-  claimDraft,
-  releaseDraft,
+  focusDraftWindow,
+  onWindowMessage,
+  queryDraftWindows,
   takeDraftHandoff,
   type PopoutParams,
 } from "@/lib/popout";
@@ -35,7 +38,6 @@ import { printEmail } from "@/lib/print";
 import { shortcutActionOf } from "@/lib/shortcuts";
 import { useAppearance } from "@/lib/theme";
 import { CloseWindow } from "@/wailsjs/go/main/App";
-import { WindowShow } from "@/wailsjs/runtime/runtime";
 
 type Mode =
   | { kind: "loading" }
@@ -68,6 +70,53 @@ export function PopoutWindow({ params }: { params: PopoutParams }) {
     setMode({ kind: "compose", draft, key: ++composeKey.current });
   }, []);
 
+  /**
+   * 正在这个窗口里写的草稿 (含回复、转发): 告诉主窗口, 列表里点这封草稿时把这个窗口置前,
+   * 不在写信面板里再开一份 (lib/popout.ts 的 DraftWindows)。ids 是这封草稿存过的全部 id。
+   */
+  const openDraftRef = useRef<{ accountId: string; ids: string[] } | null>(null);
+  const announceDraft = useCallback(() => {
+    const d = openDraftRef.current;
+    if (d && d.ids.length) announceDraftWindow(params.label, d.accountId, d.ids);
+  }, [params.label]);
+  const draftClosed = useCallback(() => {
+    if (!openDraftRef.current) return;
+    openDraftRef.current = null;
+    announceDraftWindowClosed(params.label);
+  }, [params.label]);
+  const onDraftSaved = useCallback(
+    (saved: { accountId: string; draftId: string }) => {
+      const d = openDraftRef.current;
+      if (!d) return;
+      if (d.accountId !== saved.accountId) openDraftRef.current = { accountId: saved.accountId, ids: [saved.draftId] };
+      else if (!d.ids.includes(saved.draftId)) d.ids.push(saved.draftId);
+      announceDraft();
+    },
+    [announceDraft],
+  );
+  useEffect(() => {
+    if (mode.kind !== "compose") return draftClosed();
+    const id = mode.draft.draftId ?? "";
+    openDraftRef.current = { accountId: mode.draft.accountId ?? accountId, ids: id ? [id] : [] };
+    announceDraft();
+  }, [mode, accountId, announceDraft, draftClosed]);
+  // 别的写信窗口里开着的草稿: 在阅读窗口里点回复时, 未发送的回复已经开在另一个窗口里就把它置前 (见 startReply)。
+  const draftWindows = useRef(new DraftWindows());
+  // 主窗口或别的窗口 (重新) 打开时问一遍; 窗口关掉时报告。
+  useEffect(() => {
+    const registry = draftWindows.current;
+    const off = onWindowMessage((m) => {
+      if (m.type === "draft-windows-query") announceDraft();
+      else registry.handle(m);
+    });
+    queryDraftWindows();
+    window.addEventListener("pagehide", draftClosed);
+    return () => {
+      off();
+      window.removeEventListener("pagehide", draftClosed);
+    };
+  }, [announceDraft, draftClosed]);
+
   /** 关窗口。写信时先存草稿 (存不上时 ComposePane 会问是否仍要离开)。 */
   const closing = useRef(false);
   const closeWindow = useCallback(async () => {
@@ -76,11 +125,12 @@ export function PopoutWindow({ params }: { params: PopoutParams }) {
     try {
       if (leaveDraft.current && !(await leaveDraft.current())) return;
       if (mode.kind === "compose") announceMailChanged(accountId);
+      draftClosed();
       await CloseWindow();
     } finally {
       closing.current = false;
     }
-  }, [mode.kind, accountId]);
+  }, [mode.kind, accountId, draftClosed]);
 
   // 界面自绘的关闭按钮与系统的关闭 (Alt+F4、任务栏) 都先走 closeWindow。
   useEffect(() => {
@@ -98,25 +148,6 @@ export function PopoutWindow({ params }: { params: PopoutParams }) {
       off();
     };
   }, [mode.kind, closeWindow, params.label]);
-
-  // 登记这个窗口正在写的草稿: 主窗口再点开同一封时请这个窗口露面, 不在写信面板里再开一份。
-  // 草稿每次保存都换 id, 由 ComposePane 的 onDraftId 跟着更新; 窗口关掉 (含被系统直接关掉) 时撤销。
-  const openDraftId = mode.kind === "compose" ? (mode.draft.draftId ?? "") : "";
-  const openDraftAccount = mode.kind === "compose" ? (mode.draft.accountId ?? accountId) : accountId;
-  useEffect(() => {
-    if (mode.kind !== "compose") return;
-    claimDraft(params.label, openDraftAccount, openDraftId);
-    const off = answerDraftFocus(params.label, WindowShow);
-    const release = () => releaseDraft(params.label);
-    window.addEventListener("pagehide", release);
-    return () => {
-      off();
-      window.removeEventListener("pagehide", release);
-      release();
-    };
-    // mode.key: 同一个窗口里换了一封 (阅读窗口里回复) 时重新登记。
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mode.kind, mode.kind === "compose" ? mode.key : 0, params.label]);
 
   // 文件夹 (移动到、所在文件夹的类别) 与标签。
   useEffect(() => {
@@ -180,6 +211,8 @@ export function PopoutWindow({ params }: { params: PopoutParams }) {
     async (email: EmailDetail, all: boolean) => {
       // 已经有一封回复这封邮件的草稿时接着写那封, 同主窗口。
       const existing = await findReplyDraft(email, mailboxes).catch(() => null);
+      // 这封回复正开在另一个写信窗口里: 把那个窗口置前, 不在这里再开一份。
+      if (existing && (await focusDraftWindow(draftWindows.current, accountId, existing.id))) return;
       if (existing) {
         compose({
           ...draftFromEmail(existing, accountId),
@@ -324,10 +357,11 @@ export function PopoutWindow({ params }: { params: PopoutParams }) {
         leaveRef={leaveDraft}
         onClose={() => {
           announceMailChanged(accountId);
+          draftClosed();
           void CloseWindow();
         }}
         onSent={() => announceMailChanged(accountId)}
-        onDraftId={(acc, id) => claimDraft(params.label, acc, id)}
+        onDraftSaved={onDraftSaved}
       />
     );
   }

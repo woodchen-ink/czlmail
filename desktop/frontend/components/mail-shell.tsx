@@ -107,7 +107,19 @@ import { emailKey, groupByAccount, parseEmailKey } from "@/lib/email-key";
 import { warmEmails } from "@/lib/email-cache";
 import { cachedList, rememberList } from "@/lib/list-cache";
 import { beginDraftIntent } from "@/lib/draft-transition";
-import { canOpenWindows, focusDraftWindow, onWindowMessage, openDraftWindow, openMessageWindow, putDraftHandoff } from "@/lib/popout";
+import {
+  DraftWindows,
+  MAIN_WINDOW,
+  announceDraftWindow,
+  announceDraftWindowClosed,
+  canOpenWindows,
+  focusDraftWindow,
+  onWindowMessage,
+  openDraftWindow,
+  openMessageWindow,
+  putDraftHandoff,
+  queryDraftWindows,
+} from "@/lib/popout";
 import { cn } from "@/lib/utils";
 import { formatKey, shortcutActionOf, useShortcuts, type ShortcutAction } from "@/lib/shortcuts";
 import { clearSessionCaches } from "@/lib/session-caches";
@@ -293,6 +305,44 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
   const popOutDraft = useRef<(() => void) | null>(null);
   // 在新窗口中打开: 只有桌面壳有独立窗口。
   const [windows] = useState(canOpenWindows);
+  // 正开在单独写信窗口里的草稿: 列表里再点它时把那个窗口置前, 不在写信面板里再开一份 (两处编辑会留下两封草稿)。
+  const draftWindows = useRef(new DraftWindows());
+  // 反过来, 写信面板里开着的草稿也报给别的窗口 (标签是主窗口): 阅读窗口里点回复时,
+  // 未发送的回复正开在这里就把主窗口置前, 不在那个窗口里再开一份。ids 是这封草稿存过的全部 id。
+  const paneDraft = useRef<{ accountId: string; ids: string[] } | null>(null);
+  const announcePaneDraft = useCallback(() => {
+    const d = paneDraft.current;
+    if (d && d.accountId && d.ids.length) announceDraftWindow(MAIN_WINDOW, d.accountId, d.ids);
+  }, []);
+  const paneDraftSaved = useCallback(
+    (saved: { accountId: string; draftId: string }) => {
+      const d = paneDraft.current;
+      if (!d) return;
+      if (d.accountId !== saved.accountId) paneDraft.current = { accountId: saved.accountId, ids: [saved.draftId] };
+      else if (!d.ids.includes(saved.draftId)) d.ids.push(saved.draftId);
+      announcePaneDraft();
+    },
+    [announcePaneDraft],
+  );
+  useEffect(() => {
+    if (!windows) return;
+    const registry = draftWindows.current;
+    const off = onWindowMessage((m) => {
+      if (m.type === "draft-windows-query") announcePaneDraft();
+      // 自己报的 (写信面板里的草稿) 不记: 在列表里再点它是照常在面板里打开。
+      else if (!("label" in m) || m.label !== MAIN_WINDOW) registry.handle(m);
+    });
+    queryDraftWindows();
+    return off;
+  }, [windows, announcePaneDraft]);
+  // 写信面板里的草稿换了 (打开、关闭、换一封): 重新报一次。
+  useEffect(() => {
+    if (!windows) return;
+    const id = draft?.draftId ?? "";
+    paneDraft.current = draft && id ? { accountId: draft.accountId ?? "", ids: [id] } : draft ? { accountId: draft.accountId ?? "", ids: [] } : null;
+    if (paneDraft.current?.ids.length) announcePaneDraft();
+    else announceDraftWindowClosed(MAIN_WINDOW);
+  }, [windows, draft, announcePaneDraft]);
   // 写回复、转发时盖在侧栏与列表上对照的原邮件。从草稿箱续编的回复要按 In-Reply-To 找, 找到后记在这里 (按草稿对象区分)。
   const [foundSource, setFoundSource] = useState<{ draft: ComposeDraft; ref: EmailRef } | null>(null);
   const draftSource = draft
@@ -1406,10 +1456,9 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
         return;
       }
       const { accountId: acc, id } = parseEmailKey(key);
+      if (windows && (await focusDraftWindow(draftWindows.current, acc, id))) return;
+      if (!current()) return;
       try {
-        // 这封草稿正开在独立窗口里: 请那个窗口露面, 不在面板里再开一份 (两处各自保存会留下重复的草稿)。
-        if (await focusDraftWindow(acc, id)) return;
-        if (!current()) return;
         let email = await api.getEmail(acc, id);
         if (!email.bodyFetched && current()) email = await api.fetchBody(acc, id);
         const d = draftFromEmail(email, acc);
@@ -1422,7 +1471,7 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
         toast.error(errorMessage(err));
       }
     },
-    [emails, currentKind, setDraft],
+    [emails, currentKind, setDraft, windows],
   );
 
   /**
@@ -1747,6 +1796,11 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
       if (!current()) return;
       const existing = await findReplyDraft(email, mailboxesByAccount[acc] ?? []).catch(() => null);
       if (!current()) return;
+      // 这封回复正开在单独的写信窗口里: 把那个窗口置前。
+      if (existing && windows && (await focusDraftWindow(draftWindows.current, acc, existing.id))) {
+        markReadOnReply(email);
+        return;
+      }
       if (existing) {
         if (!(await setDraft({
           ...draftFromEmail(existing, acc),
@@ -1759,7 +1813,7 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
       }
       markReadOnReply(email);
     },
-    [mailboxesByAccount, setDraft, markReadOnReply],
+    [mailboxesByAccount, setDraft, markReadOnReply, windows],
   );
 
   /** 列表右键的回复、转发要用完整邮件(正文、附件): 先读缓存, 没有正文时再拉。 */
@@ -1874,14 +1928,17 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
           await openMessageWindow(acc, email.id, email.subject);
           return;
         }
+        // 已经开在写信窗口里 (哪怕存过之后 id 变了): 置前那个窗口。
+        if (await focusDraftWindow(draftWindows.current, acc, email.id)) {
+          beginDraftIntent(intent);
+          return;
+        }
         if (openDraft.current?.draftId === email.id && popOutDraft.current) {
           popOutDraft.current();
           return;
         }
         // 双击的第一下已经开始在面板里打开这封草稿: 取消它, 只在新窗口里打开。
         beginDraftIntent(intent);
-        // 已经开在某个窗口里 (保存后草稿换了 id, 壳按最初的 id 认不出那个窗口)。
-        if (await focusDraftWindow(acc, email.id)) return;
         await openDraftWindow(acc, email.id, email.subject);
       } catch (err) {
         toast.error(errorMessage(err));
@@ -2696,6 +2753,7 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
                 leaveRef={leaveDraft}
                 onPopOut={windows && !compact ? (target) => void popOutCompose(target) : undefined}
                 popOutRef={popOutDraft}
+                onDraftSaved={windows ? paneDraftSaved : undefined}
                 sourcePanel={
                   draftSource && !compact && !focusMode
                     ? { open: sourceOpen, onToggle: () => toggleSource(!sourceOpen) }
