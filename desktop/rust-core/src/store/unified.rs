@@ -9,7 +9,8 @@ use serde::Serialize;
 use super::{
     Store, StoreError, StoreResult,
     query::{EmailSummary, paged_list_sql, query_summaries},
-    sql_util::{count, fold_like, folded_like, int, placeholders, text},
+    search::fts_column_match,
+    sql_util::{count, escape_like, int, placeholders, text},
 };
 
 /// 指定某个账号的一个文件夹。
@@ -113,29 +114,37 @@ pub(super) fn filter_conds(f: &EmailFilter) -> (Vec<String>, Vec<Value>) {
     if f.attachment {
         wheres.push("e.has_attachment = 1".to_owned());
     }
-    // 姓名、地址与主题不分大小写与变音符号: 「novak」找得到「Nováková」。
+    // 姓名、地址与主题: 三个字符起走全文索引, 不分大小写与变音符号 (「novak」找得到
+    // 「Nováková」); 更短的 trigram 匹配不了, 做子串匹配。
+    let mut contains = |value: &str, fts_columns: &str, columns: &[&str]| {
+        if let Some(m) = fts_column_match(fts_columns, value) {
+            wheres
+                .push("e.rowid IN (SELECT rowid FROM emails_fts WHERE emails_fts MATCH ?)".into());
+            args.push(text(&m));
+            return;
+        }
+        let likes: Vec<String> = columns
+            .iter()
+            .map(|c| format!(r"e.{c} LIKE ? ESCAPE '\'"))
+            .collect();
+        wheres.push(format!("({})", likes.join(" OR ")));
+        let pattern = format!("%{}%", escape_like(value));
+        args.extend(columns.iter().map(|_| text(&pattern)));
+    };
     let from = f.from.trim();
     if !from.is_empty() {
-        wheres.push(folded_like("e.from_json"));
-        args.push(fold_like(from));
-    }
-    if f.read {
-        wheres.push(has_keyword_sql("$seen"));
+        contains(from, "from_json", &["from_json"]);
     }
     let to = f.to.trim();
     if !to.is_empty() {
-        wheres.push(format!(
-            "({} OR {})",
-            folded_like("e.to_json"),
-            folded_like("e.cc_json")
-        ));
-        args.push(fold_like(to));
-        args.push(fold_like(to));
+        contains(to, "to_json cc_json", &["to_json", "cc_json"]);
     }
     let subject = f.subject.trim();
     if !subject.is_empty() {
-        wheres.push(folded_like("e.subject"));
-        args.push(fold_like(subject));
+        contains(subject, "subject", &["subject"]);
+    }
+    if f.read {
+        wheres.push(has_keyword_sql("$seen"));
     }
     if let Some(after) = f.after {
         wheres.push("e.received_at >= ?".to_owned());

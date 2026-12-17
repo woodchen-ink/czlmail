@@ -5,7 +5,7 @@ use rusqlite::{params, params_from_iter, types::Value};
 use super::{
     Store, StoreError, StoreResult,
     query::{EmailSummary, list_columns, paged_list_sql, query_summaries},
-    sql_util::{count, fold_like, folded_like, placeholders, text},
+    sql_util::{count, escape_like, placeholders, text},
     unified::{EmailFilter, MailboxRef, filter_conds, filter_where},
 };
 
@@ -13,7 +13,7 @@ use super::{
 /// 短于三个字符时 FTS5 直接返回空集, 此处改走子串匹配, 免得用户以为搜索坏了。
 const MIN_SEARCH_LENGTH: usize = 3;
 
-/// 搜索的文字: `text` 是搜索框里的 (主题、摘要、正文), `body` 是搜索面板的「包含字词」(摘要、正文)。
+/// 搜索的文字: `text` 是搜索框里的 (主题、摘要、正文、收发件人), `body` 是搜索面板的「包含字词」(摘要、正文)。
 /// 两者都可以为空, 这时只按条件列出。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SearchText {
@@ -25,10 +25,15 @@ fn too_short_for_fts(q: &str) -> bool {
     q.chars().count() < MIN_SEARCH_LENGTH
 }
 
+fn like_pattern(q: &str) -> String {
+    format!("%{}%", escape_like(q))
+}
+
 impl Store {
     /// 在本地缓存里做全文检索, 结果按收件时间倒序。
     ///
-    /// 命中范围是主题、摘要与已缓存的正文。未拉取过正文的邮件只能靠主题与摘要命中 ——
+    /// 命中范围是主题、摘要、已缓存的正文与收发件人的姓名和地址, 不分大小写与变音符号
+    /// (「novak」找得到「Nováková」)。未拉取过正文的邮件只能靠主题与摘要命中 ——
     /// 这是按需拉正文的必然代价, 界面上不必解释, 但要知道搜不到不等于没有。
     ///
     /// 不按 bm25 相关度排: 邮件检索里相关度几乎没有意义(同一个单号在通知邮件里出现几次
@@ -69,24 +74,15 @@ impl Store {
         query: &str,
         limit: usize,
     ) -> StoreResult<Vec<EmailSummary>> {
+        let pattern = like_pattern(query);
         let sql = paged_list_sql(
-            &format!(
-                "FROM emails e
-             WHERE e.account_id = ?
-               AND ({} OR {})",
-                folded_like("e.subject"),
-                folded_like("e.from_json")
-            ),
+            r"FROM emails e
+             WHERE e.account_id = ?1
+               AND (e.subject LIKE ?2 ESCAPE '\' OR e.from_json LIKE ?2 ESCAPE '\')",
             false,
-            "LIMIT ?",
+            "LIMIT ?3",
         );
-        let args = [
-            text(account_id),
-            fold_like(query),
-            fold_like(query),
-            count(limit),
-        ];
-        self.read(|db| query_summaries(db, &sql, params_from_iter(args)))
+        self.read(|db| query_summaries(db, &sql, params![account_id, pattern, count(limit)]))
     }
 
     /// 在本地缓存里搜索满足 q 与全部 filters 的邮件, 按收件时间倒序。
@@ -111,13 +107,10 @@ impl Store {
         let query = q.text.trim();
         if !query.is_empty() {
             if too_short_for_fts(query) {
-                wheres.push(format!(
-                    "({} OR {})",
-                    folded_like("e.subject"),
-                    folded_like("e.from_json")
-                ));
-                args.push(fold_like(query));
-                args.push(fold_like(query));
+                wheres
+                    .push(r"(e.subject LIKE ? ESCAPE '\' OR e.from_json LIKE ? ESCAPE '\')".into());
+                args.push(text(&like_pattern(query)));
+                args.push(text(&like_pattern(query)));
             } else {
                 matches.push(fts_quote(query));
             }
@@ -125,13 +118,10 @@ impl Store {
         let body = q.body.trim();
         if !body.is_empty() {
             if too_short_for_fts(body) {
-                wheres.push(format!(
-                    "({} OR {})",
-                    folded_like("e.preview"),
-                    folded_like("COALESCE(e.body_text, '')")
-                ));
-                args.push(fold_like(body));
-                args.push(fold_like(body));
+                wheres
+                    .push(r"(e.preview LIKE ? ESCAPE '\' OR e.body_text LIKE ? ESCAPE '\')".into());
+                args.push(text(&like_pattern(body)));
+                args.push(text(&like_pattern(body)));
             } else {
                 matches.push(format!("{{preview body_text}} : {}", fts_quote(body)));
             }
@@ -261,6 +251,12 @@ fn scope_where(
 /// 变成短语查询, 内部的引号按 FTS5 规则双写转义。
 fn fts_quote(q: &str) -> String {
     format!("\"{}\"", q.replace('"', "\"\""))
+}
+
+/// 只在 `columns` (空格分隔的 emails_fts 列名) 里找 `value` 的 MATCH 表达式;
+/// `value` 短于 trigram 能匹配的长度时为 `None`。
+pub(super) fn fts_column_match(columns: &str, value: &str) -> Option<String> {
+    (!too_short_for_fts(value)).then(|| format!("{{{columns}}} : {}", fts_quote(value)))
 }
 
 #[cfg(test)]
@@ -467,7 +463,7 @@ mod tests {
         };
         s.write(|tx| upsert_emails(tx, "c", &[jana, other]))
             .unwrap();
-        for q in ["novak", "NOVÁKOVÁ", "jicin", "JIČÍN", "ji"] {
+        for q in ["novak", "NOVÁKOVÁ", "jicin", "JIČÍN", "ana@example"] {
             assert_eq!(ids(&s.search_emails("c", q, 20).unwrap()), ["j"], "{q}");
             let got = s
                 .search_filtered(
@@ -504,5 +500,38 @@ mod tests {
             ["j"]
         );
         assert_eq!(ids(&s.search_emails("c", "novy", 20).unwrap()), ["o"]);
+        // 索引里是姓名与地址, 不是存它们的 JSON: 键名不算命中。
+        for key in ["name", "email", "mail"] {
+            assert!(s.search_emails("c", key, 20).unwrap().is_empty(), "{key}");
+            assert!(
+                by(EmailFilter {
+                    from: key.into(),
+                    ..EmailFilter::default()
+                })
+                .is_empty(),
+                "from {key}"
+            );
+        }
+        // 发件人改了, 索引跟着换; 只改旗标不动索引。
+        let renamed = Email {
+            subject: "Smlouva Jičín".into(),
+            from: vec![Address {
+                name: "Petr Svoboda".into(),
+                email: "petr@example.test".into(),
+            }],
+            ..mail("j", &["inbox"], at(2), &["$seen"])
+        };
+        s.write(|tx| upsert_emails(tx, "c", &[renamed])).unwrap();
+        assert!(s.search_emails("c", "novak", 20).unwrap().is_empty());
+        assert_eq!(ids(&s.search_emails("c", "svoboda", 20).unwrap()), ["j"]);
+        // 两个字符 trigram 匹配不了, 走子串匹配, 变音符号按原样比。
+        assert_eq!(ids(&s.search_emails("c", "ji", 20).unwrap()), ["j"]);
+        assert_eq!(
+            by(EmailFilter {
+                subject: "čí".into(),
+                ..EmailFilter::default()
+            }),
+            ["j"]
+        );
     }
 }

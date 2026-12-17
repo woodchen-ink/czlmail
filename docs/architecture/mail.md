@@ -26,6 +26,7 @@
 ## 搜索
 
 - 本地 FTS5 trigram 分词（`core/store/search.rs`，unicode61 无法切中文），短于 3 字回落 LIKE；结果按收件时间倒序，不按 bm25 相关度（用户搜单号是想看最新那封）。
+- 全文索引不分大小写与变音符号（`remove_diacritics`，「novak」找得到「Nováková」），覆盖主题、摘要、已缓存正文与收发件人；发件人 / 收件人 / 主题条件 3 字起也走索引的列过滤。地址三列进索引的是从 JSON 取出的姓名与地址（原样索引 JSON 时键名会让「mail」命中全部邮件），所以 `rebuild` 只能在 `emails` 为空时用；短于 3 字的 LIKE 按原样比变音符号（在 SQL 里逐行折叠要数秒）。索引定义不占迁移编号，打开时按表与触发器定义判断是否重建（`store/migrate.rs`）。
 - 范围与条件来自搜索框右侧的筛选面板（`search-filter-panel.tsx`、`lib/search-scope.ts`，后端 `core/app/search_scope.rs`）：范围存本机，默认除垃圾邮件与已删除外的全部文件夹（正打开着其中一类时那一类照搜），条件只在本次有效、切文件夹时清空，可以不输文字。
 - 两段式：先出本地结果（`SearchEmailsScoped`），再调 `SearchEmailsScopedOnServer` 让服务端 `Email/query` 按同样条件检索（`core/syncer/search.rs` 的 `query_server`，超时或失败退回本地），命中而本地没有的补元数据进缓存后合并——本地只有最近 500 封与翻过的页，归档里的旧邮件只靠本地搜不到。服务端命中的不再用本地 LIKE 重筛文字条件（只认 ASCII 大小写，会丢掉 Привет / Novák）。
 - 搜索中 `reload` 是照原条件再搜一遍（`searchAgain`），不能按文件夹重载。搜索结果行标出所在文件夹（`mailboxIds`）。
