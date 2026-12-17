@@ -6,6 +6,7 @@ import { Copy, Minus, Square, X } from "lucide-react";
 import { useI18n } from "@/components/locale-provider";
 import { t } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
+import { WINDOW_CLOSE_EVENT } from "@/lib/popout";
 import { CloseWindow } from "@/wailsjs/go/main/App";
 import { WindowIsMaximised, WindowMinimise, WindowToggleMaximise } from "@/wailsjs/runtime/runtime";
 
@@ -125,6 +126,11 @@ function ResizeEdges() {
   );
 }
 
+/** 先问页面 (写信窗口要先存草稿, 见 lib/popout.ts), 没人拦下就关。 */
+function closeWindow() {
+  if (window.dispatchEvent(new Event(WINDOW_CLOSE_EVENT, { cancelable: true }))) void CloseWindow();
+}
+
 function CaptionButtons({
   controls,
   row,
@@ -161,7 +167,7 @@ function CaptionButtons({
       >
         {maximised ? <Copy className="size-3.5 -scale-x-100" strokeWidth={1.5} /> : <Square className="size-3.5" strokeWidth={1.5} />}
       </button>
-      <button type="button" className={cn(button, "hover:bg-destructive hover:text-white")} aria-label={t("关闭")} title={t("关闭")} onClick={() => void CloseWindow()}>
+      <button type="button" className={cn(button, "hover:bg-destructive hover:text-white")} aria-label={t("关闭")} title={t("关闭")} onClick={closeWindow}>
         <X className="size-4" strokeWidth={1.5} />
       </button>
     </div>

@@ -36,7 +36,12 @@ fn to_px(v: f64) -> i64 {
 impl WindowMemory {
     /// 读取上次保存的状态。文件不存在或损坏时为默认值, 窗口按默认大小居中。
     pub(crate) fn load(data_dir: Option<&Path>) -> Self {
-        let inner = data_dir.map(|dir| core::WindowMemory::at(dir.join(WINDOW_STATE_FILE)));
+        Self::load_file(data_dir, WINDOW_STATE_FILE)
+    }
+
+    /// 同 [`WindowMemory::load`], 存在数据目录下的另一个文件里 (弹出窗口各自的位置, 见 window.rs)。
+    pub(crate) fn load_file(data_dir: Option<&Path>, file: &str) -> Self {
+        let inner = data_dir.map(|dir| core::WindowMemory::at(dir.join(file)));
         let state = inner
             .as_ref()
             .map(core::WindowMemory::load)
@@ -85,6 +90,11 @@ impl WindowMemory {
                 self.state.height as f64,
             ));
         }
+    }
+
+    /// 记着上次的位置 (只有 Windows 记位置, 其它平台只记大小)。
+    pub(crate) fn has_position(&self) -> bool {
+        cfg!(windows) && self.state.normal.is_some_and(|n| !n.is_empty())
     }
 
     /// 页面第一次加载完时调用 (开机自启时窗口留在托盘, 等唤出时 [`WindowMemory::mark_seen`])。

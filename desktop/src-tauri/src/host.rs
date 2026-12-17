@@ -99,7 +99,17 @@ impl Shell {
         self.inner.handle.get_webview_window(window::LABEL)
     }
 
-    /// 文件对话框: 有主窗口时挂在它上面 (模态)。用户取消时为 `None`。
+    /// 对话框挂在哪个窗口上: 用户正在用的那个 (弹出的写信窗口里加附件时是它), 否则主窗口。
+    fn dialog_parent(&self) -> Option<tauri::WebviewWindow<Wry>> {
+        self.inner
+            .handle
+            .webview_windows()
+            .into_values()
+            .find(|w| window::is_popout(w.label()) && w.is_focused().unwrap_or(false))
+            .or_else(|| self.main_window())
+    }
+
+    /// 文件对话框: 挂在用户正在用的窗口上 (模态)。用户取消时为 `None`。
     fn dialog(&self, dialog: &FileDialog) -> rfd::AsyncFileDialog {
         let mut builder = rfd::AsyncFileDialog::new().set_title(&dialog.title);
         if !dialog.default_filename.is_empty() {
@@ -111,7 +121,7 @@ impl Shell {
                 builder = builder.add_filter(&filter.name, &extensions);
             }
         }
-        if let Some(window) = self.main_window() {
+        if let Some(window) = self.dialog_parent() {
             builder = builder.set_parent(&window);
         }
         builder

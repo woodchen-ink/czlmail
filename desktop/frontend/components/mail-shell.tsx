@@ -107,6 +107,7 @@ import { emailKey, groupByAccount, parseEmailKey } from "@/lib/email-key";
 import { warmEmails } from "@/lib/email-cache";
 import { cachedList, rememberList } from "@/lib/list-cache";
 import { beginDraftIntent } from "@/lib/draft-transition";
+import { canOpenWindows, onWindowMessage, openDraftWindow, openMessageWindow, putDraftHandoff } from "@/lib/popout";
 import { cn } from "@/lib/utils";
 import { formatKey, shortcutActionOf, useShortcuts, type ShortcutAction } from "@/lib/shortcuts";
 import { clearSessionCaches } from "@/lib/session-caches";
@@ -288,6 +289,10 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
     commitDraft(d);
     return true;
   }, [commitDraft]);
+  // 双击列表里正开在写信面板里的那封草稿时, 由面板存好后挪到新窗口 (见 openInWindow)。
+  const popOutDraft = useRef<(() => void) | null>(null);
+  // 在新窗口中打开: 只有桌面壳有独立窗口。
+  const [windows] = useState(canOpenWindows);
   // 写回复、转发时盖在侧栏与列表上对照的原邮件。从草稿箱续编的回复要按 In-Reply-To 找, 找到后记在这里 (按草稿对象区分)。
   const [foundSource, setFoundSource] = useState<{ draft: ComposeDraft; ref: EmailRef } | null>(null);
   const draftSource = draft
@@ -818,7 +823,15 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
       setDraft({ to, cc: cc ?? "", bcc: bcc ?? "", subject: subject ?? "", html: body ? textToEditorHtml(body) : "" }),
     );
 
+    // 单独打开的邮件窗口、写信窗口里改了邮件 (lib/popout.ts): 同 mail:changed, 不等下一次同步。
+    const offWindows = onWindowMessage((m) => {
+      if (m.type !== "mail-changed") return;
+      loadMailboxes(m.accountId);
+      if (unified || m.accountId === accountId) reload();
+    });
+
     return () => {
+      offWindows();
       offConnected();
       offSyncStatus();
       offAccounts();
@@ -1843,6 +1856,64 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
     });
   }, [openFileEmail]);
 
+  /**
+   * 在新窗口中打开 (同 Outlook 双击): 草稿在新窗口里接着写, 其它邮件单独一个阅读窗口。
+   * 这封草稿正开在写信面板里时由面板存好再挪过去 (存草稿是建新删旧, 列表里的 id 可能已经过时), 免得两处同时编辑。
+   */
+  const openInWindow = useCallback(
+    async (email: EmailSummary | EmailDetail) => {
+      const acc = email.accountId;
+      try {
+        if (!email.isDraft && currentKind !== "drafts") {
+          await openMessageWindow(acc, email.id, email.subject);
+          return;
+        }
+        if (openDraft.current?.draftId === email.id && popOutDraft.current) {
+          popOutDraft.current();
+          return;
+        }
+        // 双击的第一下已经开始在面板里打开这封草稿: 取消它, 只在新窗口里打开。
+        beginDraftIntent(intent);
+        await openDraftWindow(acc, email.id, email.subject);
+      } catch (err) {
+        toast.error(errorMessage(err));
+      }
+    },
+    [currentKind],
+  );
+
+  /** 写信面板的「在新窗口中打开」: 草稿已经存好, 新窗口接着写, 面板关掉。 */
+  const popOutCompose = useCallback(
+    async (target: { accountId: string; draftId: string; subject: string }) => {
+      const d = openDraft.current;
+      if (d && target.draftId) {
+        // 存下来的草稿里只有 In-Reply-To: 回复、转发的是哪封与 References 交给新窗口。
+        const source = foundSource?.draft === d ? foundSource.ref : undefined;
+        putDraftHandoff(target.accountId, target.draftId, {
+          replyTo: d.replyTo ?? source,
+          forwardOf: d.forwardOf,
+          references: d.references,
+        });
+      }
+      try {
+        await openDraftWindow(target.accountId, target.draftId, target.subject);
+      } catch (err) {
+        toast.error(errorMessage(err));
+        return;
+      }
+      if (openDraft.current !== d) return;
+      ++intent.current;
+      if (d?.draftId && d.accountId) {
+        const key = emailKey({ accountId: d.accountId, id: d.draftId });
+        setSelectedKey((cur) => (cur === key ? "" : cur));
+      }
+      commitDraft(null);
+      // 草稿箱里换成刚存的这封。
+      reload();
+    },
+    [foundSource, commitDraft, reload],
+  );
+
   const menuActions = useMemo<EmailMenuActions>(
     () => ({
       reply: (email, all) => withDetail(email, (d) => startReply(d, all)),
@@ -1862,8 +1933,9 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
       taskFlag: taskFlagIds,
       togglePin,
       setLabel: setLabelIds,
+      openInWindow: windows ? (email) => void openInWindow(email) : undefined,
     }),
-    [withDetail, startReply, setDraft, markReadOnReply, forwardAsAttachments, exportKeys, archiveIds, trashIds, moveIds, junkIds, markReadIds, toggleFlag, taskFlagIds, togglePin, setLabelIds],
+    [withDetail, startReply, setDraft, markReadOnReply, forwardAsAttachments, exportKeys, archiveIds, trashIds, moveIds, junkIds, markReadIds, toggleFlag, taskFlagIds, togglePin, setLabelIds, windows, openInWindow],
   );
   // 会话行的右键菜单: 删除、归档、移动、垃圾邮件、标为已读作用于整个会话 (展开区里的成员行用 menuActions, 只作用于那一封)。
   const threadMenuActions = useMemo<EmailMenuActions>(
@@ -1950,9 +2022,10 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
         showShortcuts: () => setShowShortcuts(true),
         toggleFocus: () => setFocusMode((f) => !f),
         toggleBodyLight: () => setBodyAppearance(bodyAppearance === "light" ? "follow" : "light"),
+        openInWindow: windows ? () => void openInWindow(email) : undefined,
       };
     },
-    [archiveIds, onRows, deleteRows, moveIds, setLabelIds, junkIds, markReadIds, markReadOnReply, leaveAfterUnread, toggleFlag, taskFlagIds, importEmails, bodyAppearance, setBodyAppearance, setDraft, startReply],
+    [archiveIds, onRows, deleteRows, moveIds, setLabelIds, junkIds, markReadIds, markReadOnReply, leaveAfterUnread, toggleFlag, taskFlagIds, importEmails, bodyAppearance, setBodyAppearance, setDraft, startReply, windows, openInWindow],
   );
 
   /**
@@ -1978,6 +2051,8 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
         replyAll: () => start(() => replyDraft(acc, email, true)),
         forward: () => start(() => forwardDraft(email, acc)),
         forwardAsAttachment: () => start(() => forwardAsAttachmentDraft(email, acc)),
+        // 本机文件里的邮件不在缓存里, 新窗口读不到它。
+        openInWindow: undefined,
       };
     },
     [actionsFor, setDraft, composeAccount],
@@ -2576,6 +2651,7 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
                 }
                 hasMore={hasMore && !searching}
                 onSelect={openFromList}
+                onOpen={windows ? (email) => void openInWindow(email) : undefined}
                 onLoadMore={() =>
                   // 只列未读的视图里, 留着的已读邮件 (正打开的那封) 服务端的结果里没有, 不计入翻页的起点;
                   // 少算只会与已有的重叠 (loadPage 会去重), 多算会漏掉一封。
@@ -2610,6 +2686,8 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
                 accountId={draft.accountId ?? composeAccount}
                 draft={draft}
                 leaveRef={leaveDraft}
+                onPopOut={windows && !compact ? (target) => void popOutCompose(target) : undefined}
+                popOutRef={popOutDraft}
                 sourcePanel={
                   draftSource && !compact && !focusMode
                     ? { open: sourceOpen, onToggle: () => toggleSource(!sourceOpen) }
@@ -2738,7 +2816,7 @@ const QUOTE_META_STYLE = "font-size:13px;opacity:.65;margin:0 0 8px";
 const QUOTE_BLOCK_STYLE = "margin:0;padding:0 0 0 12px;border-left:3px solid #d0d7de";
 const FORWARD_META_STYLE = "font-size:13px;line-height:1.7;opacity:.7;margin:0 0 12px;padding:10px 0 0;border-top:1px solid #d0d7de";
 
-function replyDraft(accountId: string, email: EmailDetail, all: boolean): ComposeDraft {
+export function replyDraft(accountId: string, email: EmailDetail, all: boolean): ComposeDraft {
   // References 应是原邮件的 References 加上它自己的 Message-ID。本地没存完整链，
   // 用 In-Reply-To + Message-ID 近似，足够对方客户端把回复挂进线程。
   const refs = [email.inReplyTo, email.messageId].filter(Boolean) as string[];
@@ -2773,7 +2851,7 @@ function replyDraft(accountId: string, email: EmailDetail, all: boolean): Compos
   };
 }
 
-function forwardDraft(email: EmailDetail, accountId: string): ComposeDraft {
+export function forwardDraft(email: EmailDetail, accountId: string): ComposeDraft {
   const header = [
     t("-------- 转发的邮件 --------"),
     t("发件人：{0}", displayAddressList(email.from)),
@@ -2801,7 +2879,7 @@ function forwardDraft(email: EmailDetail, accountId: string): ComposeDraft {
 }
 
 /** 作为附件转发: 原邮件的 blob 就是完整的 RFC 5322 原文，直接引用，无需下载再上传。 */
-function forwardAsAttachmentDraft(email: EmailDetail, accountId: string): ComposeDraft {
+export function forwardAsAttachmentDraft(email: EmailDetail, accountId: string): ComposeDraft {
   return {
     accountId,
     to: "",
@@ -2824,7 +2902,7 @@ function normalizeMessageId(id: string | undefined): string {
  * 不在回收站/垃圾邮件里, 有多封时取最新的。没有返回 null。
  * 草稿正文读不到时抛错: 空正文接着写, 自动保存会把草稿里写好的内容冲掉, 调用方应改为新建回复。
  */
-async function findReplyDraft(email: EmailDetail, boxes: Mailbox[]): Promise<EmailDetail | null> {
+export async function findReplyDraft(email: EmailDetail, boxes: Mailbox[]): Promise<EmailDetail | null> {
   const target = normalizeMessageId(email.messageId);
   if (!target || !email.threadId || email.isDraft) return null;
   const discarded = new Set(boxes.filter((m) => m.kind === "trash" || m.kind === "junk").map((m) => m.id));
@@ -2845,7 +2923,7 @@ async function findReplyDraft(email: EmailDetail, boxes: Mailbox[]): Promise<Ema
  * 续编的回复草稿对应的原邮件: 同一会话里 Message-ID 等于草稿 In-Reply-To 的那封, 从新到旧找。
  * 会话一般只有几封, 逐封读本地缓存。没有返回 null。
  */
-async function findOriginal(draft: EmailDetail): Promise<EmailRef | null> {
+export async function findOriginal(draft: EmailDetail): Promise<EmailRef | null> {
   const target = normalizeMessageId(draft.inReplyTo);
   if (!target || !draft.threadId) return null;
   const members = ((await api.threadEmails(draft.accountId, draft.id)) ?? [])
@@ -2901,7 +2979,7 @@ async function uploadFileParts(d: ComposeDraft): Promise<ComposeDraft> {
 }
 
 /** 打开已有草稿继续编辑。 */
-function draftFromEmail(email: EmailDetail, accountId: string): ComposeDraft {
+export function draftFromEmail(email: EmailDetail, accountId: string): ComposeDraft {
   const { body, quote, signature } = email.bodyHtml
     ? splitDraftHtml(email.bodyHtml)
     : { body: textToEditorHtml(email.bodyText || ""), quote: "", signature: undefined };

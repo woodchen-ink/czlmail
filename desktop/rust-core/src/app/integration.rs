@@ -70,6 +70,8 @@ pub(super) fn method(name: &str) -> Option<LocalMethod> {
         // 界面自绘的关闭按钮: 壳直接处理 (投递 WM_CLOSE, 与点系统标题栏的关闭按钮相同), 不经内核。
         // 这里只为方法清单完整, 走到内核时什么也不做。
         "CloseWindow" => |_, _| Ok(Value::Null),
+        // 在新窗口中打开邮件、写信: 同样由桌面壳处理; 手机上没有这个入口。
+        "OpenWindow" => |_, _| Ok(Value::Null),
         _ => return None,
     })
 }

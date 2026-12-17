@@ -570,6 +570,10 @@ export function OpenNoteLink(arg1, arg2, arg3) {
   return window['go']['main']['App']['OpenNoteLink'](arg1, arg2, arg3);
 }
 
+export function OpenWindow(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['OpenWindow'](arg1, arg2, arg3, arg4);
+}
+
 export function OwnAddresses() {
   return window['go']['main']['App']['OwnAddresses']();
 }

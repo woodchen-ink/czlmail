@@ -86,6 +86,8 @@ interface Props {
   hasMore: boolean;
   /** member: 展开会话里的成员行传自己的摘要, 它不在 emails 里 (调用方要据此认出草稿)。 */
   onSelect: (key: string, member?: EmailSummary) => void;
+  /** 双击一行: 在新窗口中打开 (同 Outlook)。 */
+  onOpen?: (email: EmailSummary) => void;
   onLoadMore: () => void;
   onToggleFlag: (email: EmailSummary) => void;
   /** member: 展开会话里的成员行 (只删这一封); 会话行删除的是整个会话, 由调用方决定。 */
@@ -143,6 +145,7 @@ export function EmailList({
   hasMore,
   highlightSelected = true,
   onSelect,
+  onOpen,
   onLoadMore,
   onToggleFlag,
   onDelete,
@@ -557,6 +560,12 @@ export function EmailList({
                     onSelect(key);
                     expandThread(email);
                   }}
+                  onDoubleClick={(e) => {
+                    if (!onOpen || e.ctrlKey || e.metaKey || e.shiftKey) return;
+                    // 连点行里的星标、勾选框、展开会话的按钮是在操作它们, 不是要打开邮件。
+                    if (onRowControl(e.target, e.currentTarget)) return;
+                    onOpen(email);
+                  }}
                   onKeyDown={(e) => {
                     // Ctrl+空格 (勾选焦点行)、Shift+Enter 等组合键交给 mail-shell。
                     if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
@@ -779,6 +788,9 @@ export function EmailList({
                             data-email-key={emailKey(m)}
                             {...dragProps(m, true)}
                             onClick={() => onSelect(emailKey(m), m)}
+                            onDoubleClick={(e) => {
+                              if (!onRowControl(e.target, e.currentTarget)) onOpen?.(m);
+                            }}
                             onKeyDown={(e) => {
                               if (e.target !== e.currentTarget) return;
                               if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
@@ -883,6 +895,12 @@ export function EmailList({
       <div ref={sentinelRef} className="h-1" />
     </ScrollArea>
   );
+}
+
+/** 事件落在行里的按钮、勾选框这类控件上 (行本身也可能是 button, 不算)。 */
+function onRowControl(target: EventTarget, row: Element): boolean {
+  const control = target instanceof Element ? target.closest("button, a, input, [role=checkbox], [role=button]") : null;
+  return !!control && control !== row && row.contains(control);
 }
 
 /**

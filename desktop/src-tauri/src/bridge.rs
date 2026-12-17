@@ -10,9 +10,9 @@ use std::sync::Arc;
 use czlmail_core::{App, EventSink};
 use serde::Serialize;
 use serde_json::Value;
-use tauri::{AppHandle, Emitter, State, WebviewWindow};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 
-use crate::host::Shell;
+use crate::{host::Shell, window};
 
 pub(crate) const BOOT_SCRIPT: &str = include_str!("boot.js");
 
@@ -37,19 +37,24 @@ impl WebviewEvents {
 
 impl EventSink for WebviewEvents {
     fn emit(&self, name: &str, args: Vec<Value>) {
-        let payload = EventPayload {
-            name: name.to_owned(),
-            args,
-        };
-        if let Err(err) = self.handle.emit(EVENT, payload) {
-            tracing::warn!(%err, name, "emit event to webview");
-        }
+        emit(&self.handle, name, args);
+    }
+}
+
+/// 发给全部窗口 (主窗口与弹出窗口) 的界面, 由绑定脚本按名字分发。
+pub(crate) fn emit(handle: &AppHandle, name: &str, args: Vec<Value>) {
+    let payload = EventPayload {
+        name: name.to_owned(),
+        args,
+    };
+    if let Err(err) = handle.emit(EVENT, payload) {
+        tracing::warn!(%err, name, "emit event to webview");
     }
 }
 
 /// 调内核的方法。失败时返回 `<码> <英文>` 文本, 与 Wails 绑定 reject 的内容相同。
 ///
-/// 少数 Go 版 `App` 方法其实是窗口操作, 由壳自己处理: 关闭窗口与主页面看门狗的报到。
+/// 少数 Go 版 `App` 方法其实是窗口操作, 由壳自己处理: 关闭窗口、打开弹出窗口与主页面看门狗的报到。
 #[tauri::command]
 pub(crate) async fn czl_call(
     core: State<'_, Arc<App>>,
@@ -60,15 +65,31 @@ pub(crate) async fn czl_call(
 ) -> Result<Value, String> {
     match method.as_str() {
         // 界面自绘的关闭按钮: 与点系统标题栏的关闭按钮相同 (缩到托盘还是退出见 window.rs)。
+        // 弹出窗口里是页面自己要关 (写信窗口已存好草稿), 直接关掉, 不再问页面。
         "CloseWindow" => {
-            window.close().map_err(|err| {
+            let closed = if window::is_popout(window.label()) {
+                window::close_popout(&window)
+            } else {
+                window.close()
+            };
+            closed.map_err(|err| {
                 tracing::warn!(%err, "close window");
                 "2996 window action failed".to_owned()
             })?;
             return Ok(Value::Null);
         }
-        // 报到照样交给内核记日志 (带导航类型与地址)。
-        "ReportPageLoad" => shell.watchdog().report(),
+        // 在新窗口中打开邮件、把写信挪到新窗口。
+        "OpenWindow" => {
+            let request = window::PopoutRequest::from_args(args)
+                .ok_or_else(|| "2993 invalid window request".to_owned())?;
+            window::open_popout(window.app_handle(), &request).map_err(|err| {
+                tracing::warn!(%err, "open popout window");
+                "2996 window action failed".to_owned()
+            })?;
+            return Ok(Value::Null);
+        }
+        // 报到照样交给内核记日志 (带导航类型与地址)。看门狗只看主页面, 弹出窗口不报到。
+        "ReportPageLoad" if window.label() == window::LABEL => shell.watchdog().report(),
         _ => {}
     }
     core.call(&method, args)

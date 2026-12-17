@@ -26,6 +26,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   Shrink,
+  SquareArrowOutUpRight,
   Star,
   Sun,
   Tag,
@@ -65,10 +66,13 @@ export interface ToolbarActions {
   print: () => void;
   viewSource: () => void;
   exportEml: () => void;
-  importEml: () => void;
-  showShortcuts: () => void;
-  toggleFocus: () => void;
+  /** 下面三个只在主窗口里有, 单独打开的邮件窗口 (components/popout-window.tsx) 里不显示。 */
+  importEml?: () => void;
+  showShortcuts?: () => void;
+  toggleFocus?: () => void;
   toggleBodyLight: () => void;
+  /** 在新窗口中打开 (同 Outlook); 不给时不显示, 如已经在单独窗口里、手机上。 */
+  openInWindow?: () => void;
 }
 
 interface Props {
@@ -127,8 +131,11 @@ export function EmailToolbar({
 
       <div className="min-w-2 flex-1" />
 
+      {!compact && actions.openInWindow && (
+        <Action icon={SquareArrowOutUpRight} label={t("在新窗口中打开")} onClick={actions.openInWindow} />
+      )}
       {!compact && <Action icon={Printer} label={t("打印")} onClick={actions.print} />}
-      {!compact && (
+      {!compact && actions.toggleFocus && (
         <Action
           icon={focusMode ? Shrink : Expand}
           label={focusMode ? t("退出全屏阅读") : t("全屏阅读")}
@@ -187,10 +194,12 @@ export function EmailToolbar({
           <DropdownMenuItem onSelect={actions.exportEml}>
             <Download className="size-4" />
             {t("导出为 .eml")}</DropdownMenuItem>
-          <DropdownMenuItem onSelect={actions.importEml}>
-            <Upload className="size-4" />
-            {t("导入 .eml 或 .zip")}</DropdownMenuItem>
-          {!compact && (
+          {actions.importEml && (
+            <DropdownMenuItem onSelect={actions.importEml}>
+              <Upload className="size-4" />
+              {t("导入 .eml 或 .zip")}</DropdownMenuItem>
+          )}
+          {!compact && actions.showShortcuts && (
             <>
               <DropdownMenuSeparator />
               <DropdownMenuItem onSelect={actions.showShortcuts}>
