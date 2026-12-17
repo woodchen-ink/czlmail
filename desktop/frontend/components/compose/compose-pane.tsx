@@ -147,6 +147,8 @@ interface Props {
   onPopOut?: (target: { accountId: string; draftId: string; subject: string }) => void;
   /** 外壳从别处 (双击列表里正开着的这封草稿) 要把面板挪到新窗口时调用, 同点按钮。 */
   popOutRef?: { current: (() => void) | null };
+  /** 草稿存好 (id 每次都换) 或丢弃 (id 为空) 之后: 独立的写信窗口据此登记自己正在写哪封 (lib/popout.ts)。 */
+  onDraftId?: (accountId: string, draftId: string) => void;
 }
 
 const AUTOSAVE_MS = 4000;
@@ -161,7 +163,7 @@ const LANGUAGES = ["简体中文", "English", "Čeština", "日本語", "한국�
  * 签名与引用不放进编辑器: 切换发件身份时签名要整体替换, 放在编辑器里就得在用户改过的 HTML 里
  * 找旧签名; 分开放, 发送时再按「正文 + 分隔线 + 签名 + 引用」拼起来。
  */
-export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourcePanel, onPopOut, popOutRef }: Props) {
+export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourcePanel, onPopOut, popOutRef, onDraftId }: Props) {
   useI18n();
   // 转发 (含多选后作为附件转发): 打开时就带着邮件原文 (.eml) 的也算, 续编草稿箱里的转发同样显示「转发」。
   const isForward = !!draft.forwardOf || !!draft.attachments?.some((a) => a.type === "message/rfc822");
@@ -447,6 +449,7 @@ export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourc
         const saved = await api.saveDraftRefs(req);
         draftId.current = saved.draftId;
         draftAccount.current = req.accountId;
+        onDraftId?.(req.accountId, saved.draftId);
         rebindBlobs(req.attachments ?? [], saved.attachments ?? [], had);
         return true;
       } catch (err) {
@@ -494,6 +497,7 @@ export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourc
           try {
             await api.discardDraft(draftAccount.current, draftId.current);
             draftId.current = "";
+            onDraftId?.(draftAccount.current, "");
           } catch (err) {
             toast.error(errorMessage(err));
             return leaveUnsaved(t("服务器上的草稿没能删除，仍要关闭？"));

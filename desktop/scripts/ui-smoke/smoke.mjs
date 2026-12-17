@@ -330,6 +330,8 @@ step("remote-image", async () => {
 
 step("attachments", async () => {
   await openEmail("a1/att1");
+  // 留一张图: 附件图标的颜色与形状只能用眼睛看。
+  await page.screenshot({ path: path.join(OUT, "attachments.png") });
   await page.locator('div[role=button][title^="notes.txt"]').click({ button: "right" });
   await click("预览", { sel: "[role=menuitem]" });
   const txt = await until("preview text", () => page.evaluate(() => document.querySelector("[role=dialog] pre")?.innerText));
@@ -458,6 +460,61 @@ step("reply", async () => {
   await page.getByRole("button", { name: "发送" }).last().click();
   const sent = await until("reply sent", async () => (await serverList("a1", "Email")).find((e) => e.mailboxIds.sent && /Reply from smoke/.test(JSON.stringify(e.bodyValues))), 15000);
   check(JSON.stringify(sent.inReplyTo) === JSON.stringify(["conv3@example.test"]), `In-Reply-To ${JSON.stringify(sent.inReplyTo)}`);
+});
+
+step("date-groups", async () => {
+  await sidebar("收件箱");
+  const set = (on) => page.evaluate(async (on) => {
+    const app = window.go.main.App;
+    await app.SaveSettings({ ...(await app.GetSettings()), listDateGroups: on });
+  }, on);
+  await set(true);
+  try {
+    const header = page.locator("[data-mail-list] li.sticky button[aria-expanded]").first();
+    await header.waitFor();
+    // 吸顶的组标题必须是不透明的底色, 否则滚过的邮件行会从标题下透出来。
+    const bg = await header.evaluate((b) => getComputedStyle(b.parentElement).backgroundColor);
+    check(!/rgba\(.*,\s*0?\.\d+\)|transparent/.test(bg), `group header background is see-through: ${bg}`);
+    const rows = (await rowKeys()).length;
+    await header.click();
+    await until("group collapsed", async () => (await header.getAttribute("aria-expanded")) === "false" && (await rowKeys()).length < rows);
+    await header.click();
+    await until("group expanded", async () => (await rowKeys()).length === rows);
+    await page.screenshot({ path: path.join(OUT, "date-groups.png") });
+  } finally {
+    await set(false);
+  }
+  await until("groups off", async () => (await page.locator("[data-mail-list] li.sticky").count()) === 0);
+});
+
+step("popout-draft", async () => {
+  // 空白的新邮件开在独立窗口里, 写上主题等它存成草稿。
+  await page.evaluate(() => window.go.main.App.OpenWindow("draft", "a1", "", ""));
+  const pop = await until("popout window", () => page.context().pages().find((p) => p.url().includes("popout=draft")), 15000);
+  const subject = pop.locator('input[placeholder="主题"]');
+  await subject.waitFor();
+  await subject.fill("UI smoke popout");
+  const draft = await until("popout draft on server", async () => (await serverList("a1", "Email")).find((e) => e.subject === "UI smoke popout" && e.mailboxIds.drafts), 15000);
+  const claimed = await until("draft registered", () => pop.evaluate(() => localStorage.getItem("czlmail.popout.openDrafts")));
+  check(claimed.includes(`a1/${draft.id}`), `registry ${claimed} lacks a1/${draft.id}`);
+  // 主窗口在草稿箱里点开同一封: 请那个窗口露面, 写信面板里不再开一份。
+  await sidebar("草稿");
+  await row(`a1/${draft.id}`).click();
+  await sleep(1500);
+  check((await page.locator('input[placeholder="主题"]:visible').count()) === 0, "the draft was opened in the compose pane as well");
+  // 再改一次: 草稿换了 id, 登记跟着换。
+  await subject.fill("UI smoke popout 2");
+  const saved = await until("popout draft saved again", async () => (await serverList("a1", "Email")).find((e) => e.subject === "UI smoke popout 2" && e.mailboxIds.drafts), 15000);
+  await until("registry follows the new id", async () => (await pop.evaluate(() => localStorage.getItem("czlmail.popout.openDrafts")) || "").includes(`a1/${saved.id}`));
+  // 窗口关掉后登记撤销, 主窗口照常在写信面板里打开。
+  await pop.evaluate(() => window.go.main.App.CloseWindow()).catch(() => {});
+  await until("popout closed", () => !page.context().pages().some((p) => p.url().includes("popout=draft")));
+  await until("draft row", async () => (await rowKeys()).includes(`a1/${saved.id}`));
+  await row(`a1/${saved.id}`).click();
+  const inPane = page.locator('input[placeholder="主题"]:visible');
+  await inPane.waitFor();
+  check((await inPane.inputValue()) === "UI smoke popout 2", "draft did not open in the compose pane after the window closed");
+  await click("关闭", { area: [300, -161] }).catch(() => {});
 });
 
 step("calendar", async () => {

@@ -19,7 +19,7 @@
   - 展开区里的一封（点选或键盘走到，`ListNav` 返回 `NavTarget.member`，记在 `pickedMember`）只作用于它自己——会话行那封在展开区里也有一行、键相同，不能按 selectedKey 推断。Shift+Delete（`trashForever`）不经回收站彻底删除，每次确认。移走展开区里不在本文件夹的那封后，选中回到该会话在列表里的行。
   - 已发送/草稿/已计划的列表行头像与名字显示收件人（摘要带 `to`）；头像即选择按钮（悬停变对勾），进入多选后左侧出勾选列。
 - 按会话显示可以关掉（`lib/conversation-view.ts`）：设置 → 阅读「按会话显示」（`conversationView`，默认开）是全部文件夹的默认，列表上方的按钮只改当前文件夹（localStorage `czlmail.conversationFolders`，只记与默认不同的；手机上不放这个按钮）。分组只在界面做（`threadRows(emails, flat)`），关掉后 `flatList` 让多选、未读判断都按单封算；草稿与已计划总是逐封。
-- 按日期分组（设置 → 阅读，`listDateGroups`，默认关；`lib/date-groups.ts`）：今天 / 昨天 / 本周各天 / 上周 / 两周前 / 三周前 / 本月早些时候 / 上月 / 更早，每周从星期一起，列表开头连续的置顶邮件自成一组；组标题吸顶、可收起（只记在内存），收起的行不参与键盘移动与范围多选。**吸顶的标题要用不透明底色**（`bg-background` 上再叠 `bg-muted`）：亮色的 `--muted` 是半透明的。
+- 按日期分组（设置 → 阅读，`listDateGroups`，默认关；`lib/date-groups.ts`）：今天 / 昨天 / 本周各天 / 上周 / 两周前 / 三周前 / 本月早些时候 / 上月 / 更早，每周从星期一起，列表开头连续的置顶邮件自成一组；组标题吸顶、可收起（只记在内存），收起的行不参与键盘移动与范围多选；列表开着跨过零点（定时器到下一个零点，窗口回到前台时再核对一次）会重新分组。**吸顶的标题要用不透明底色**（`bg-background` 上再叠 `bg-muted`）：亮色的 `--muted` 是半透明的。
 - 邮件列表工具栏右侧平时是「立即同步」，列表滚过一屏后换成「回到顶部」；撤销入口只保留在操作提示与 Ctrl/⌘+Z。
 - 托盘图标右上角画未读数角标（`core/tray_badge.rs`，内置 3x5 点阵数字，ICO 内嵌 PNG；`core/app/tray.rs` 交给宿主换图标），统计各账号收件箱未读、跳过静音账号（`core/app/unread.rs`）；同一个数经 `mail:unread` 事件 / `GetUnreadTotal` 画在左侧导航的邮件图标上。侧栏只有收件箱用红色角标（其它文件夹灰字），折叠的分组与共享账号名上显示其收件箱未读。
 
@@ -41,13 +41,13 @@
 - 右键菜单照搬 Bulwark：邮件行（`email-context-menu.tsx`，右键的邮件在多选中时作用于整个多选）与文件夹（标记已读 / 新建子文件夹 / 重命名 / 移动 / 导入 / 拉取全部 / 清空 / 删除 / 刷新）。「将文件夹标记为已读」「清空文件夹」在服务端按 Email/query 每批 500 处理（`core/syncer/mailbox_bulk.rs`），覆盖本地未缓存的邮件；清空与 Bulwark 相同是彻底删除，界面二次确认。
 - 复制邮件/会话链接：`czlmail://email|thread/<账号>/<id>`，Windows 启动时登记协议（HKCU），`core/app/open_requests.rs` 解析后交界面打开；会话链接打开其中最新一封，只含服务器 id 不含邮件内容。
 - 过滤规则：`core/sieve/` 生成脚本，元数据块与 Bulwark 相同；非编辑器生成的脚本只能用原始 Sieve 编辑器。
-- 导入 .eml / .zip（`core/app/mail_body.rs`）：限 5000 条、单封 64MB，防压缩炸弹。
-- 导出为 .zip（同文件，`ExportEmails` / `ExportMailbox` / `ExportMailboxes`）：多选、会话行、文件夹右键与「全部账号」里一类文件夹的右键；每封一个 .eml，文件名「日期 时分 主题」（本机时区，重名加序号），统一视图按账号分子文件夹。整夹导出列的是服务端的全部邮件（`core/syncer/raw.rs` 的 `mailbox_message_refs`，**一直取到服务器给不出新邮件为止**，不按「这一批不满」收尾：服务器可以把单次查询的上限收得比请求的小）；同时下载 4 封、逐封流式写进压缩包，下载失败的跳过并在结果里计数，一封都没成时不留空包。没有进度与取消；超过 5000 封的包不能完整导回。
+- 导入 .eml / .zip（`core/app/mail_body.rs`）：单封 64MB（按实际读出的字节数算，不信 zip 头，防压缩炸弹），一个包最多 20 万封；读文件在阻塞线程上逐封交给导入，不把整个包展开进内存。
+- 导出为 .zip（同文件，`ExportEmails` / `ExportMailbox` / `ExportMailboxes`）：多选、会话行、文件夹右键与「全部账号」里一类文件夹的右键；每封一个 .eml，文件名「日期 时分 主题」（本机时区，重名加序号），统一视图按账号分子文件夹。整夹导出列的是服务端的全部邮件（`core/syncer/raw.rs` 的 `mailbox_message_refs`，**一直取到服务器给不出新邮件为止**，不按「这一批不满」收尾：服务器可以把单次查询的上限收得比请求的小）；同时下载 4 封、逐封流式写进压缩包，下载失败的跳过并在结果里计数，一封都没成时不留空包。进度经 `mail:export-progress` 事件（已处理、总数，每 20 封一次）显示在提示里，提示上的「取消」调 `CancelExport`（把取消代次加一，进行中的导出发现代次变了就停下并删掉写了一半的包）；进度与取消都不区分是哪一次导出，所以界面同一时刻只跑一个（`runExport`）。
 - 界面没有自己菜单的地方不弹 WebView 自带的右键菜单（`lib/native-context-menu.ts`），输入框、可编辑区与选中的文字除外。
 
 ## 阅读
 
-- 夹在正文之间的内嵌媒体（`core/syncer/body.rs` 的 `inline_media_html`）：RFC 8621 把 multipart/mixed 里内联的图片、音频、视频只放进 `textBody` / `htmlBody`、不放进 `attachments`（iPhone 发照片就是这样，多半没有 Content-ID）。画得出的图片按部件顺序拼进 HTML（没有 Content-ID 的用 `czl-part-<partId>@local`），存为 inline 附件；HEIC、TIFF、音频、视频作为普通附件列在附件栏。旧缓存缺这类图片时（`core/store/query.rs` 的 `missing_inline_media`）读出来算正文未取、重新拉一次；**`FetchBody` 返回的一律报 `bodyFetched`**，否则服务器结果对不上时界面一直重拉、回复也不动。
+- 夹在正文之间的内嵌媒体（`core/syncer/body.rs` 的 `inline_media_html`）：RFC 8621 把 multipart/mixed 里内联的图片、音频、视频只放进 `textBody` / `htmlBody`、不放进 `attachments`（iPhone 发照片就是这样，多半没有 Content-ID）。画得出的图片按部件顺序拼进 HTML（没有 Content-ID 的用 `czl-part-<partId>@local`），存为 inline 附件；HEIC、TIFF、音频、视频作为普通附件列在附件栏。旧缓存缺这类图片时（`core/store/query.rs` 的 `missing_inline_media`，看 multipart/mixed 这类容器里直接放着的图片与整封只有一张图片的邮件）读出来算正文未取、重新拉一次；**`FetchBody` 返回的一律报 `bodyFetched`**，否则服务器结果对不上时界面一直重拉、回复也不动。
 - 附件与文件的类型图标共用 `lib/file-icon.ts`（先看扩展名，认不出再看 MIME）：只有 PDF、文档、表格、演示、图片上色，用 `globals.css` 的 `--file-*`（取自 `--event-*`），其余靠图标形状区分。
 - 阅读工具条的文字按工具条自己的宽度逐个收起（`lib/use-toolbar-labels.ts`，`collapse` 序号小的先收）：在 ResizeObserver 回调里直接改 `data-collapsed`，不走 state；这些按钮只过渡颜色，`transition-all` 会让量到的宽度是旧的。
 - 应用内预览只剩图片与纯文本；PDF 交给系统程序（WebView2 的 PDF 查看器加载不了应用自己提供的本地资源）。

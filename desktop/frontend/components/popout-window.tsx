@@ -25,6 +25,9 @@ import {
   CLOSE_REQUESTED_EVENT,
   WINDOW_CLOSE_EVENT,
   announceMailChanged,
+  answerDraftFocus,
+  claimDraft,
+  releaseDraft,
   takeDraftHandoff,
   type PopoutParams,
 } from "@/lib/popout";
@@ -32,6 +35,7 @@ import { printEmail } from "@/lib/print";
 import { shortcutActionOf } from "@/lib/shortcuts";
 import { useAppearance } from "@/lib/theme";
 import { CloseWindow } from "@/wailsjs/go/main/App";
+import { WindowShow } from "@/wailsjs/runtime/runtime";
 
 type Mode =
   | { kind: "loading" }
@@ -94,6 +98,25 @@ export function PopoutWindow({ params }: { params: PopoutParams }) {
       off();
     };
   }, [mode.kind, closeWindow, params.label]);
+
+  // 登记这个窗口正在写的草稿: 主窗口再点开同一封时请这个窗口露面, 不在写信面板里再开一份。
+  // 草稿每次保存都换 id, 由 ComposePane 的 onDraftId 跟着更新; 窗口关掉 (含被系统直接关掉) 时撤销。
+  const openDraftId = mode.kind === "compose" ? (mode.draft.draftId ?? "") : "";
+  const openDraftAccount = mode.kind === "compose" ? (mode.draft.accountId ?? accountId) : accountId;
+  useEffect(() => {
+    if (mode.kind !== "compose") return;
+    claimDraft(params.label, openDraftAccount, openDraftId);
+    const off = answerDraftFocus(params.label, WindowShow);
+    const release = () => releaseDraft(params.label);
+    window.addEventListener("pagehide", release);
+    return () => {
+      off();
+      window.removeEventListener("pagehide", release);
+      release();
+    };
+    // mode.key: 同一个窗口里换了一封 (阅读窗口里回复) 时重新登记。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode.kind, mode.kind === "compose" ? mode.key : 0, params.label]);
 
   // 文件夹 (移动到、所在文件夹的类别) 与标签。
   useEffect(() => {
@@ -304,6 +327,7 @@ export function PopoutWindow({ params }: { params: PopoutParams }) {
           void CloseWindow();
         }}
         onSent={() => announceMailChanged(accountId)}
+        onDraftId={(acc, id) => claimDraft(params.label, acc, id)}
       />
     );
   }

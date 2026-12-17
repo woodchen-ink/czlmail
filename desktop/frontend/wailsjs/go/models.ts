@@ -835,6 +835,7 @@ export namespace main {
 	    exported: number;
 	    failed: number;
 	    firstError: string;
+	    cancelled: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new ExportResult(source);
@@ -846,6 +847,7 @@ export namespace main {
 	        this.exported = source["exported"];
 	        this.failed = source["failed"];
 	        this.firstError = source["firstError"];
+	        this.cancelled = source["cancelled"];
 	    }
 	}
 	export class ImportResult {

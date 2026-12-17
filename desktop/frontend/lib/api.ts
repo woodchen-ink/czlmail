@@ -99,6 +99,8 @@ export const Events = {
   syncStatus: "mail:sync-status",
   newMail: "mail:new",
   pullProgress: "mail:pull-progress",
+  /** 导出成 .zip 的进度: (已处理的封数, 总封数)。 */
+  exportProgress: "mail:export-progress",
   unread: "mail:unread",
   pimChanged: "pim:changed",
   settingsChanged: "settings:changed",
@@ -211,6 +213,7 @@ export const api = {
   exportEmails: guard(App.ExportEmails),
   exportMailbox: guard(App.ExportMailbox),
   exportMailboxes: guard(App.ExportMailboxes),
+  cancelExport: guard(App.CancelExport),
   importEmails: guard(App.ImportEmails),
 
   listTemplates: guard(App.ListTemplates),
@@ -410,7 +413,7 @@ const ERROR_MESSAGES: Record<string, () => string> = {
   "2034": () => t("标签名不能以 $ 开头。"),
   "2035": () => t("标签只能使用英文字母、数字和常见符号，服务器不接受中文等其他字符。"),
   "2038": () => t("请先选择目标文件夹。"),
-  "2041": () => t("压缩包里的邮件太多，一次最多导入 5000 封。"),
+  "2041": () => t("压缩包里的邮件太多，一次最多导入 20 万封。"),
   "2050": () => t("请填写邮件服务器地址。"),
   "2051": () => t("请填写服务器地址、邮箱和应用专用密码。"),
   "2052": () => t("单点登录需要同时填写身份提供商地址和客户端 ID。"),

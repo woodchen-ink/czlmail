@@ -103,6 +103,8 @@ pub(crate) enum WindowAction {
     Minimise,
     ToggleMaximise,
     IsMaximised,
+    /// 把这个窗口唤到前台 (最小化时先还原): 草稿已经开在独立窗口里时, 主窗口请它露面而不是再开一份。
+    Show,
     /// 在 `--wails-draggable: drag` 的区域按住鼠标拖动 (boot.js 判断)。
     StartDrag,
 }
@@ -121,6 +123,14 @@ pub(crate) fn czl_window(window: WebviewWindow, action: WindowAction) -> Result<
             .map(|()| !maximized)
         }),
         WindowAction::IsMaximised => window.is_maximized(),
+        WindowAction::Show => {
+            if window.is_minimized().unwrap_or(false) {
+                let _ = window.unminimize();
+            }
+            let shown = window.show().map(|()| false);
+            crate::window_state::raise(&window);
+            shown
+        }
         WindowAction::StartDrag => window.start_dragging().map(|()| false),
     };
     result.map_err(|err| {

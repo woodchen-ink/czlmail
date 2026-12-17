@@ -6,6 +6,7 @@
 //   EventsOn / EventsOnMultiple / EventsOff / EventsOffAll  后端事件 (单一 Tauri 事件 czl:event 分发)
 //   BrowserOpenURL                                          系统浏览器 (只放行 http / https / mailto)
 //   WindowMinimise / WindowToggleMaximise / WindowIsMaximised  界面自绘的窗口按钮
+//   WindowShow                                             把本窗口唤到前台 (独立窗口, 见 lib/popout.ts)
 //   OnFileDrop / OnFileDropOff                              系统拖入的文件 (见下面「拖放」)
 //   Environment                                             平台
 // 另外两处没有经过运行时的 Wails 约定也在这里接上:
@@ -178,6 +179,7 @@
     WindowMinimise: function () { win("minimise"); },
     WindowToggleMaximise: function () { win("toggleMaximise"); },
     WindowIsMaximised: function () { return win("isMaximised"); },
+    WindowShow: function () { win("show"); },
     // useDropTarget (只在 --wails-drop-target 区域触发) 界面没用, 一律整窗口接收。
     OnFileDrop: function (cb) { dropHandlers.push(cb); },
     OnFileDropOff: function () { dropHandlers = []; },

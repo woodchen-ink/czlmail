@@ -84,7 +84,11 @@ export function takeDraftHandoff(accountId: string, draftId: string): DraftHando
  * 弹出窗口里改了邮件 (删除、移动、旗标、发送……) 时告诉主窗口重新加载列表, 不等下一次同步的 mail:changed。
  * 同源的窗口用 BroadcastChannel 互通。
  */
-export type WindowMessage = { type: "mail-changed"; accountId: string };
+export type WindowMessage =
+  | { type: "mail-changed"; accountId: string }
+  /** 主窗口请写着这封草稿的窗口露面 (见 focusDraftWindow); 那个窗口回 draft-focused。 */
+  | { type: "focus-draft"; label: string }
+  | { type: "draft-focused"; label: string };
 
 const CHANNEL = "czlmail.windows";
 
@@ -104,6 +108,86 @@ export function onWindowMessage(cb: (message: WindowMessage) => void): () => voi
   const channel = new BroadcastChannel(CHANNEL);
   channel.onmessage = (e: MessageEvent<WindowMessage>) => cb(e.data);
   return () => channel.close();
+}
+
+/* ---------- 正在独立窗口里写的草稿 ---------- */
+
+/**
+ * 写信窗口登记自己正在写哪封草稿 (窗口标签 → 「账号/草稿 id」, 存 localStorage, 各窗口共用)。
+ * 主窗口打开草稿前先查: 已经开在某个窗口里就请那个窗口露面, 不在写信面板里再开一份 ——
+ * 两处同时编辑, 各自「建新删旧」地保存, 会留下重复的草稿。
+ * 草稿每次保存都换 id, 所以不能只靠壳按最初的 id 拼出的窗口标签来认。
+ */
+const OPEN_DRAFTS_KEY = "czlmail.popout.openDrafts";
+/** 窗口应答的时限: 同一台机器上的窗口之间一般几毫秒; 超时的当作窗口已经不在 (崩溃、被强行关掉), 清掉登记。 */
+const FOCUS_TIMEOUT_MS = 400;
+
+function readOpenDrafts(): Record<string, string> {
+  try {
+    const v: unknown = JSON.parse(localStorage.getItem(OPEN_DRAFTS_KEY) ?? "{}");
+    if (!v || typeof v !== "object" || Array.isArray(v)) return {};
+    return Object.fromEntries(Object.entries(v).filter(([, key]) => typeof key === "string")) as Record<string, string>;
+  } catch {
+    return {};
+  }
+}
+
+function writeOpenDrafts(next: Record<string, string>) {
+  try {
+    if (Object.keys(next).length > 0) localStorage.setItem(OPEN_DRAFTS_KEY, JSON.stringify(next));
+    else localStorage.removeItem(OPEN_DRAFTS_KEY);
+  } catch {
+    // 登记不上时退回原来的行为 (主窗口可能再开一份), 不影响写信。
+  }
+}
+
+/** 写信窗口登记 (或更新) 自己正在写的草稿; draftId 为空 (还没存过、已丢弃) 时撤销登记。 */
+export function claimDraft(label: string, accountId: string, draftId: string) {
+  if (!label) return;
+  const next = readOpenDrafts();
+  if (draftId) next[label] = `${accountId}/${draftId}`;
+  else delete next[label];
+  writeOpenDrafts(next);
+}
+
+/** 写信窗口关闭时撤销登记。 */
+export function releaseDraft(label: string) {
+  claimDraft(label, "", "");
+}
+
+/**
+ * 这封草稿正开在某个写信窗口里时请它露面, 返回 true (调用方不要再打开它)。
+ * 登记着但窗口没应答的当作窗口已经不在, 清掉登记后返回 false。
+ */
+export async function focusDraftWindow(accountId: string, draftId: string): Promise<boolean> {
+  if (!draftId || typeof BroadcastChannel === "undefined") return false;
+  const key = `${accountId}/${draftId}`;
+  const label = Object.entries(readOpenDrafts()).find(([, k]) => k === key)?.[0];
+  if (!label) return false;
+  const answered = await new Promise<boolean>((resolve) => {
+    const channel = new BroadcastChannel(CHANNEL);
+    const done = (ok: boolean) => {
+      clearTimeout(timer);
+      channel.close();
+      resolve(ok);
+    };
+    const timer = setTimeout(() => done(false), FOCUS_TIMEOUT_MS);
+    channel.onmessage = (e: MessageEvent<WindowMessage>) => {
+      if (e.data.type === "draft-focused" && e.data.label === label) done(true);
+    };
+    channel.postMessage({ type: "focus-draft", label } satisfies WindowMessage);
+  });
+  if (!answered) releaseDraft(label);
+  return answered;
+}
+
+/** 写信窗口: 被请露面时把自己唤到前台并应答。返回取消监听的函数。 */
+export function answerDraftFocus(label: string, show: () => void): () => void {
+  return onWindowMessage((m) => {
+    if (m.type !== "focus-draft" || m.label !== label) return;
+    show();
+    post({ type: "draft-focused", label });
+  });
 }
 
 /* ---------- 关闭写信窗口 ---------- */

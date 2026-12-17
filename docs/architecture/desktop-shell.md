@@ -13,7 +13,7 @@
   - 关闭：系统的关闭（Alt+F4、任务栏）先以 `window:close-requested` 事件交给页面，写信窗口存好草稿后自己调 `CloseWindow`（弹出窗口里直接销毁）；页面没响应时 5 秒内再关一次直接关。界面自绘的关闭按钮先派发可取消的 `czlmail:window-close`。
   - 阅读窗口与写信窗口各记一份位置与大小（`popout-message-window.json` / `popout-draft-window.json`，格式同 `window.json`），已开着几个时依次错开。只有主页面向看门狗报到；文件对话框挂在有焦点的弹出窗口上。
   - 弹出窗口里的改动经 BroadcastChannel `czlmail.windows` 通知主窗口重载列表；写信面板挪到新窗口时，回复 / 转发的原邮件与 References 经 localStorage 交接（存下来的草稿只有 In-Reply-To）。
-  - 已知限制：草稿在独立窗口里开着时，主窗口单击它仍会在写信面板里再开一份（自动保存后草稿换了 id，双击也找不到原窗口），两处同时编辑会留下重复草稿。
+  - 写信窗口登记自己正在写的草稿（localStorage `czlmail.popout.openDrafts`：窗口标签 → 「账号/草稿 id」，每次保存后经 `ComposePane` 的 `onDraftId` 更新——草稿每存一次换一个 id，壳按最初的 id 拼的标签认不出来）。主窗口打开草稿前先查（`focusDraftWindow`）：登记着就经 BroadcastChannel 请那个窗口露面（`WindowShow`，壳的 `WindowAction::Show`），400ms 内没应答的当作窗口已不在、清掉登记照常打开。**不能两处同时编辑同一封草稿**：各自「建新删旧」地保存会留下重复的草稿。
 - 设置与 AI 助手没有顶行：Windows 上内容区上方留 40px 拖动区给窗口按钮（只在 `html.win`）。
 - 从托盘恢复（`window::show`）：窗口最小化时才 `unminimize`（无条件还原会把最大化的窗口变回普通大小），再 `show`，抢前台走 `rust-platform-ffi/src/window.rs` 的 `raise_to_foreground`（AttachThreadInput 挂到当前前台线程后 SetForegroundWindow）。**不要用「置顶再取消」那套**：取消那一步没落地窗口就会一直压在所有程序上面。
 - 托盘用 Tauri 的 `TrayIconBuilder`。Windows 托盘图标是多帧 ico（16 / 20 符号、24 / 32 完整标志），按主显示器缩放挑帧，不交给解码器（它总取最大一帧，100% 缩放下会糊）。macOS 菜单栏是模板图 `build/tray/menubar@2x.png`，点击出菜单（打开/退出），未读数显示在图标右侧与 Dock 角标；窗口隐藏后点 Dock 图标经 `RunEvent::Reopen` 找回。
