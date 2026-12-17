@@ -16,6 +16,8 @@ pub const SETTING_MCP_ALLOW_MODIFY: &str = "mcpAllowModify";
 pub const SETTING_MCP_TOKEN: &str = "mcpToken";
 /// 收藏的文件, JSON 数组, 元素为 "账号/节点id"。
 pub const SETTING_FILE_FAVORITES: &str = "fileFavorites";
+/// 从收件人候选中移除的地址, JSON 对象: 小写地址 → 移除时间 (Unix 秒)。只存在本机, 不同步。
+pub const SETTING_HIDDEN_RECIPIENTS: &str = "hiddenRecipients";
 /// 上次检查更新的时间 (Unix 秒)。
 pub const SETTING_UPDATE_CHECKED_AT: &str = "updateCheckedAt";
 

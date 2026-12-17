@@ -220,6 +220,7 @@ fn principals_to_recipients(list: &[Value]) -> Vec<Recipient> {
         .map(|p| Recipient {
             name: principal_name(&p.name, &p.description, &p.email),
             email: p.email,
+            recent: false,
         })
         .collect()
 }
@@ -275,6 +276,7 @@ mod tests {
         let one = || Recipient {
             name: "Zuzana".into(),
             email: "zn@example.test".into(),
+            recent: false,
         };
         let got = t.app.directory_cached("k", async { Ok(vec![one()]) }).await;
         assert_eq!(got, [one()]);

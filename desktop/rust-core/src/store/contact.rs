@@ -9,7 +9,8 @@ use crate::gojson;
 use crate::gostrings::to_lower;
 
 use super::{
-    Store, StoreError, StoreResult, TRUSTED_SENDERS_BOOK, normalize_address,
+    SETTING_HIDDEN_RECIPIENTS, Store, StoreError, StoreResult, TRUSTED_SENDERS_BOOK,
+    normalize_address,
     pim_objects::{MyRights, decode_rights, encode_rights},
     sql_util::escape_like,
 };
@@ -77,6 +78,9 @@ pub struct ContactSummary {
 pub struct Recipient {
     pub name: String,
     pub email: String,
+    /// 只来自最近往来 (不在通讯录、目录里): 界面上可以从候选中移除。
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub recent: bool,
 }
 
 /// 用全量列表替换某账号的通讯录。
@@ -304,51 +308,115 @@ impl Store {
 
     /// 在最近的往来邮件里找地址 (发件人、收件人、抄送), 按出现次数排序。
     /// 通讯录只收了少数人, 平时写信的对象大多只存在于往来记录里。
+    ///
+    /// 同一地址在不同邮件里常带着不同的显示名 (对方手机里的 "Novi kontakt [a@b]"、"姓 名" / "名 姓"、昵称)。
+    /// 取出现次数最多的那个, 一样多时取最近的; 含 "@" 的显示名 (多半是把地址又抄了一遍) 排在最后。
+    /// 以前用 MAX(name), 结果是字母序最靠后的那个, 一封邮件里的怪名字就能盖过几十封里的真名。
+    ///
+    /// 用户从候选中移除过的地址 ([`Store::hide_recipient`]) 不再列出, 直到它又出现在更新的邮件里。
     pub fn search_correspondents(&self, query: &str, limit: i64) -> StoreResult<Vec<Recipient>> {
         let q = to_lower(query.trim());
         if q.is_empty() {
             return Ok(Vec::new());
         }
+        let hidden = self.hidden_recipients();
         let like = format!("%{}%", escape_like(&q));
         let prefix = format!("{}%", escape_like(&q));
+        let fetch = limit.saturating_add(i64::try_from(hidden.len()).unwrap_or(i64::MAX));
         self.read(|db| {
             let mut stmt = db
                 .prepare(
                     r"WITH recent AS (
-                        SELECT from_json, to_json, cc_json FROM emails ORDER BY received_at DESC LIMIT 5000
+                        SELECT from_json, to_json, cc_json, received_at FROM emails ORDER BY received_at DESC LIMIT 5000
                     ), addrs AS (
-                        SELECT json_extract(a.value, '$.name') AS name, LOWER(json_extract(a.value, '$.email')) AS email
+                        SELECT NULLIF(TRIM(json_extract(a.value, '$.name')), '') AS name,
+                            LOWER(json_extract(a.value, '$.email')) AS email, r.received_at AS at
                         FROM recent r, json_each(r.from_json) a
                         UNION ALL
-                        SELECT json_extract(a.value, '$.name'), LOWER(json_extract(a.value, '$.email'))
+                        SELECT NULLIF(TRIM(json_extract(a.value, '$.name')), ''), LOWER(json_extract(a.value, '$.email')), r.received_at
                         FROM recent r, json_each(r.to_json) a
                         UNION ALL
-                        SELECT json_extract(a.value, '$.name'), LOWER(json_extract(a.value, '$.email'))
+                        SELECT NULLIF(TRIM(json_extract(a.value, '$.name')), ''), LOWER(json_extract(a.value, '$.email')), r.received_at
                         FROM recent r, json_each(r.cc_json) a
+                    ), hits AS (
+                        SELECT email, COUNT(*) AS n, MAX(at) AS last
+                        FROM addrs
+                        WHERE email IN (
+                            SELECT email FROM addrs
+                            WHERE email LIKE ?1 ESCAPE '\' OR LOWER(COALESCE(name, '')) LIKE ?1 ESCAPE '\'
+                        )
+                        GROUP BY email
+                    ), names AS (
+                        SELECT email, name, ROW_NUMBER() OVER (
+                            PARTITION BY email ORDER BY INSTR(name, '@') > 0, COUNT(*) DESC, MAX(at) DESC
+                        ) AS rank
+                        FROM addrs
+                        WHERE name IS NOT NULL AND LOWER(name) <> email AND email IN (SELECT email FROM hits)
+                        GROUP BY email, name
                     )
-                    SELECT MAX(COALESCE(name, '')), email, COUNT(*) AS n
-                    FROM addrs
-                    WHERE email LIKE ?1 ESCAPE '\' OR LOWER(COALESCE(name, '')) LIKE ?1 ESCAPE '\'
-                    GROUP BY email
-                    ORDER BY CASE WHEN email LIKE ?2 ESCAPE '\' THEN 0 ELSE 1 END, n DESC
+                    SELECT COALESCE(names.name, ''), hits.email, hits.last
+                    FROM hits LEFT JOIN names ON names.email = hits.email AND names.rank = 1
+                    ORDER BY CASE WHEN hits.email LIKE ?2 ESCAPE '\' THEN 0 ELSE 1 END, hits.n DESC
                     LIMIT ?3",
                 )
                 .map_err(StoreError::query)?;
             let rows = stmt
-                .query_map(params![like, prefix, limit], |row| {
-                    Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+                .query_map(params![like, prefix, fetch], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, Option<String>>(1)?,
+                        row.get::<_, Option<i64>>(2)?,
+                    ))
                 })
                 .map_err(StoreError::query)?;
             let mut out = Vec::new();
             for row in rows {
-                let (name, email) = row.map_err(StoreError::query)?;
-                match email {
-                    Some(email) if email.contains('@') => out.push(Recipient { name, email }),
-                    _ => {}
+                let (name, email, last) = row.map_err(StoreError::query)?;
+                let Some(email) = email.filter(|e| e.contains('@')) else {
+                    continue;
+                };
+                if hidden
+                    .get(&email)
+                    .is_some_and(|at| *at >= last.unwrap_or(0))
+                {
+                    continue;
+                }
+                out.push(Recipient {
+                    name,
+                    email,
+                    recent: true,
+                });
+                if i64::try_from(out.len()).unwrap_or(i64::MAX) >= limit {
+                    break;
                 }
             }
             Ok(out)
         })
+    }
+
+    /// 从收件人候选中移除一个只来自往来记录的地址 (写错的地址、不再用的旧地址)。
+    /// 只记下地址和移除时间, 不动邮件; 以后的邮件里再出现这个地址时它会回到候选中。
+    pub fn hide_recipient(&self, email: &str) -> StoreResult<()> {
+        let email = to_lower(email.trim());
+        if email.is_empty() {
+            return Ok(());
+        }
+        let mut hidden = self.hidden_recipients();
+        hidden.insert(email, jiff::Timestamp::now().as_second());
+        let data = gojson::to_string(&hidden).unwrap_or_default();
+        self.set_string_setting(SETTING_HIDDEN_RECIPIENTS, &data)
+    }
+
+    /// 地址 → 从候选中移除的时间 (Unix 秒)。没有设置或内容损坏时为空。
+    fn hidden_recipients(&self) -> HashMap<String, i64> {
+        self.string_setting(SETTING_HIDDEN_RECIPIENTS)
+            .ok()
+            .and_then(|raw| {
+                serde_json::from_str::<Option<HashMap<String, i64>>>(&raw)
+                    .ok()
+                    .flatten()
+            })
+            .unwrap_or_default()
     }
 
     /// 在全部账号的联系人里按姓名或地址前缀/子串检索邮箱, 供收件人补全。
@@ -381,7 +449,11 @@ impl Store {
             for row in rows {
                 let (name, email) = row.map_err(StoreError::query)?;
                 match email {
-                    Some(email) if !email.is_empty() => out.push(Recipient { name, email }),
+                    Some(email) if !email.is_empty() => out.push(Recipient {
+                        name,
+                        email,
+                        recent: false,
+                    }),
                     _ => {}
                 }
             }
@@ -533,6 +605,66 @@ mod tests {
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].email, "zhang_wei@example.com");
         assert_eq!(got[0].name, "Zhang_Wei");
+    }
+
+    /// 显示名取出现最多的 (一样多取最近的), 不取字母序最大的; 移除的地址在出现新邮件前不再列出。
+    #[test]
+    fn correspondent_name_and_hidden() {
+        let (store, _dir) = testing::open();
+        let insert = |id: &str, to: &str, at: i64| {
+            store
+                .write(|tx| {
+                    tx.execute(
+                        "INSERT INTO emails (account_id, id, to_json, received_at) VALUES ('c', ?1, ?2, ?3)",
+                        params![id, to, at],
+                    )
+                    .map_err(StoreError::query)?;
+                    Ok(())
+                })
+                .unwrap();
+        };
+        let erika = |name: &str| format!(r#"[{{"name":"{name}","email":"Erika@Example.com"}}]"#);
+        insert("m1", &erika("Erika K"), 100);
+        insert("m2", &erika("Erika K"), 101);
+        insert("m3", &erika("Novi kontakt [erika@example.com]"), 102);
+        insert("m4", &erika("Novi kontakt [erika@example.com]"), 103);
+        insert("m5", &erika("Novi kontakt [erika@example.com]"), 104);
+        insert("m6", &erika("Kubeckova Erika"), 105);
+        insert(
+            "m7",
+            r#"[{"name":"","email":"erika.typo@example.com"}]"#,
+            106,
+        );
+
+        let got = store.search_correspondents("erik", 10).unwrap();
+        let pairs: Vec<(&str, &str)> = got
+            .iter()
+            .map(|r| (r.name.as_str(), r.email.as_str()))
+            .collect();
+        // 含 "@" 的名字即使次数最多也排在后面; "Erika K" 与 "Kubeckova Erika" 之间比次数。
+        assert_eq!(
+            pairs,
+            [
+                ("Erika K", "erika@example.com"),
+                ("", "erika.typo@example.com")
+            ]
+        );
+        assert!(got.iter().all(|r| r.recent));
+
+        store.hide_recipient(" Erika.Typo@example.com ").unwrap();
+        let got = store.search_correspondents("erik", 10).unwrap();
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].email, "erika@example.com");
+
+        // 之后又有邮件用到这个地址, 它回到候选中。
+        let later = jiff::Timestamp::now().as_second() + 60;
+        insert(
+            "m8",
+            r#"[{"name":"","email":"erika.typo@example.com"}]"#,
+            later,
+        );
+        let got = store.search_correspondents("typo", 10).unwrap();
+        assert_eq!(got.len(), 1);
     }
 
     /// 邮件里点开地址时按邮箱找联系人: 任一邮箱完全相同才算 (不是子串), 不分大小写,

@@ -314,6 +314,10 @@ export function GetVersion() {
   return window['go']['main']['App']['GetVersion']();
 }
 
+export function HideRecipient(arg1) {
+  return window['go']['main']['App']['HideRecipient'](arg1);
+}
+
 export function IgnoreReadReceipt(arg1, arg2) {
   return window['go']['main']['App']['IgnoreReadReceipt'](arg1, arg2);
 }

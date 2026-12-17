@@ -163,6 +163,8 @@ export function GetVacation(arg1:string):Promise<main.Vacation>;
 
 export function GetVersion():Promise<string>;
 
+export function HideRecipient(arg1:string):Promise<void>;
+
 export function IgnoreReadReceipt(arg1:string,arg2:string):Promise<void>;
 
 export function ImportCalendarFile(arg1:string,arg2:string):Promise<number>;

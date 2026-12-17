@@ -978,6 +978,7 @@
   "服务器最多支持延后 {0} 天发送": "The server allows scheduling up to {0} days ahead",
   "翻译成{0}": "Translate into {0}",
   "移除 {0}": "Remove {0}",
+  "从候选中移除": "Remove from suggestions",
   "已导入 {0} 位联系人到「{1}」": "Imported {0} contacts into “{1}”",
   "已删除 {0} 位联系人": "Deleted {0} contacts",
   "已移动到「{0}」": "Moved to “{0}”",

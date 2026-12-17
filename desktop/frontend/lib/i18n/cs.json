@@ -978,6 +978,7 @@
   "服务器最多支持延后 {0} 天发送": "Server umožňuje odložit odeslání nejvýše o počet dní: {0}",
   "翻译成{0}": "Přeložit do jazyka: {0}",
   "移除 {0}": "Odebrat {0}",
+  "从候选中移除": "Odebrat z nabídky",
   "已导入 {0} 位联系人到「{1}」": "Importováno kontaktů do „{1}“: {0}",
   "已删除 {0} 位联系人": "Smazáno kontaktů: {0}",
   "已移动到「{0}」": "Přesunuto do „{0}“",

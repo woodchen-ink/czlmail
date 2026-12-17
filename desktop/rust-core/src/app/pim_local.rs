@@ -30,6 +30,11 @@ pub(super) fn method(name: &str) -> Option<LocalMethod> {
             |a, args| reply(a.store()?.contacts_with_email(&args.get::<String>(0)?)?)
         }
         "SearchRecipients" => |a, args| reply(search_recipients(a, &args.get::<String>(0)?)?),
+        // 收件人候选里点 × 或按 Delete: 这个往来地址不再出现在候选中。
+        "HideRecipient" => |a, args| {
+            a.store()?.hide_recipient(&args.get::<String>(0)?)?;
+            Ok(Value::Null)
+        },
         "ListFiles" => |a, args| {
             reply(
                 a.store()?
