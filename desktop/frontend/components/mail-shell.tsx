@@ -7,6 +7,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import {
   Archive,
   ArrowUpToLine,
+  Download,
   FolderInput,
   Forward,
   Funnel,
@@ -1547,6 +1548,74 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
     [showsMailbox, loadMailboxes, reload],
   );
 
+  /**
+   * 导出的结果: 取消了保存对话框 (path 为空且没有失败) 时收起提示, 部分失败时说出第一条原因。
+   */
+  const exportDone = useCallback((res: main.ExportResult | null, toastId: string) => {
+    if (!res || (!res.path && res.failed === 0)) {
+      toast.dismiss(toastId);
+      return;
+    }
+    if (res.failed > 0) {
+      toast.warning(t("导出 {0} 封，失败 {1} 封：{2}", res.exported, res.failed, res.firstError), { id: toastId });
+    } else {
+      toast.success(t("已导出 {0} 封到 {1}", res.exported, res.path), { id: toastId });
+    }
+  }, []);
+
+  /**
+   * 右键「导出为 .eml / .zip」: 一封存成 .eml (同阅读栏「导出为 .eml」); 多封 (会话行代表的整个会话也是) 存成一个 .zip,
+   * 每封一个 .eml, 「导入 .eml 或 .zip」可以原样导回。同一会话的 .zip 用会话主题起名。
+   */
+  const exportKeys = useCallback(
+    async (keys: string[]) => {
+      if (keys.length === 0) return;
+      if (keys.length === 1) {
+        const { accountId: acc, id } = parseEmailKey(keys[0]);
+        try {
+          const path = await api.exportEmail(acc, id);
+          if (path) toast.success(t("已导出到 {0}", path));
+        } catch (err) {
+          toast.error(errorMessage(err));
+        }
+        return;
+      }
+      const rows = keys.map((key) => emailsRef.current.find((e) => emailKey(e) === key));
+      const first = rows[0];
+      const oneThread = !!first?.threadId && rows.every((e) => e && threadKey(e) === threadKey(first));
+      const name = oneThread && first.subject ? first.subject : t("导出的邮件");
+      const toastId = `export:${keys[0]}`;
+      toast.loading(t("正在导出 {0} 封邮件…", keys.length), { id: toastId });
+      try {
+        exportDone(await api.exportEmails(keys, name), toastId);
+      } catch (err) {
+        toast.error(errorMessage(err), { id: toastId });
+      }
+    },
+    [exportDone],
+  );
+
+  /** 「全部账号」里一类文件夹的右键「导出」: 各账号的同类文件夹进同一个 .zip, 每个账号一个子文件夹。 */
+  const exportUnified = useCallback(
+    async (boxes: { accountId: string; mailbox: Mailbox; accountLabel: string }[], label: string) => {
+      const withMail = boxes.filter((b) => b.mailbox.totalEmails > 0);
+      if (withMail.length === 0) return;
+      const toastId = `export:unified:${label}`;
+      toast.loading(t("正在导出「{0}」…", label), { id: toastId });
+      try {
+        const res = await api.exportMailboxes(
+          withMail.map((b) => `${b.accountId}/${b.mailbox.id}`),
+          withMail.map((b) => b.accountLabel),
+          label,
+        );
+        exportDone(res, toastId);
+      } catch (err) {
+        toast.error(errorMessage(err), { id: toastId });
+      }
+    },
+    [exportDone],
+  );
+
   const importEmails = useCallback(() => {
     // 统一视图不是一个文件夹, 不知道导入到哪个账号。
     if (unified || !accountId || !mailboxId) {
@@ -1558,7 +1627,7 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
 
   /** 侧栏文件夹右键菜单里涉及邮件的操作。标记已读与清空同样先显示结果, 后台逐批处理。 */
   const folderAction = useCallback(
-    async (acc: string, action: "markRead" | "import" | "empty" | "refresh", box: Mailbox) => {
+    async (acc: string, action: "markRead" | "import" | "export" | "empty" | "refresh", box: Mailbox) => {
       const name = mailboxLabel(box);
       const isCurrent = showsMailbox(acc, box.id);
       // 列表里属于这个文件夹的邮件; 未读视图分不出, 等重新加载。
@@ -1567,6 +1636,15 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
       switch (action) {
         case "import":
           return importInto(acc, box.id);
+        case "export":
+          // 整个文件夹在服务端的全部邮件, 不只是已经加载到本地的那一段。
+          toast.loading(t("正在导出「{0}」…", name), { id: toastId });
+          try {
+            exportDone(await api.exportMailbox(acc, box.id, name), toastId);
+          } catch (err) {
+            toast.error(errorMessage(err), { id: toastId });
+          }
+          return;
         case "refresh":
           try {
             await api.syncNow(acc);
@@ -1623,7 +1701,7 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
         }
       }
     },
-    [unified, showsMailbox, importInto, loadMailboxes, reload, adjustUnread],
+    [unified, showsMailbox, importInto, exportDone, loadMailboxes, reload, adjustUnread],
   );
 
   /**
@@ -1767,6 +1845,7 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
           markReadOnReply(email);
         }),
       forwardAsAttachments,
+      exportEmails: exportKeys,
       archive: archiveIds,
       trash: trashIds,
       move: moveIds,
@@ -1777,7 +1856,7 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
       togglePin,
       setLabel: setLabelIds,
     }),
-    [withDetail, startReply, setDraft, markReadOnReply, forwardAsAttachments, archiveIds, trashIds, moveIds, junkIds, markReadIds, toggleFlag, taskFlagIds, togglePin, setLabelIds],
+    [withDetail, startReply, setDraft, markReadOnReply, forwardAsAttachments, exportKeys, archiveIds, trashIds, moveIds, junkIds, markReadIds, toggleFlag, taskFlagIds, togglePin, setLabelIds],
   );
   // 会话行的右键菜单: 删除、归档、移动、垃圾邮件、标为已读作用于整个会话 (展开区里的成员行用 menuActions, 只作用于那一封)。
   const threadMenuActions = useMemo<EmailMenuActions>(
@@ -1785,11 +1864,12 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
       ...menuActions,
       archive: (keys) => onRows(keys, false, archiveIds),
       trash: (keys) => deleteRows(keys),
+      exportEmails: (keys) => onRows(keys, false, exportKeys),
       move: (keys, acc, target) => onRows(keys, false, (all) => moveIds(all, acc, target)),
       junk: (keys, junk) => onRows(keys, false, (all) => junkIds(all, junk)),
       markRead: (keys, read) => markRowsRead(keys, read),
     }),
-    [menuActions, onRows, deleteRows, archiveIds, moveIds, junkIds, markRowsRead],
+    [menuActions, onRows, deleteRows, archiveIds, moveIds, junkIds, markRowsRead, exportKeys],
   );
 
   /**
@@ -2236,6 +2316,7 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
                 }}
                 onMailboxesChanged={loadMailboxes}
                 onFolderAction={folderAction}
+                onExportUnified={exportUnified}
                 onDropEmails={dropIds}
               />
             </ScrollArea>
@@ -2390,6 +2471,9 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
                           {t("取消星标")}</DropdownMenuItem>
                       </>
                     )}
+                    <DropdownMenuItem onSelect={() => onRows([...checked], false, exportKeys)}>
+                      <Download className="size-4" />
+                      {t("导出为 .zip")}</DropdownMenuItem>
                     <DropdownMenuItem onSelect={() => onRows([...checked], false, (keys) => junkIds(keys, currentKind !== "junk"))}>
                       <ShieldAlert className="size-4" />
                       {currentKind === "junk" ? t("不是垃圾邮件") : t("标记为垃圾邮件")}
@@ -2477,6 +2561,7 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
                     mailboxId={boxOf(email)}
                     currentKind={currentKind}
                     knownLabels={labelsByAccount[email.accountId] ?? []}
+                    conversation={!member && !flatList && !!email.threadId && (email.threadCount ?? 0) >= 2}
                     actions={member ? menuActions : threadMenuActions}
                   >
                     {row}

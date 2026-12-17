@@ -190,6 +190,18 @@ export function ExportEmail(arg1, arg2) {
   return window['go']['main']['App']['ExportEmail'](arg1, arg2);
 }
 
+export function ExportEmails(arg1, arg2) {
+  return window['go']['main']['App']['ExportEmails'](arg1, arg2);
+}
+
+export function ExportMailbox(arg1, arg2, arg3) {
+  return window['go']['main']['App']['ExportMailbox'](arg1, arg2, arg3);
+}
+
+export function ExportMailboxes(arg1, arg2, arg3) {
+  return window['go']['main']['App']['ExportMailboxes'](arg1, arg2, arg3);
+}
+
 export function ExportNoteVault(arg1) {
   return window['go']['main']['App']['ExportNoteVault'](arg1);
 }

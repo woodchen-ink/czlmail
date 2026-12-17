@@ -826,6 +826,24 @@ export namespace main {
 	    }
 	}
 	
+	export class ExportResult {
+	    path: string;
+	    exported: number;
+	    failed: number;
+	    firstError: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ExportResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.path = source["path"];
+	        this.exported = source["exported"];
+	        this.failed = source["failed"];
+	        this.firstError = source["firstError"];
+	    }
+	}
 	export class ImportResult {
 	    imported: number;
 	    failed: number;
