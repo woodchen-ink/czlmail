@@ -155,6 +155,7 @@ fn setup(
         },
     );
     handle.manage(shell.clone());
+    handle.manage(window::Popouts::new(Some(data_dir.clone())));
     std::thread::spawn(move || drop::clean_old(&drop_root));
 
     if window::HIDE_ON_CLOSE {
@@ -203,6 +204,13 @@ fn start_core(core: &Arc<App>, shell: &Shell) {
 
 fn on_window_event(window: &tauri::Window<Wry>, event: &WindowEvent) {
     if window.label() != window::LABEL {
+        // 写信的弹出窗口先存草稿再关 (见 window::popout_close_requested)。
+        if let WindowEvent::CloseRequested { api, .. } = event
+            && window::is_popout(window.label())
+            && window::popout_close_requested(window)
+        {
+            api.prevent_close();
+        }
         return;
     }
     if let WindowEvent::CloseRequested { api, .. } = event {
@@ -225,6 +233,7 @@ fn on_run_event(app: &AppHandle<Wry>, event: RunEvent) {
             if let Some(window) = app.get_webview_window(window::LABEL) {
                 app.state::<Shell>().window_memory().save(&window, true);
             }
+            window::remember_open_popouts(app);
         }
         RunEvent::Exit => {
             // 停掉 MCP 端点并删掉 mcp.json, 否则桥接进程会连一个已经不在的端点。

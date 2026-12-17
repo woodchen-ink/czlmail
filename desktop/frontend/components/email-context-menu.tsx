@@ -19,6 +19,7 @@ import {
   ReplyAll,
   ShieldAlert,
   ShieldCheck,
+  SquareArrowOutUpRight,
   Star,
   StarOff,
   Tag,
@@ -65,6 +66,8 @@ export interface EmailMenuActions {
   taskFlag: (keys: string[], state: TaskFlagState) => void;
   togglePin: (email: EmailSummary) => void;
   setLabel: (keys: string[], label: string, set: boolean) => void;
+  /** 在新窗口中打开 (同 Outlook 双击); 不给时不显示 (手机上)。 */
+  openInWindow?: (email: EmailSummary) => void;
 }
 
 interface Props {
@@ -144,6 +147,14 @@ export function EmailContextMenu({
           </>
         ) : (
           <>
+            {actions.openInWindow && (
+              <>
+                <ContextMenuItem onSelect={() => actions.openInWindow?.(email)}>
+                  <SquareArrowOutUpRight />
+                  {t("在新窗口中打开")}</ContextMenuItem>
+                <ContextMenuSeparator />
+              </>
+            )}
             <ContextMenuItem onSelect={() => actions.reply(email, false)}>
               <Reply />
               {t("回复")}</ContextMenuItem>

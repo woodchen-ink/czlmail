@@ -283,6 +283,8 @@ export function OpenMeetingLink(arg1:string):Promise<void>;
 
 export function OpenNoteLink(arg1:string,arg2:string,arg3:string):Promise<notes.Entry>;
 
+export function OpenWindow(arg1:string,arg2:string,arg3:string,arg4:string):Promise<void>;
+
 export function OwnAddresses():Promise<Array<string>>;
 
 export function PickSigningCertificate():Promise<string>;

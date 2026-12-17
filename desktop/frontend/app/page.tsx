@@ -3,18 +3,33 @@
 import { t } from "@/lib/i18n";
 import { useI18n } from "@/components/locale-provider";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { Loader2 } from "lucide-react";
 
 import { AppShell } from "@/components/app-shell";
+import { PopoutWindow } from "@/components/popout-window";
 import { SignIn } from "@/components/sign-in";
 import { SignInExpired } from "@/components/sign-in-expired";
 import { Events, api, hasRuntime, onEvent, type SessionStatus } from "@/lib/api";
 import { installPageReport } from "@/lib/page-report";
+import { popoutParams } from "@/lib/popout";
 
 type Phase = "loading" | "signed-out" | "signed-in" | "no-runtime";
 
 export default function Page()  {
+  useI18n();
+  // 在新窗口中打开的邮件、写信 (lib/popout.ts): 地址参数在静态导出的 HTML 里没有 (服务端快照为 null), 水合后再读。
+  // 读到之前什么都不挂: 弹出窗口里不能先跑一遍主页面 (看门狗报到、查会话)。
+  const search = useSyncExternalStore(noSubscribe, () => window.location.search, () => null);
+  const popout = useMemo(() => (search === null ? null : popoutParams(search)), [search]);
+  if (search === null) return null;
+  if (popout) return <PopoutWindow params={popout} />;
+  return <MainPage />;
+}
+
+const noSubscribe = () => () => {};
+
+function MainPage() {
   useI18n();
   const [phase, setPhase] = useState<Phase>("loading");
   // 登录失效后去登录页重新登录时带上原来的服务器与邮箱; 配置和缓存都还在, 可以随时返回。

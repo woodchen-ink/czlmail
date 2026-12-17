@@ -20,6 +20,7 @@ import {
   Send,
   ShieldCheck,
   Sparkles,
+  SquareArrowOutUpRight,
   Trash2,
   Users,
   X,
@@ -138,6 +139,13 @@ interface Props {
   leaveRef: { current: (() => Promise<boolean>) | null };
   /** 对照原邮件的开关; 没有原邮件或布局放不下 (窄屏、专注阅读) 时不传, 不显示按钮。 */
   sourcePanel?: { open: boolean; onToggle: () => void };
+  /**
+   * 「在新窗口中打开」(同 Outlook): 写好的已存成草稿, 由外壳在新窗口里接着写这封草稿并关掉这个面板。
+   * draftId 为空: 还什么都没写的新邮件, 新窗口里是空白的新邮件。不传时不显示按钮 (已经在单独的窗口里、手机上)。
+   */
+  onPopOut?: (target: { accountId: string; draftId: string; subject: string }) => void;
+  /** 外壳从别处 (双击列表里正开着的这封草稿) 要把面板挪到新窗口时调用, 同点按钮。 */
+  popOutRef?: { current: (() => void) | null };
 }
 
 const AUTOSAVE_MS = 4000;
@@ -152,7 +160,7 @@ const LANGUAGES = ["简体中文", "English", "Čeština", "日本語", "한국�
  * 签名与引用不放进编辑器: 切换发件身份时签名要整体替换, 放在编辑器里就得在用户改过的 HTML 里
  * 找旧签名; 分开放, 发送时再按「正文 + 分隔线 + 签名 + 引用」拼起来。
  */
-export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourcePanel }: Props) {
+export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourcePanel, onPopOut, popOutRef }: Props) {
   useI18n();
   // 转发 (含多选后作为附件转发): 打开时就带着邮件原文 (.eml) 的也算, 续编草稿箱里的转发同样显示「转发」。
   const isForward = !!draft.forwardOf || !!draft.attachments?.some((a) => a.type === "message/rfc822");
@@ -505,11 +513,28 @@ export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourc
   // 在换掉写信面板之前问 keep, 而不是在卸载时才存: 存不上时面板还在, 改动还能接着编辑。
   useLayoutEffect(() => {
     leaveRef.current = () => keep(false);
-    return () => { leaveRef.current = null; };
+    if (popOutRef) popOutRef.current = onPopOut ? () => void popOut() : null;
+    return () => {
+      leaveRef.current = null;
+      if (popOutRef) popOutRef.current = null;
+    };
   });
 
   async function close() {
     if (await keep(true)) onClose();
+  }
+
+  /** 挪到新窗口: 先存草稿 (刚打开、还没改过的回复与转发也存一份), 新窗口读这封草稿接着写。 */
+  async function popOut() {
+    if (!onPopOut || sending || uploading) return;
+    aiAbort.current?.abort();
+    if (hasContent && !draftId.current) dirty.current = true;
+    if (!(await saveDraft())) {
+      toast.error(t("保存失败"));
+      return;
+    }
+    const id = draftId.current;
+    onPopOut({ accountId: id ? draftAccount.current : sendAccount, draftId: id, subject });
   }
 
   async function discard() {
@@ -803,6 +828,12 @@ export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourc
           >
             {sourcePanel.open ? <PanelLeftClose className="size-4" /> : <PanelLeftOpen className="size-4" />}
             {t("原邮件")}
+          </Button>
+        )}
+        {onPopOut && (
+          <Button variant="ghost" size="sm" className="text-muted-foreground h-8" disabled={sending || uploading} onClick={popOut}>
+            <SquareArrowOutUpRight className="size-4" />
+            {t("在新窗口中打开")}
           </Button>
         )}
       </header>

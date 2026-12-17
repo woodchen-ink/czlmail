@@ -84,6 +84,8 @@ interface Props {
   hasMore: boolean;
   /** member: 展开会话里的成员行传自己的摘要, 它不在 emails 里 (调用方要据此认出草稿)。 */
   onSelect: (key: string, member?: EmailSummary) => void;
+  /** 双击一行: 在新窗口中打开 (同 Outlook)。 */
+  onOpen?: (email: EmailSummary) => void;
   onLoadMore: () => void;
   onToggleFlag: (email: EmailSummary) => void;
   /** member: 展开会话里的成员行 (只删这一封); 会话行删除的是整个会话, 由调用方决定。 */
@@ -139,6 +141,7 @@ export function EmailList({
   hasMore,
   highlightSelected = true,
   onSelect,
+  onOpen,
   onLoadMore,
   onToggleFlag,
   onDelete,
@@ -497,6 +500,10 @@ export function EmailList({
                     onSelect(key);
                     expandThread(email);
                   }}
+                  onDoubleClick={(e) => {
+                    if (!onOpen || e.ctrlKey || e.metaKey || e.shiftKey) return;
+                    onOpen(email);
+                  }}
                   onKeyDown={(e) => {
                     // Ctrl+空格 (勾选焦点行)、Shift+Enter 等组合键交给 mail-shell。
                     if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
@@ -719,6 +726,7 @@ export function EmailList({
                             data-email-key={emailKey(m)}
                             {...dragProps(m, true)}
                             onClick={() => onSelect(emailKey(m), m)}
+                            onDoubleClick={() => onOpen?.(m)}
                             onKeyDown={(e) => {
                               if (e.target !== e.currentTarget) return;
                               if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
