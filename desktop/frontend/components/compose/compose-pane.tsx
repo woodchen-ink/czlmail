@@ -147,6 +147,8 @@ interface Props {
   onPopOut?: (target: { accountId: string; draftId: string; subject: string }) => void;
   /** 外壳从别处 (双击列表里正开着的这封草稿) 要把面板挪到新窗口时调用, 同点按钮。 */
   popOutRef?: { current: (() => void) | null };
+  /** 每次存好草稿之后 (存草稿是建新删旧, id 会变): 单独的写信窗口据此告诉主窗口它正在写哪封。 */
+  onDraftSaved?: (saved: { accountId: string; draftId: string }) => void;
 }
 
 const AUTOSAVE_MS = 4000;
@@ -161,7 +163,7 @@ const LANGUAGES = ["简体中文", "English", "Čeština", "日本語", "한국�
  * 签名与引用不放进编辑器: 切换发件身份时签名要整体替换, 放在编辑器里就得在用户改过的 HTML 里
  * 找旧签名; 分开放, 发送时再按「正文 + 分隔线 + 签名 + 引用」拼起来。
  */
-export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourcePanel, onPopOut, popOutRef }: Props) {
+export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourcePanel, onPopOut, popOutRef, onDraftSaved }: Props) {
   useI18n();
   // 转发 (含多选后作为附件转发): 打开时就带着邮件原文 (.eml) 的也算, 续编草稿箱里的转发同样显示「转发」。
   const isForward = !!draft.forwardOf || !!draft.attachments?.some((a) => a.type === "message/rfc822");
@@ -448,6 +450,7 @@ export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourc
         draftId.current = saved.draftId;
         draftAccount.current = req.accountId;
         rebindBlobs(req.attachments ?? [], saved.attachments ?? [], had);
+        onDraftSaved?.({ accountId: req.accountId, draftId: saved.draftId });
         return true;
       } catch (err) {
         dirty.current = true;
@@ -459,7 +462,7 @@ export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourc
     return await run;
     // buildRequest 读取的是当前 state, 由下面的定时器在每次变化后重新调度。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sending, identityId, sendAccount, hasContent, to, cc, bcc, subject, html, attachments, inlineParts, receipt, separately, signatureHtml, quoteHtml]);
+  }, [sending, identityId, sendAccount, hasContent, to, cc, bcc, subject, html, attachments, inlineParts, receipt, separately, signatureHtml, quoteHtml, onDraftSaved]);
 
   useEffect(() => {
     if (!dirty.current) return;

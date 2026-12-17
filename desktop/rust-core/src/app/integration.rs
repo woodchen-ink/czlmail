@@ -72,6 +72,7 @@ pub(super) fn method(name: &str) -> Option<LocalMethod> {
         "CloseWindow" => |_, _| Ok(Value::Null),
         // 在新窗口中打开邮件、写信: 同样由桌面壳处理; 手机上没有这个入口。
         "OpenWindow" => |_, _| Ok(Value::Null),
+        "FocusWindow" => |_, _| Ok(Value::Bool(false)),
         _ => return None,
     })
 }

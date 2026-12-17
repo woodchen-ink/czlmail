@@ -24,7 +24,10 @@ import { MessageMarksContext, nextTaskFlag, taskFlagState, useMessageMarksState 
 import {
   CLOSE_REQUESTED_EVENT,
   WINDOW_CLOSE_EVENT,
+  announceDraftWindow,
+  announceDraftWindowClosed,
   announceMailChanged,
+  onWindowMessage,
   takeDraftHandoff,
   type PopoutParams,
 } from "@/lib/popout";
@@ -64,6 +67,48 @@ export function PopoutWindow({ params }: { params: PopoutParams }) {
     setMode({ kind: "compose", draft, key: ++composeKey.current });
   }, []);
 
+  /**
+   * 正在这个窗口里写的草稿 (含回复、转发): 告诉主窗口, 列表里点这封草稿时把这个窗口置前,
+   * 不在写信面板里再开一份 (lib/popout.ts 的 DraftWindows)。ids 是这封草稿存过的全部 id。
+   */
+  const openDraftRef = useRef<{ accountId: string; ids: string[] } | null>(null);
+  const announceDraft = useCallback(() => {
+    const d = openDraftRef.current;
+    if (d && d.ids.length) announceDraftWindow(params.label, d.accountId, d.ids);
+  }, [params.label]);
+  const draftClosed = useCallback(() => {
+    if (!openDraftRef.current) return;
+    openDraftRef.current = null;
+    announceDraftWindowClosed(params.label);
+  }, [params.label]);
+  const onDraftSaved = useCallback(
+    (saved: { accountId: string; draftId: string }) => {
+      const d = openDraftRef.current;
+      if (!d) return;
+      if (d.accountId !== saved.accountId) openDraftRef.current = { accountId: saved.accountId, ids: [saved.draftId] };
+      else if (!d.ids.includes(saved.draftId)) d.ids.push(saved.draftId);
+      announceDraft();
+    },
+    [announceDraft],
+  );
+  useEffect(() => {
+    if (mode.kind !== "compose") return draftClosed();
+    const id = mode.draft.draftId ?? "";
+    openDraftRef.current = { accountId: mode.draft.accountId ?? accountId, ids: id ? [id] : [] };
+    announceDraft();
+  }, [mode, accountId, announceDraft, draftClosed]);
+  // 主窗口 (重新) 打开时问一遍; 窗口关掉时报告。
+  useEffect(() => {
+    const off = onWindowMessage((m) => {
+      if (m.type === "draft-windows-query") announceDraft();
+    });
+    window.addEventListener("pagehide", draftClosed);
+    return () => {
+      off();
+      window.removeEventListener("pagehide", draftClosed);
+    };
+  }, [announceDraft, draftClosed]);
+
   /** 关窗口。写信时先存草稿 (存不上时 ComposePane 会问是否仍要离开)。 */
   const closing = useRef(false);
   const closeWindow = useCallback(async () => {
@@ -72,11 +117,12 @@ export function PopoutWindow({ params }: { params: PopoutParams }) {
     try {
       if (leaveDraft.current && !(await leaveDraft.current())) return;
       if (mode.kind === "compose") announceMailChanged(accountId);
+      draftClosed();
       await CloseWindow();
     } finally {
       closing.current = false;
     }
-  }, [mode.kind, accountId]);
+  }, [mode.kind, accountId, draftClosed]);
 
   // 界面自绘的关闭按钮与系统的关闭 (Alt+F4、任务栏) 都先走 closeWindow。
   useEffect(() => {
@@ -301,9 +347,11 @@ export function PopoutWindow({ params }: { params: PopoutParams }) {
         leaveRef={leaveDraft}
         onClose={() => {
           announceMailChanged(accountId);
+          draftClosed();
           void CloseWindow();
         }}
         onSent={() => announceMailChanged(accountId)}
+        onDraftSaved={onDraftSaved}
       />
     );
   }

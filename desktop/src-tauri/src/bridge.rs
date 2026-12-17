@@ -88,6 +88,17 @@ pub(crate) async fn czl_call(
             })?;
             return Ok(Value::Null);
         }
+        // 把已经开着的弹出窗口置前 (按窗口标签): 返回是否找到了这个窗口。
+        "FocusWindow" => {
+            let label = args
+                .first()
+                .and_then(Value::as_str)
+                .ok_or_else(|| "2993 invalid window request".to_owned())?;
+            return Ok(Value::Bool(window::focus_popout(
+                window.app_handle(),
+                label,
+            )));
+        }
         // 报到照样交给内核记日志 (带导航类型与地址)。看门狗只看主页面, 弹出窗口不报到。
         "ReportPageLoad" if window.label() == window::LABEL => shell.watchdog().report(),
         _ => {}

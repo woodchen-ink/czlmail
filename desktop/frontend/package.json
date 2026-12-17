@@ -18,6 +18,7 @@
     "test:shortcuts": "node --test lib/shortcuts.test.cjs",
     "test:mail-browser": "node components/email-body.browser.cjs",
     "test:notes-sync": "node --test lib/notes/use-note-sync.test.cjs",
+    "test:draft-windows": "node --experimental-strip-types --test lib/draft-windows.test.mjs",
     "test:notes-browser": "node lib/notes/browser-regression.cjs",
     "test:notes": "node --test lib/notes/markdown.test.cjs lib/notes/interactions.test.cjs lib/notes/rendering.test.cjs lib/notes/use-note-sync.test.cjs"
   },

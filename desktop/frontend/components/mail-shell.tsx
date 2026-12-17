@@ -107,7 +107,16 @@ import { emailKey, groupByAccount, parseEmailKey } from "@/lib/email-key";
 import { warmEmails } from "@/lib/email-cache";
 import { cachedList, rememberList } from "@/lib/list-cache";
 import { beginDraftIntent } from "@/lib/draft-transition";
-import { canOpenWindows, onWindowMessage, openDraftWindow, openMessageWindow, putDraftHandoff } from "@/lib/popout";
+import {
+  DraftWindows,
+  canOpenWindows,
+  focusDraftWindow,
+  onWindowMessage,
+  openDraftWindow,
+  openMessageWindow,
+  putDraftHandoff,
+  queryDraftWindows,
+} from "@/lib/popout";
 import { cn } from "@/lib/utils";
 import { formatKey, shortcutActionOf, useShortcuts, type ShortcutAction } from "@/lib/shortcuts";
 import { clearSessionCaches } from "@/lib/session-caches";
@@ -293,6 +302,15 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
   const popOutDraft = useRef<(() => void) | null>(null);
   // 在新窗口中打开: 只有桌面壳有独立窗口。
   const [windows] = useState(canOpenWindows);
+  // 正开在单独写信窗口里的草稿: 列表里再点它时把那个窗口置前, 不在写信面板里再开一份 (两处编辑会留下两封草稿)。
+  const draftWindows = useRef(new DraftWindows());
+  useEffect(() => {
+    if (!windows) return;
+    const registry = draftWindows.current;
+    const off = onWindowMessage((m) => void registry.handle(m));
+    queryDraftWindows();
+    return off;
+  }, [windows]);
   // 写回复、转发时盖在侧栏与列表上对照的原邮件。从草稿箱续编的回复要按 In-Reply-To 找, 找到后记在这里 (按草稿对象区分)。
   const [foundSource, setFoundSource] = useState<{ draft: ComposeDraft; ref: EmailRef } | null>(null);
   const draftSource = draft
@@ -1406,6 +1424,8 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
         return;
       }
       const { accountId: acc, id } = parseEmailKey(key);
+      if (windows && (await focusDraftWindow(draftWindows.current, acc, id))) return;
+      if (!current()) return;
       try {
         let email = await api.getEmail(acc, id);
         if (!email.bodyFetched && current()) email = await api.fetchBody(acc, id);
@@ -1419,7 +1439,7 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
         toast.error(errorMessage(err));
       }
     },
-    [emails, currentKind, setDraft],
+    [emails, currentKind, setDraft, windows],
   );
 
   /**
@@ -1741,6 +1761,11 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
       if (!current()) return;
       const existing = await findReplyDraft(email, mailboxesByAccount[acc] ?? []).catch(() => null);
       if (!current()) return;
+      // 这封回复正开在单独的写信窗口里: 把那个窗口置前。
+      if (existing && windows && (await focusDraftWindow(draftWindows.current, acc, existing.id))) {
+        markReadOnReply(email);
+        return;
+      }
       if (existing) {
         if (!(await setDraft({
           ...draftFromEmail(existing, acc),
@@ -1753,7 +1778,7 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
       }
       markReadOnReply(email);
     },
-    [mailboxesByAccount, setDraft, markReadOnReply],
+    [mailboxesByAccount, setDraft, markReadOnReply, windows],
   );
 
   /** 列表右键的回复、转发要用完整邮件(正文、附件): 先读缓存, 没有正文时再拉。 */
@@ -1866,6 +1891,11 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
       try {
         if (!email.isDraft && currentKind !== "drafts") {
           await openMessageWindow(acc, email.id, email.subject);
+          return;
+        }
+        // 已经开在写信窗口里 (哪怕存过之后 id 变了): 置前那个窗口。
+        if (await focusDraftWindow(draftWindows.current, acc, email.id)) {
+          beginDraftIntent(intent);
           return;
         }
         if (openDraft.current?.draftId === email.id && popOutDraft.current) {

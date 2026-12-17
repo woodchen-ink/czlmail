@@ -7,7 +7,10 @@
  * 草稿 id 为空时是空白的新邮件。
  */
 import { api, hasRuntime } from "@/lib/api";
+import { DraftWindows, type DraftWindowMessage } from "@/lib/draft-windows";
 import { isNative } from "@/lib/native-bridge";
+
+export { DraftWindows };
 
 export type PopoutKind = "message" | "draft";
 
@@ -84,7 +87,11 @@ export function takeDraftHandoff(accountId: string, draftId: string): DraftHando
  * 弹出窗口里改了邮件 (删除、移动、旗标、发送……) 时告诉主窗口重新加载列表, 不等下一次同步的 mail:changed。
  * 同源的窗口用 BroadcastChannel 互通。
  */
-export type WindowMessage = { type: "mail-changed"; accountId: string };
+export type WindowMessage =
+  | { type: "mail-changed"; accountId: string }
+  | DraftWindowMessage
+  /** 主窗口 (刚打开或重新载入) 问一遍: 开着的写信窗口各自再报一次。 */
+  | { type: "draft-windows-query" };
 
 const CHANNEL = "czlmail.windows";
 
@@ -97,6 +104,39 @@ function post(message: WindowMessage) {
   const channel = new BroadcastChannel(CHANNEL);
   channel.postMessage(message);
   channel.close();
+}
+
+/* ---------- 开在写信窗口里的草稿 ---------- */
+
+/** 写信窗口: 报告自己正在写的草稿 (打开、每次存草稿之后、主窗口问起时)。 */
+export function announceDraftWindow(label: string, accountId: string, ids: string[]) {
+  if (!label || !accountId) return;
+  post({ type: "draft-window", label, accountId, ids: ids.filter(Boolean) });
+}
+
+export function announceDraftWindowClosed(label: string) {
+  if (label) post({ type: "draft-window-closed", label });
+}
+
+/** 请开着的写信窗口各自再报一次 (主窗口打开时)。 */
+export function queryDraftWindows() {
+  post({ type: "draft-windows-query" });
+}
+
+/**
+ * 这封草稿已经开在写信窗口里时把那个窗口置前, 返回 true; 调用方就不再在写信面板里打开它。
+ * 窗口其实已经关了 (没来得及报告) 时忘掉它, 返回 false。
+ */
+export async function focusDraftWindow(registry: DraftWindows, accountId: string, draftId: string): Promise<boolean> {
+  const label = registry.labelOf(accountId, draftId);
+  if (!label) return false;
+  try {
+    if (await api.focusWindow(label)) return true;
+  } catch {
+    // 置前失败时照常在面板里打开。
+  }
+  registry.forget(label);
+  return false;
 }
 
 export function onWindowMessage(cb: (message: WindowMessage) => void): () => void {
