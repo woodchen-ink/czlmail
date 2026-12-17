@@ -274,6 +274,7 @@ export const api = {
   saveContact: guard(App.SaveContact),
   deleteContacts: guard(App.DeleteContacts),
   searchRecipients: guard(App.SearchRecipients),
+  hideRecipient: guard(App.HideRecipient),
   searchDirectory: guard(App.SearchDirectory),
   attachPaths: guard(App.AttachPaths),
   discoverSignIn: guard(App.DiscoverSignIn),

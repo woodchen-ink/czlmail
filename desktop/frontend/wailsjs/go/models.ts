@@ -2591,6 +2591,7 @@ export namespace store {
 	export class Recipient {
 	    name: string;
 	    email: string;
+	    recent?: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new Recipient(source);
@@ -2600,6 +2601,7 @@ export namespace store {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.name = source["name"];
 	        this.email = source["email"];
+	        this.recent = source["recent"];
 	    }
 	}
 	export class Template {

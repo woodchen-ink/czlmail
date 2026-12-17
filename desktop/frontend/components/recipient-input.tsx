@@ -134,6 +134,15 @@ export function RecipientInput({ value, onChange, placeholder, label, bare, auto
 
   const show = focused && suggestions.length > 0;
 
+  // 只来自往来记录的候选 (写错的地址、不再用的旧地址) 可以移除; 通讯录和目录里的不在这里删。
+  function hide(r: Suggestion) {
+    if (!r.recent) return;
+    void api.hideRecipient(r.email).catch(() => {});
+    const next = suggestions.filter((s) => s.email !== r.email);
+    setSuggestions(next);
+    setActive((i) => Math.min(i, Math.max(next.length - 1, 0)));
+  }
+
   return (
     <div className="relative min-w-0 flex-1">
       <div
@@ -219,6 +228,16 @@ export function RecipientInput({ value, onChange, placeholder, label, bare, auto
               // 已经敲完整的地址按原样确认, 除非高亮的候选就是这个地址(带上姓名)。
               if (show && s && (!EMAIL_RE.test(term) || s.email.toLowerCase() === term.toLowerCase())) pick(s);
               else commit(term);
+            } else if (
+              e.key === "Delete" &&
+              show &&
+              suggestions[active]?.recent &&
+              e.currentTarget.selectionStart === text.length &&
+              e.currentTarget.selectionEnd === text.length
+            ) {
+              // 光标在末尾时 Delete 本来什么也不删, 这时用来移除高亮的候选 (同 Outlook)。
+              e.preventDefault();
+              hide(suggestions[active]);
             } else if (e.key === "Backspace" && !text && chips.length > 0) {
               e.preventDefault();
               remove(chips.length - 1);
@@ -267,6 +286,26 @@ export function RecipientInput({ value, onChange, placeholder, label, bare, auto
                 <span className="text-muted-foreground flex shrink-0 items-center gap-1 text-xs">
                   <Building2 className="size-3" />
                   {t("同邮局")}</span>
+              )}
+              {r.recent && (
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  title={t("从候选中移除")}
+                  aria-label={t("从候选中移除")}
+                  className={cn(
+                    "text-muted-foreground hover:text-foreground shrink-0 rounded-sm p-0.5",
+                    i !== active && "invisible",
+                  )}
+                  onMouseDown={(e) => {
+                    // 整行按下就是选中这个地址, 这里先拦下。
+                    e.preventDefault();
+                    e.stopPropagation();
+                    hide(r);
+                  }}
+                >
+                  <X className="size-3.5" />
+                </button>
               )}
             </li>
           ))}

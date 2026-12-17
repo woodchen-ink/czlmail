@@ -86,9 +86,9 @@ pub use placement::EmailPlacement;
 pub use query::{CodeExtractor, EmailDetail, EmailSummary, Unsubscribe};
 pub use search::SearchText;
 pub use settings::{
-    SETTING_FILE_FAVORITES, SETTING_MCP_ALLOW_MODIFY, SETTING_MCP_ALLOW_SEND, SETTING_MCP_ENABLED,
-    SETTING_MCP_TOKEN, SETTING_UPDATE_CHECKED_AT, TimedSetting, put_timed_setting,
-    set_bool_setting,
+    SETTING_FILE_FAVORITES, SETTING_HIDDEN_RECIPIENTS, SETTING_MCP_ALLOW_MODIFY,
+    SETTING_MCP_ALLOW_SEND, SETTING_MCP_ENABLED, SETTING_MCP_TOKEN, SETTING_UPDATE_CHECKED_AT,
+    TimedSetting, put_timed_setting, set_bool_setting,
 };
 pub use state::{DataType, reset_state, set_state};
 pub use template::{Template, delete_template, purge_deleted_templates, save_template};
