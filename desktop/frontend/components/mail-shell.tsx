@@ -1557,7 +1557,7 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
       return;
     }
     if (res.failed > 0) {
-      toast.warning(t("导出 {0} 封，失败 {1} 封：{2}", res.exported, res.failed, res.firstError), { id: toastId });
+      toast.warning(t("导出 {0} 封，失败 {1} 封：{2}", res.exported, res.failed, errorMessage(res.firstError)), { id: toastId });
     } else {
       toast.success(t("已导出 {0} 封到 {1}", res.exported, res.path), { id: toastId });
     }

@@ -72,6 +72,7 @@ impl Syncer {
         let sid = self.server(account_id);
         let batch = EXPORT_BATCH.min(self.max_objects_in_get.max(1));
         let mut out: Vec<MessageRef> = Vec::new();
+        let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
         loop {
             let mut req = Request::new();
             let q = req.invoke(
@@ -102,15 +103,19 @@ impl Syncer {
             // 按 query 的顺序排, Email/get 不保证顺序。
             let mut by_id: std::collections::HashMap<String, MessageRef> =
                 got.list.into_iter().map(|m| (m.id.clone(), m)).collect();
-            let n = ids.ids.len();
+            // 一直取到服务器给不出新的为止, 不按"这一批不满"收尾: 服务器单次查询的上限可以比 batch 小
+            // (RFC 8620 允许它把 limit 收窄), 那样第一批就不满, 后面的邮件会被悄悄漏掉。
+            // 一批里一封新的都没有 (服务器不认 position) 时也停下, 免得原地打转。
+            let mut fresh = false;
             for id in ids.ids {
+                fresh |= seen.insert(id.clone());
                 // 查询与取回之间被删掉的跳过, 但位置仍要前进。
                 out.push(by_id.remove(&id).unwrap_or(MessageRef {
                     id,
                     ..Default::default()
                 }));
             }
-            if n < batch {
+            if !fresh {
                 break;
             }
         }
