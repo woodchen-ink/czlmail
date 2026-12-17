@@ -52,6 +52,16 @@ const blockedMail = `<a href="https://example.com/video"><img alt="Play the vide
   <img width="100" alt="bad\u0001char" src="https://example.com/c.png">`;
 const blockedSizes = ["584x32 Play the video", "300x151", "24x24", "24x24 Facebook", "300x100", "200x32 emoji", "100x32 badchar"];
 
+// 整封正文包在只相对视口定位的 table 里 (HP 新闻信的 background-fixer: position:absolute; top:0; bottom:0),
+// 要按正文撑开 iframe, 不能只量到上面那一行; 移出屏幕的摘要只有一句话, 照旧不占高度。
+const pinnedMail = `<div style="position:absolute;left:-9999px;width:1px">Short preview</div><p style="margin:0">View online</p>
+  <table class="background-fixer" width="100%" style="position:absolute;top:0;bottom:0;left:0;right:0"><tr><td style="padding:0">
+    <div style="height:900px">The whole newsletter body sits in this table</div></td></tr></table>`;
+
+// 版式高度跟随视口(min-height:100vh)的邮件放大、缩小: iframe 在每个缩放下都要停住(再等一轮也不变),
+// 不能每次上报都再高 25%; 回到 100% 时回到原来的高度。
+const viewportMail = `<div style="min-height:100vh;background:#eee"><div style="height:200px">Hero</div></div>`;
+
 // Outlook 发出的 HTML 骨架: 样式表整段包在注释记号里。
 const outlookMail = `<html><head><style><!--
 p.MsoNormal, li.MsoNormal {margin:0cm; font-size:11.0pt; font-family:"Calibri",sans-serif;}
@@ -164,9 +174,48 @@ async function main() {
           window.removeEventListener('message', onGrow);
           gf.remove();
           const growth = [...new Set(widths.filter(Boolean))];
+          const pf = document.createElement('iframe');
+          pf.setAttribute('sandbox', 'allow-scripts');
+          pf.style.width = '680px';
+          pf.style.height = '320px';
+          let pinned = 0;
+          const onPinned = (event) => {
+            if (event.source !== pf.contentWindow || event.data.type !== 'height') return;
+            pinned = event.data.height;
+            pf.style.height = Math.max(120, pinned + 16) + 'px';
+          };
+          window.addEventListener('message', onPinned);
+          pf.srcdoc = htmlDocument(sanitizeEmailHtml(${json(pinnedMail)}, false).html, 'regression', false, 'light');
+          // 放在最前面: 排在上面那个 iframe 下方就落到无头窗口外, 屏幕外的跨源 iframe 不跑 ResizeObserver, 结果时有时无。
+          document.body.prepend(pf);
+          await settle();
+          window.removeEventListener('message', onPinned);
+          pf.remove();
+          const vf = document.createElement('iframe');
+          vf.setAttribute('sandbox', 'allow-scripts');
+          vf.style.width = '680px';
+          vf.style.height = '320px';
+          const onViewport = (event) => {
+            if (event.source !== vf.contentWindow || event.data.type !== 'height') return;
+            vf.style.height = Math.max(120, event.data.height + 16) + 'px';
+          };
+          window.addEventListener('message', onViewport);
+          vf.srcdoc = htmlDocument(${json(viewportMail)}, 'regression', false, 'light');
+          document.body.prepend(vf);
+          await settle();
+          const viewport = [vf.style.height];
+          for (const value of [1.25, 0.8, 1.5, 1]) {
+            vf.contentWindow.postMessage({ type: 'czl-zoom', value }, '*');
+            await settle();
+            const first = vf.style.height;
+            await settle();
+            viewport.push(first === vf.style.height ? first : first + '->' + vf.style.height);
+          }
+          window.removeEventListener('message', onViewport);
+          vf.remove();
           // Outlook (Word) 把样式表包在 <!-- --> 里: 清洗后规则要留下, 否则 MsoNormal 段落都多出 1em 间距。
           const outlook = sanitizeEmailHtml(${json(outlookMail)}, false).html;
-          await fetch('/result', { method: 'POST', body: JSON.stringify({ heights, images, outlook, blockedImages, growth }) });
+          await fetch('/result', { method: 'POST', body: JSON.stringify({ heights, images, outlook, blockedImages, growth, pinned, viewport }) });
         })();
       </script>`);
     }
@@ -177,7 +226,7 @@ async function main() {
     `--user-data-dir=${dir}`, `http://127.0.0.1:${server.address().port}`], { stdio: "ignore" });
   let timer;
   try {
-    const { heights, images, outlook, blockedImages, growth } = await Promise.race([result, new Promise((_, reject) => {
+    const { heights, images, outlook, blockedImages, growth, pinned, viewport } = await Promise.race([result, new Promise((_, reject) => {
       timer = setTimeout(() => reject(new Error("Timed out waiting for Chromium")), 12000);
       child.once("error", reject);
     })]);
@@ -188,6 +237,8 @@ async function main() {
       assert.deepEqual(images, imageCases.map(([name, , , sizes]) => [name, sizes]));
       assert.deepEqual(blockedImages, [blockedSizes.length, ...blockedSizes]);
       assert.ok(growth.length >= 1 && growth.length <= 3, "iframe kept widening: " + JSON.stringify(growth));
+      assert.equal(pinned, 925, "body pinned to the viewport was not measured");
+      assert.deepEqual(viewport, ["336px", "416px", "272px", "496px", "336px"], "viewport-sized body at 100/125/80/150/100%");
     }
     assert.match(outlook, /p\.MsoNormal[^{]*\{[^}]*margin:\s*0cm/, "Outlook style rules were dropped");
     assert.doesNotMatch(outlook, /<!--|-->/);
@@ -195,6 +246,8 @@ async function main() {
     for (const [name, sizes] of images) console.log(`Images (${name}):`, sizes.join(", "));
     if (blockedImages) console.log("Blocked images:", blockedImages.join(", "));
     if (growth) console.log("Viewport-driven widths:", growth.join(", "));
+    if (pinned) console.log("Body pinned to the viewport:", pinned);
+    if (viewport) console.log("Viewport-sized body (100, 125, 80, 150, 100%):", viewport.join(", "));
   } finally {
     clearTimeout(timer);
     server.close();
