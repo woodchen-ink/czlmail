@@ -15,6 +15,11 @@
   --color-folder-archive: var(--folder-archive);
   --color-folder-junk: var(--folder-junk);
   --color-folder-trash: var(--folder-trash);
+  --color-file-pdf: var(--file-pdf);
+  --color-file-word: var(--file-word);
+  --color-file-sheet: var(--file-sheet);
+  --color-file-slides: var(--file-slides);
+  --color-file-image: var(--file-image);
   --color-brand-from: var(--brand-from);
   --color-brand-to: var(--brand-to);
   --color-brand-soft: var(--brand-soft);
@@ -137,6 +142,12 @@
   --account-violet: var(--event-4);
   --account-red: var(--event-5);
   --account-gray: var(--folder-trash);
+  /* 附件与文件的类型图标 (lib/file-icon.ts): 只给最常要找的五类上色, 同样取自 --event-*, 暗色主题随之切换。 */
+  --file-pdf: var(--event-5);
+  --file-word: var(--event-1);
+  --file-sheet: var(--event-2);
+  --file-slides: var(--event-3);
+  --file-image: var(--event-4);
   /* 发件人头像 (没有真实头像时): 按地址哈希取 1-6 (lib/avatar-color.ts), 色相取自 --event-*。
      亮色是浅底深字; 暗色在 .dark 里改成深底亮字, 不出现浅色亮块。 */
   --avatar-1: color-mix(in oklab, var(--event-1) 16%, #FFFFFF);

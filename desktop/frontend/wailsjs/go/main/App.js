@@ -190,6 +190,18 @@ export function ExportEmail(arg1, arg2) {
   return window['go']['main']['App']['ExportEmail'](arg1, arg2);
 }
 
+export function ExportEmails(arg1, arg2) {
+  return window['go']['main']['App']['ExportEmails'](arg1, arg2);
+}
+
+export function ExportMailbox(arg1, arg2, arg3) {
+  return window['go']['main']['App']['ExportMailbox'](arg1, arg2, arg3);
+}
+
+export function ExportMailboxes(arg1, arg2, arg3) {
+  return window['go']['main']['App']['ExportMailboxes'](arg1, arg2, arg3);
+}
+
 export function ExportNoteVault(arg1) {
   return window['go']['main']['App']['ExportNoteVault'](arg1);
 }
@@ -312,6 +324,10 @@ export function GetVacation(arg1) {
 
 export function GetVersion() {
   return window['go']['main']['App']['GetVersion']();
+}
+
+export function HideRecipient(arg1) {
+  return window['go']['main']['App']['HideRecipient'](arg1);
 }
 
 export function IgnoreReadReceipt(arg1, arg2) {

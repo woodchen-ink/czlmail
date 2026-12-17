@@ -426,7 +426,8 @@ impl Store {
                             e.blob_id, e.message_id, e.in_reply_to, e.attachments_json,
                             e.body_text, e.body_html, e.body_fetched_at, e.list_unsubscribe,
                             EXISTS (SELECT 1 FROM email_keywords k
-                                    WHERE k.account_id = e.account_id AND k.email_id = e.id AND k.keyword = '$mdnsent')
+                                    WHERE k.account_id = e.account_id AND k.email_id = e.id AND k.keyword = '$mdnsent'),
+                            e.body_structure
                      FROM emails e
                      WHERE e.account_id = ?1 AND e.id = ?2",
                     *KEYWORD_FLAGS
@@ -536,8 +537,66 @@ fn detail_from_row(row: &Row<'_>, account_id: &str) -> StoreResult<EmailDetail> 
         unsubscribe: unsubscribe.map(|raw| serde_json::from_str(&raw).unwrap_or_default()),
         mdn_sent: flag(row, 27)?,
     };
+    // 旧版本缓存的正文丢了夹在文字之间的图片 (见同步器的 inline_media_html), 附件清单里也没有。
+    // 当作没拉过正文, 让调用方重新拉一次; 拉完图片进了附件清单, 下次就不再满足条件。
+    let structure: Option<String> = row.get(28).map_err(StoreError::query)?;
+    if d.body_fetched
+        && missing_inline_media(structure.as_deref().unwrap_or_default(), &d.attachments)
+    {
+        d.body_fetched = false;
+    }
     d.fill_code(&otp::extract);
     Ok(d)
+}
+
+/// 缓存的 bodyStructure 里判断内嵌图片需要的字段。
+#[derive(Deserialize, Default)]
+#[serde(default, rename_all = "camelCase")]
+struct StructurePart {
+    part_id: String,
+    #[serde(rename = "type")]
+    kind: String,
+    disposition: String,
+    sub_parts: Vec<StructurePart>,
+}
+
+/// 结构树里有没有附件清单缺少的内联图片。
+///
+/// 只看 multipart/mixed 这类容器里直接放着的图片: RFC 8621 把它们放进 textBody 与
+/// htmlBody 而不是 attachments; multipart/related 里的图片由 HTML 以 cid 引用,
+/// 本来就在 attachments 里。
+fn missing_inline_media(structure: &str, atts: &[Attachment]) -> bool {
+    if structure.is_empty() || !structure.to_lowercase().contains("image/") {
+        return false;
+    }
+    let Ok(root) = serde_json::from_str::<StructurePart>(structure) else {
+        return false;
+    };
+    let have: std::collections::HashSet<&str> = atts.iter().map(|a| a.part_id.as_str()).collect();
+    fn walk(p: &StructurePart, have: &std::collections::HashSet<&str>) -> bool {
+        let container = p.kind.to_lowercase();
+        for c in &p.sub_parts {
+            let kind = c.kind.to_lowercase();
+            if kind.starts_with("multipart/") {
+                if walk(c, have) {
+                    return true;
+                }
+                continue;
+            }
+            if container == "multipart/related" || container == "multipart/alternative" {
+                continue;
+            }
+            if kind.starts_with("image/")
+                && !c.disposition.eq_ignore_ascii_case("attachment")
+                && !c.part_id.is_empty()
+                && !have.contains(c.part_id.as_str())
+            {
+                return true;
+            }
+        }
+        false
+    }
+    walk(&root, &have)
 }
 
 /// 判断文本里有没有成形的 HTML 标签。写得严是为了不把纯文本误判成 HTML:
@@ -743,5 +802,35 @@ mod tests {
         for s in text {
             assert!(!looks_like_html(s), "{s:?} should not look like HTML");
         }
+    }
+}
+
+#[cfg(test)]
+mod inline_media_tests {
+    use super::*;
+
+    fn att(part: &str) -> Attachment {
+        Attachment {
+            blob_id: String::new(),
+            part_id: part.into(),
+            name: String::new(),
+            kind: String::new(),
+            size: 0,
+            cid: String::new(),
+            inline: true,
+        }
+    }
+
+    #[test]
+    fn test_missing_inline_media() {
+        let iphone = r#"{"type":"multipart/mixed","subParts":[{"partId":"1","type":"text/plain"},{"partId":"2","type":"image/png","disposition":"inline"},{"partId":"3","type":"text/plain"}]}"#;
+        let related = r#"{"type":"multipart/related","subParts":[{"partId":"1","type":"text/html"},{"partId":"2","type":"image/png","cid":"logo@x"}]}"#;
+        let attached = r#"{"type":"multipart/mixed","subParts":[{"partId":"1","type":"text/plain"},{"partId":"2","type":"image/png","disposition":"attachment"}]}"#;
+        assert!(missing_inline_media(iphone, &[]));
+        assert!(!missing_inline_media(iphone, &[att("2")]));
+        assert!(!missing_inline_media(related, &[]));
+        assert!(!missing_inline_media(attached, &[]));
+        assert!(!missing_inline_media("", &[]));
+        assert!(!missing_inline_media(r#"{"type":"image/png""#, &[]));
     }
 }

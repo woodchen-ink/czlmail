@@ -33,6 +33,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { UnreadBadge } from "@/components/unread-badge";
 import { useCompact } from "@/lib/use-compact";
 import { installKeyboardInset } from "@/lib/keyboard-inset";
+import { installNativeContextMenuGuard } from "@/lib/native-context-menu";
 import { cn } from "@/lib/utils";
 import { SELECTED_NAV } from "@/lib/selection";
 import { toast } from "sonner";
@@ -95,6 +96,8 @@ export function AppShell({ onSignedOut }: { onSignedOut: () => void }) {
   const [visited, setVisited] = useState<Set<Module>>(() => new Set(["mail"]));
   const compact = useCompact();
   useEffect(() => installKeyboardInset(), []);
+  // 界面没有自己菜单的地方不弹出 WebView 的「后退 / 刷新 / 另存为 / 打印」。
+  useEffect(() => installNativeContextMenuGuard(), []);
   const [installing, setInstalling] = useState(false);
   const installingRef = useRef(false);
 

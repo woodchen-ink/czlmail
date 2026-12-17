@@ -6,6 +6,7 @@ import { formatKey, useShortcuts, type ShortcutAction } from "@/lib/shortcuts";
 import { MobileNavButton } from "@/components/pane-layout";
 import { MAIL_TOOLBAR_ROW } from "@/lib/mail-toolbar-layout";
 import { useCompact } from "@/lib/use-compact";
+import { useToolbarLabels } from "@/lib/use-toolbar-labels";
 
 import {
   Archive,
@@ -94,7 +95,7 @@ export function EmailToolbar({
   bodyAlwaysLight,
   actions,
 }: Props) {
-  useI18n();
+  const { locale } = useI18n();
   const { taskFlags } = useMessageMarks();
   const inJunk = currentKind === "junk";
   const keys = useShortcuts();
@@ -102,28 +103,31 @@ export function EmailToolbar({
   const hint = (action: ShortcutAction) => (keys[action][0] ? formatKey(keys[action][0]) : undefined);
   // 手机上一行放不下全部按钮 (会横向滚动): 全部回复、垃圾邮件、标为未读、打印收进「更多」, 全屏阅读与快捷键不出现。
   const compact = useCompact();
+  // 阅读栏放不下全部文字时按重要性从低到高一个个收起文字, 只留图标 (名称在提示里)。
+  // collapse 是收起的先后: 标为未读最先, 回复最后。
+  const ref = useToolbarLabels(`${locale}|${compact}|${taskFlags}|${inJunk}`);
 
   return (
-    <div className={`${MAIL_TOOLBAR_ROW} gap-0.5 overflow-x-auto px-2`}>
+    <div ref={ref} className={`${MAIL_TOOLBAR_ROW} gap-0.5 overflow-x-auto px-2`}>
       <MobileNavButton kind="back" />
-      <Action icon={Reply} label={t("回复")} shortcut={hint("reply")} onClick={actions.reply} showLabel />
+      <Action icon={Reply} label={t("回复")} shortcut={hint("reply")} onClick={actions.reply} collapse={8} />
       {!compact && <Action icon={ReplyAll} label={t("全部回复")} shortcut={hint("replyAll")} onClick={actions.replyAll} />}
-      <Action icon={Forward} label={t("转发")} shortcut={hint("forward")} onClick={actions.forward} showLabel />
+      <Action icon={Forward} label={t("转发")} shortcut={hint("forward")} onClick={actions.forward} collapse={5} />
 
       <Divider />
 
-      <Action icon={Archive} label={t("归档")} shortcut={hint("archive")} onClick={actions.archive} showLabel />
-      <Action icon={Trash2} label={t("删除")} shortcut={hint("trash")} onClick={actions.trash} showLabel />
-      <MoveMenu mailboxes={mailboxes} onMove={actions.move} />
-      <LabelMenu current={email.labels ?? []} known={labels} onSet={actions.setLabel} />
-      {taskFlags && <TaskFlagMenu state={taskFlagState(email)} onSet={actions.taskFlag} shortcut={hint("toggleFlag")} />}
+      <Action icon={Archive} label={t("归档")} shortcut={hint("archive")} onClick={actions.archive} collapse={6} />
+      <Action icon={Trash2} label={t("删除")} shortcut={hint("trash")} onClick={actions.trash} collapse={7} />
+      <MoveMenu mailboxes={mailboxes} onMove={actions.move} collapse={4} />
+      <LabelMenu current={email.labels ?? []} known={labels} onSet={actions.setLabel} collapse={3} />
+      {taskFlags && <TaskFlagMenu state={taskFlagState(email)} onSet={actions.taskFlag} shortcut={hint("toggleFlag")} collapse={2} />}
       {!compact &&
         (inJunk ? (
-          <Action icon={ShieldCheck} label={t("不是垃圾邮件")} onClick={() => actions.junk(false)} showLabel />
+          <Action icon={ShieldCheck} label={t("不是垃圾邮件")} onClick={() => actions.junk(false)} collapse={1} />
         ) : (
-          <Action icon={ShieldAlert} label={t("垃圾邮件")} shortcut={hint("junk")} onClick={() => actions.junk(true)} showLabel />
+          <Action icon={ShieldAlert} label={t("垃圾邮件")} shortcut={hint("junk")} onClick={() => actions.junk(true)} collapse={1} />
         ))}
-      {!compact && <Action icon={Mail} label={t("标为未读")} shortcut={hint("markUnread")} onClick={actions.markUnread} showLabel />}
+      {!compact && <Action icon={Mail} label={t("标为未读")} shortcut={hint("markUnread")} onClick={actions.markUnread} collapse={0} />}
 
       <div className="min-w-2 flex-1" />
 
@@ -215,28 +219,24 @@ function Action({
   label,
   shortcut,
   onClick,
-  showLabel = false,
+  collapse,
 }: {
   icon: typeof Reply;
   label: string;
   shortcut?: string;
   onClick: () => void;
-  showLabel?: boolean;
+  /** 有它时按钮带文字, 放不下时按这个序号收起 (见 useToolbarLabels); 没有时只有图标。 */
+  collapse?: number;
 }) {
   useI18n();
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <Button
-          variant="ghost"
-          size={showLabel ? "sm" : "icon"}
-          className={showLabel ? "h-8 shrink-0" : "size-8 shrink-0"}
-          onClick={onClick}
+        <Button {...labelButton(collapse)} onClick={onClick}
           aria-label={label}
         >
           <Icon className="size-4" />
-          {/* 窄窗口下只留图标，否则工具条会挤出横向滚动。 */}
-          {showLabel && <span className="hidden 2xl:inline">{label}</span>}
+          <Label collapse={collapse}>{label}</Label>
         </Button>
       </TooltipTrigger>
       <TooltipContent>
@@ -247,16 +247,24 @@ function Action({
   );
 }
 
-function MoveMenu({ mailboxes, onMove }: { mailboxes: Mailbox[]; onMove: (id: string) => void }) {
+function MoveMenu({
+  mailboxes,
+  onMove,
+  collapse,
+}: {
+  mailboxes: Mailbox[];
+  onMove: (id: string) => void;
+  collapse?: number;
+}) {
   useI18n();
   return (
     <DropdownMenu>
       <Tooltip>
         <TooltipTrigger asChild>
           <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="sm" className="h-8 shrink-0" aria-label={t("移动")}>
+            <Button {...labelButton(collapse)} aria-label={t("移动")}>
               <FolderInput className="size-4" />
-              <span className="hidden 2xl:inline">{t("移动")}</span>
+              <Label collapse={collapse}>{t("移动")}</Label>
             </Button>
           </DropdownMenuTrigger>
         </TooltipTrigger>
@@ -279,11 +287,13 @@ export function LabelMenu({
   current,
   known,
   onSet,
+  collapse,
   children,
 }: {
   current: string[];
   known: string[];
   onSet: (label: string, set: boolean) => void;
+  collapse?: number;
   children?: React.ReactNode;
 }) {
   useI18n();
@@ -298,9 +308,9 @@ export function LabelMenu({
         <Tooltip>
           <TooltipTrigger asChild>
             <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="sm" className="h-8 shrink-0" aria-label={t("标签")}>
+              <Button {...labelButton(collapse)} aria-label={t("标签")}>
                 <Tag className="size-4" />
-                <span className="hidden 2xl:inline">{t("标签")}</span>
+                <Label collapse={collapse}>{t("标签")}</Label>
               </Button>
             </DropdownMenuTrigger>
           </TooltipTrigger>
@@ -339,11 +349,13 @@ export function TaskFlagMenu({
   state,
   onSet,
   shortcut,
+  collapse,
   children,
 }: {
   state: TaskFlagState;
   onSet: (state: TaskFlagState) => void;
   shortcut?: string;
+  collapse?: number;
   children?: React.ReactNode;
 }) {
   useI18n();
@@ -355,9 +367,9 @@ export function TaskFlagMenu({
         <Tooltip>
           <TooltipTrigger asChild>
             <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="sm" className="h-8 shrink-0" aria-label={t("待办旗标")}>
+              <Button {...labelButton(collapse)} aria-label={t("待办旗标")}>
                 <TaskFlagIcon state={state} className="size-4" />
-                <span className="hidden 2xl:inline">{t("待办旗标")}</span>
+                <Label collapse={collapse}>{t("待办旗标")}</Label>
               </Button>
             </DropdownMenuTrigger>
           </TooltipTrigger>
@@ -406,6 +418,30 @@ export function TaskFlagItems({
         </Item>
       )}
     </>
+  );
+}
+
+/**
+ * 带文字时是普通按钮, 文字收起后 (或本来就没有文字) 是方形图标按钮。
+ * 只过渡颜色: Button 默认的 transition-all 会让宽度和内边距慢慢变, useToolbarLabels 当场量到的还是旧宽度, 结果多收或少收文字, 在临界宽度来回跳。
+ */
+function labelButton(collapse: number | undefined) {
+  return collapse === undefined
+    ? ({ variant: "ghost", size: "icon", className: "size-8 shrink-0" } as const)
+    : ({
+        variant: "ghost",
+        size: "sm",
+        className: "h-8 shrink-0 transition-colors has-data-collapsed:w-8 has-data-collapsed:px-0",
+      } as const);
+}
+
+/** 按钮文字; collapse 为空时不显示。 */
+function Label({ collapse, children }: { collapse?: number; children: React.ReactNode }) {
+  if (collapse === undefined) return null;
+  return (
+    <span data-collapse-order={collapse} className="data-collapsed:hidden">
+      {children}
+    </span>
   );
 }
 

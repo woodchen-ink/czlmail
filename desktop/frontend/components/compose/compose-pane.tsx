@@ -76,6 +76,7 @@ import {
   type Template,
   type UploadedAttachment,
 } from "@/lib/api";
+import { fileIcon } from "@/lib/file-icon";
 import { fileSize } from "@/lib/format";
 import { isSendShortcut, sendAriaKeys, sendShortcutText, useShortcuts } from "@/lib/shortcuts";
 import { editorHtmlToEmail, htmlToText, isHtmlEmpty, sanitizeInline, textToEditorHtml } from "@/lib/html";
@@ -1001,9 +1002,11 @@ export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourc
 
       {attachments.length > 0 && (
         <ul className="border-border flex shrink-0 flex-wrap gap-2 border-t px-4 py-2">
-          {attachments.map((a) => (
+          {attachments.map((a) => {
+            const { icon: Icon, className: iconClass } = fileIcon(a.name, a.type);
+            return (
             <li key={a.blobId} className="border-border bg-card flex items-center gap-2 rounded-md border py-1 pr-1 pl-2.5 text-sm">
-              <Paperclip className="text-muted-foreground size-3.5 shrink-0" />
+              <Icon className={cn("size-3.5 shrink-0", iconClass)} />
               <span className="max-w-48 truncate" title={a.name}>
                 {a.name}
               </span>
@@ -1021,7 +1024,8 @@ export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourc
                 <X className="size-3.5" />
               </Button>
             </li>
-          ))}
+            );
+          })}
         </ul>
       )}
 

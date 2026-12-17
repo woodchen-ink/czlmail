@@ -116,6 +116,8 @@ export namespace main {
 	    taskFlags: boolean;
 	    markRead: string;
 	    meetingSuggestions: boolean;
+	    conversationView: boolean;
+	    listDateGroups: boolean;
 	    signatureSeparator: boolean;
 	    readReceiptDefault: boolean;
 	    warnEmptySubject: boolean;
@@ -140,6 +142,8 @@ export namespace main {
 	        this.taskFlags = source["taskFlags"];
 	        this.markRead = source["markRead"];
 	        this.meetingSuggestions = source["meetingSuggestions"];
+	        this.conversationView = source["conversationView"];
+	        this.listDateGroups = source["listDateGroups"];
 	        this.signatureSeparator = source["signatureSeparator"];
 	        this.readReceiptDefault = source["readReceiptDefault"];
 	        this.warnEmptySubject = source["warnEmptySubject"];
@@ -826,6 +830,24 @@ export namespace main {
 	    }
 	}
 	
+	export class ExportResult {
+	    path: string;
+	    exported: number;
+	    failed: number;
+	    firstError: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ExportResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.path = source["path"];
+	        this.exported = source["exported"];
+	        this.failed = source["failed"];
+	        this.firstError = source["firstError"];
+	    }
+	}
 	export class ImportResult {
 	    imported: number;
 	    failed: number;
@@ -2591,6 +2613,7 @@ export namespace store {
 	export class Recipient {
 	    name: string;
 	    email: string;
+	    recent?: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new Recipient(source);
@@ -2600,6 +2623,7 @@ export namespace store {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.name = source["name"];
 	        this.email = source["email"];
+	        this.recent = source["recent"];
 	    }
 	}
 	export class Template {

@@ -88,6 +88,13 @@ pub(super) struct AppSettings {
     /// 为真时阅读栏识别正文里的会议, 在正文上方给出加入日历的卡片。
     #[serde(deserialize_with = "null_default")]
     meeting_suggestions: bool,
+    /// 为真时邮件列表把同一会话合并为一行 (默认); 为假时逐封显示, 同 Outlook 关掉「按对话显示」。
+    /// 单个文件夹可以在列表上方另行切换 (只存在界面里)。
+    #[serde(deserialize_with = "null_default")]
+    conversation_view: bool,
+    /// 为真时邮件列表按日期分组 (今天、昨天、上周……), 组可以收起, 同 Outlook; 默认关闭。
+    #[serde(deserialize_with = "null_default")]
+    list_date_groups: bool,
     /// 为真时在签名前插入 RFC 3676 的 "-- " 分隔行。
     #[serde(deserialize_with = "null_default")]
     signature_separator: bool,
@@ -120,7 +127,7 @@ struct BoolSetting {
     field: fn(&mut AppSettings) -> &mut bool,
 }
 
-const BOOL_SETTINGS: [BoolSetting; 11] = [
+const BOOL_SETTINGS: [BoolSetting; 13] = [
     BoolSetting {
         key: SETTING_TRUST_ADDRESS_BOOK,
         default: true,
@@ -175,6 +182,16 @@ const BOOL_SETTINGS: [BoolSetting; 11] = [
         key: "meetingSuggestions",
         default: true,
         field: |s| &mut s.meeting_suggestions,
+    },
+    BoolSetting {
+        key: "conversationView",
+        default: true,
+        field: |s| &mut s.conversation_view,
+    },
+    BoolSetting {
+        key: "listDateGroups",
+        default: false,
+        field: |s| &mut s.list_date_groups,
     },
 ];
 
@@ -415,7 +432,7 @@ mod tests {
             json!({
                 "trustAddressBookSenders": true, "senderAvatars": true, "notifyMail": true,
                 "notifyEvents": true, "notifyTasks": true, "taskFlags": false, "markRead": "immediate",
-                "meetingSuggestions": true, "signatureSeparator": true, "readReceiptDefault": false,
+                "meetingSuggestions": true, "conversationView": true, "listDateGroups": false, "signatureSeparator": true, "readReceiptDefault": false,
                 "warnEmptySubject": true, "warnMissingAttachment": true, "defaultIdentities": {},
                 "defaultComposeAccount": "", "mutedMailAccounts": [], "unifiedExcludedAccounts": [],
                 "smimeSigning": {},

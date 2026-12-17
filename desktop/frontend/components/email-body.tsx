@@ -507,7 +507,12 @@ function loadImageData(url: string): Promise<string> {
 function bridgeScript(nonce: string): string {
   return `<script nonce="${nonce}">
 (function () {
-  var lastH = 0, lastView = 0;
+  // 版式高度跟随视口的邮件(height:100%、100vh): 见 report。
+  // lastH/lastView/lastZoom 是上一次量到的 body 底边(未取整)、视口高与 body 的缩放;
+  // baseView 是本文档第一次量高度时的视口高, vpRatio 是内容跟着视口变高的比例(相对 body 的缩放), 0 = 还没发现跟随。
+  var lastH = 0, lastView = 0, lastZoom = 0, baseView = 0, vpRatio = 0;
+  // body 当前的缩放(自动缩小 × 用户缩放), 由 fit 写入。
+  var bodyZoom = 1;
   // 固定宽度的版式(600~800px 的 table)比阅读栏宽时按比例缩小, 不用拉宽窗口或横向滚动。
   // 只缩放比阅读栏宽的那一块, 不缩整个 body: 回复里引用了一封宽新闻信时,
   // 上面的回复文字保持原大, 只有引用部分变小。
@@ -639,6 +644,7 @@ function bridgeScript(nonce: string): string {
       }
     }
     var total = auto * userZoom;
+    bodyZoom = total;
     // zoom 也作用在 body 自己的宽度上, 宽度要换算回缩放前的值。
     body.style.width = target / total + "px";
     if (Math.abs(total - 1) > 0.001) body.style.zoom = String(total);
@@ -706,13 +712,39 @@ function bridgeScript(nonce: string): string {
     // 缩小或折行变短以后报不出更小的值, iframe 只会变高不会变矮。
     // body 是 flow-root: 浮动与首尾 margin 都算在它里面。
     var body = document.body;
-    var h = body ? Math.ceil(body.getBoundingClientRect().bottom + (window.scrollY || 0)) : 0;
+    var bottom = body ? body.getBoundingClientRect().bottom + (window.scrollY || 0) : 0;
     var view = window.innerHeight;
-    // 版式高度跟随视口(height:100%、100vh)的邮件: iframe 变高后内容也等量变高,
-    // 再上报就会无限增长。视口变了而"内容 - 视口"的差值没变, 说明是被视口撑开的, 不上报。
-    if (lastView && view !== lastView && h - view === lastH - lastView) return;
-    lastH = h;
+    if (!baseView) baseView = view;
+    // 版式高度跟随视口(height:100%、100vh)的邮件: iframe 变高后内容也跟着变高, 照实上报就会无限增长。
+    // 跟随的比例是正文的缩放: 100% 时内容与视口等量变高; 放大到 125% 时视口每高 1px 内容高 1.25px,
+    // 缩到 80% 时只高 0.8px(宽版式里缩小的那一块还要乘上它自己的 zoom)。只比较"内容 - 视口"的差值,
+    // 一缩放就认不出来, 放大后 iframe 一直长到上限。
+    // 同一缩放下视口变了、内容的变化正好是视口变化乘上其中一个比例, 就认定版式跟随视口。
+    // 之后上报的高度一律折算回本文档第一次量高度时的视口(baseView): 这个值与 iframe 现在多高无关,
+    // 上报后不会再变; 缩放来回切换也回到同一个高度, 不会越切越高。
+    // 认定只是推断: 几张一样高的图先后加载完, 内容也会连着两次增高同样多, 与跟随视口分不出来。
+    // 所以认定之后每次视口再变都核对一遍(视口变化由 resize 触发上报, 见脚本末尾), 内容没有照比例跟着变就撤销,
+    // 按实际高度上报。视口只差一两个像素时不下结论: 取整造成的 1px 来回正好落在容差里。
+    if (lastView && view !== lastView && bodyZoom === lastZoom) {
+      var grew = bottom - lastH, moved = (view - lastView) * bodyZoom;
+      if (vpRatio) {
+        if (Math.abs(grew - moved * vpRatio) > 1) vpRatio = 0;
+      } else {
+        var factors = [1];
+        for (var z = 0; z < zoomed.length; z++) factors.push(parseFloat(zoomed[z].style.zoom) || 1);
+        for (var f = 0; f < factors.length; f++) {
+          if (Math.abs(moved * factors[f]) >= 4 && Math.abs(grew - moved * factors[f]) <= 1) {
+            vpRatio = factors[f];
+            break;
+          }
+        }
+      }
+    }
+    lastH = bottom;
     lastView = view;
+    lastZoom = bodyZoom;
+    if (vpRatio) bottom -= (view - baseView) * bodyZoom * vpRatio;
+    var h = Math.max(Math.ceil(bottom), 0);
     parent.postMessage({ type: "height", height: h, width: body ? extent(body) : 0 }, "*");
   }
   document.addEventListener("click", function (e) {
@@ -849,8 +881,41 @@ function bridgeScript(nonce: string): string {
       }
     }
   }
+  // "铺满整页背景"的模板(HP 新闻信的 background-fixer)把整封正文包在
+  // position:absolute; top:0; bottom:0 的 table 里。绝对定位的盒子不占 body 的高度,
+  // 量出来只有它上面那行"看不清请点这里", iframe 只剩一百多像素高, 正文在 iframe 里自己滚动。
+  // Gmail 与 Outlook 都不认 position, 发件人按它们排的版就是文档流里的样子, 这里照样放回文档流。
+  // 只放装着大半正文、又只能相对视口定位(往上没有定位或 transform 的祖先)的盒子;
+  // 定位在某个容器里的角标、移出屏幕的摘要(只有一句话)照旧。外层放回后里层可能也只剩视口可依, 按文档顺序逐个判断。
+  function unpinPageBoxes() {
+    var body = document.body;
+    if (!body) return;
+    var total = textLen(body), all = body.querySelectorAll("*");
+    for (var i = 0; i < all.length; i++) {
+      var el = all[i], s = getComputedStyle(el);
+      if (s.position !== "absolute" && s.position !== "fixed") continue;
+      if (s.visibility === "hidden" || s.display === "none" || s.opacity === "0") continue;
+      // 移出屏幕或缩成一个点的盒子是有意藏起来的(预览摘要、给读屏软件的文字), 放回文档流反而露出来:
+      // 正文全是图片的邮件里, 摘要那一句话就占了全部文字的大半。
+      // 按样式判断而不量盒子: 脚本运行时正文还没排版, 量出来都是 0。
+      var left = parseFloat(s.left), top = parseFloat(s.top), width = parseFloat(s.width), height = parseFloat(s.height);
+      if (left <= -100 || top <= -100 || width <= 2 || height <= 2 || s.clip !== "auto" || s.clipPath !== "none") continue;
+      var anchored = true;
+      for (var p = el.parentElement; p && p !== body && anchored; p = p.parentElement) {
+        var ps = getComputedStyle(p);
+        if (ps.position !== "static" || ps.transform !== "none") anchored = false;
+      }
+      if (!anchored) continue;
+      var most = total ? textLen(el) * 2 >= total : !!el.querySelector("table, img");
+      if (most) el.style.setProperty("position", "static", "important");
+    }
+  }
   revealSwallowedBody();
+  unpinPageBoxes();
   window.addEventListener("load", report);
+  // 视口高度变了也量一次: documentElement 的高度不随视口变, 下面的 ResizeObserver 不会触发,
+  // 而 report 要靠它核对"版式跟随视口"的认定。高度没变时父窗口收到的是同一个值, 不会循环。
+  window.addEventListener("resize", report);
   parent.postMessage({ type: "ready" }, "*");
   // 图片加载完成会改变高度，需要再报一次。
   new ResizeObserver(report).observe(document.documentElement);

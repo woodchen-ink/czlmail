@@ -3,10 +3,11 @@
 import { t } from "@/lib/i18n";
 import { useI18n } from "@/components/locale-provider";
 
-import { File, FileArchive, FileImage, FileText, KeyRound } from "lucide-react";
+import { KeyRound } from "lucide-react";
 import { toast } from "sonner";
 
 import { errorMessage } from "@/lib/api";
+import { fileIcon } from "@/lib/file-icon";
 import { cn } from "@/lib/utils";
 
 /** 列表行里最多列出的附件名, 其余合成「+N」。 */
@@ -55,14 +56,14 @@ export function AttachmentChips({ names }: { names: string[] }) {
         const dot = name.lastIndexOf(".");
         const ext = dot > 0 && name.length - dot <= 6 ? name.slice(dot) : "";
         const base = ext ? name.slice(0, dot) : name;
-        const Icon = iconFor(ext);
+        const { icon: Icon, className: iconClass } = fileIcon(name);
         return (
           <span
             key={i}
             title={name}
             className="border-border bg-card text-muted-foreground inline-flex h-5 max-w-40 min-w-0 shrink items-center gap-1 rounded-md border px-1.5 text-[11px]"
           >
-            <Icon className={cn("size-3 shrink-0", ext.toLowerCase() === ".pdf" && "text-destructive")} />
+            <Icon className={cn("size-3 shrink-0", iconClass)} />
             <span className="min-w-0 truncate">{base}</span>
             {ext && <span className="shrink-0">{ext}</span>}
           </span>
@@ -79,12 +80,4 @@ export function AttachmentChips({ names }: { names: string[] }) {
       )}
     </>
   );
-}
-
-function iconFor(ext: string) {
-  const e = ext.toLowerCase();
-  if (/^\.(png|jpe?g|gif|webp|heic|bmp|svg|tiff?)$/.test(e)) return FileImage;
-  if (/^\.(zip|rar|7z|gz|tgz|tar|bz2|xz)$/.test(e)) return FileArchive;
-  if (/^\.(pdf|docx?|odt|rtf|txt|md|xlsx?|ods|csv|pptx?|odp|ofd|xml)$/.test(e)) return FileText;
-  return File;
 }

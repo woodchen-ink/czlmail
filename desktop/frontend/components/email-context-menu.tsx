@@ -6,6 +6,7 @@ import { useI18n } from "@/components/locale-provider";
 import { useState } from "react";
 import {
   Archive,
+  Download,
   Forward,
   FolderInput,
   Link as LinkIcon,
@@ -55,6 +56,8 @@ export interface EmailMenuActions {
   forward: (email: EmailSummary, asAttachment: boolean) => void;
   /** 多选时把选中的邮件都作为附件放进一封新邮件。 */
   forwardAsAttachments: (keys: string[]) => void;
+  /** 导出: 一封存成 .eml, 多封 (或整个会话) 存成一个 .zip (每封一个 .eml)。 */
+  exportEmails: (keys: string[]) => void;
   archive: (keys: string[]) => void;
   trash: (keys: string[]) => void;
   /** 移动到 accountId 账号的 mailboxId 文件夹; keys 必须都属于这个账号。 */
@@ -80,6 +83,8 @@ interface Props {
   mailboxId: string;
   currentKind: string;
   knownLabels: string[];
+  /** 这一行代表多封的会话, 导出等操作作用于整个会话 (导出成 .zip)。 */
+  conversation?: boolean;
   actions: EmailMenuActions;
   children: React.ReactElement;
 }
@@ -106,6 +111,7 @@ export function EmailContextMenu({
   mailboxId,
   currentKind,
   knownLabels,
+  conversation = false,
   actions,
   children,
 }: Props) {
@@ -144,6 +150,9 @@ export function EmailContextMenu({
             <ContextMenuItem onSelect={() => actions.forwardAsAttachments(keys)}>
               <Paperclip />
               {t("作为附件转发")}</ContextMenuItem>
+            <ContextMenuItem onSelect={() => actions.exportEmails(keys)}>
+              <Download />
+              {t("导出为 .zip")}</ContextMenuItem>
           </>
         ) : (
           <>
@@ -167,6 +176,9 @@ export function EmailContextMenu({
             <ContextMenuItem onSelect={() => actions.forward(email, true)}>
               <Paperclip />
               {t("作为附件转发")}</ContextMenuItem>
+            <ContextMenuItem onSelect={() => actions.exportEmails(keys)}>
+              <Download />
+              {conversation ? t("导出为 .zip") : t("导出为 .eml")}</ContextMenuItem>
             <ContextMenuSeparator />
             <ContextMenuItem onSelect={() => copyLink(emailLink("email", accountId, email.id))}>
               <LinkIcon />
