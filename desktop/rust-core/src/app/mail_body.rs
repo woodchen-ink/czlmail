@@ -72,14 +72,19 @@ pub(super) async fn fetch_body_json(app: &Arc<App>, account: &str, id: &str) -> 
     }
     if let Err(err) = fetch_body_from_server(app, &account, &id).await {
         // 重新拉取的是已缓存的正文 (见缓存层的 missing_inline_media) 时, 离线或未登录也照常显示旧正文。
-        if let Ok(d) = app.cached_email(&account, &id).await
+        if let Ok(mut d) = app.cached_email(&account, &id).await
             && (!d.body_text.is_empty() || !d.body_html.is_empty())
         {
+            d.body_fetched = true;
             return reply(d);
         }
         return Err(err);
     }
-    reply(app.cached_email(&account, &id).await?)
+    // 这里返回的就是能拿到的正文: 缓存层还认为缺内嵌图片时 (服务器给的部件与结构树对不上, 或上面的离线回落)
+    // 也报已取到, 否则界面一直转圈重拉, 回复与转发也因为"正文没取到"而不动。下次打开仍会再试一次。
+    let mut d = app.cached_email(&account, &id).await?;
+    d.body_fetched = true;
+    reply(d)
 }
 
 async fn fetch_body_from_server(app: &Arc<App>, account: &str, id: &str) -> AppResult<()> {

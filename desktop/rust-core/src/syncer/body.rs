@@ -141,34 +141,30 @@ impl BodyRow {
 /// 邮件只有 HTML 时, body_text 由 HTML 转换得到 —— 这一列是 FTS 索引的内容,
 /// 直接存 HTML 源码等于把标签和内联样式一起搜进去; 喂给模型的正文也取这一列。
 ///
-/// htmlBody 里夹着图片部件时 (见 [`inline_media_html`]), HTML 正文按部件顺序重新拼出,
-/// 图片以 cid 引用, 第三项是这些图片的附件条目, 标为 inline。
+/// htmlBody 里夹着图片等非文字部件时 (见 [`inline_media_html`]), 第三项是它们的附件条目;
+/// 其中画得出的图片以 cid 引用, HTML 正文按部件顺序重新拼出。
 fn bodies(msg: &WireEmail) -> (String, String, Vec<Attachment>) {
     let mut text = join_body_values(msg, &msg.text_body, "text/plain");
-    let (html, media) = match inline_media_html(msg) {
-        Some((html, media)) => (html, media),
-        None => (
-            join_body_values(msg, &msg.html_body, "text/html"),
-            Vec::new(),
-        ),
-    };
+    let (html, media) = inline_media_html(msg);
+    let html = html.unwrap_or_else(|| join_body_values(msg, &msg.html_body, "text/html"));
     if text.is_empty() && !html.is_empty() {
         text = htmltext::convert(&html);
     }
     (text, html, media)
 }
 
-/// 处理 htmlBody 里夹着图片部件的邮件, 没有这种部件时返回 `None`。
+/// 处理 htmlBody 里夹着非文字部件的邮件: 返回重新拼出的 HTML (不需要重拼时为 `None`) 与这些部件的附件条目。
 ///
-/// RFC 8621 把 multipart/mixed 里内联显示的图片 (Content-Disposition 不是
+/// RFC 8621 把 multipart/mixed 里内联显示的图片、音频、视频 (Content-Disposition 不是
 /// attachment, 也没有被 HTML 以 cid 引用) 直接放进 textBody 与 htmlBody, 并且
 /// 不放进 attachments。iPhone 自带邮件发照片就是这种结构: 文字、照片、文字依次
 /// 排列, 照片多半没有 Content-ID。只拼文字部件的话, 照片既不在正文里也不在附件栏里,
 /// 用户根本看不到。
 ///
-/// 这里按部件顺序拼出 HTML: text/html 原样, text/plain 转义后保留换行, 图片换成
-/// cid 引用; 没有 Content-ID 的图片用 partId 生成一个只在本机使用的 cid。
-fn inline_media_html(msg: &WireEmail) -> Option<(String, Vec<Attachment>)> {
+/// 界面画得出的图片 ([`is_renderable_image`]) 放进正文: 按部件顺序拼出 HTML, text/html 原样,
+/// text/plain 转义后保留换行, 图片换成 cid 引用 (没有 Content-ID 的用 partId 生成一个只在本机使用的 cid),
+/// 附件条目标为 inline。画不出的 (HEIC、TIFF、音频、视频) 放进正文只是一张裂图, 作为普通附件列在附件栏里。
+fn inline_media_html(msg: &WireEmail) -> (Option<String>, Vec<Attachment>) {
     let mut seen: std::collections::HashSet<&str> = msg
         .attachments
         .iter()
@@ -176,9 +172,15 @@ fn inline_media_html(msg: &WireEmail) -> Option<(String, Vec<Attachment>)> {
         .map(|a| a.part_id.as_str())
         .collect();
     let mut media = Vec::new();
+    // 要在正文里插入 <img> 的部件; 附件清单里已有的不算 (HTML 自己引用它, 或它本来就是附件)。
+    let mut shown: std::collections::HashSet<&str> = std::collections::HashSet::new();
     for p in msg.html_body.iter().flatten() {
-        if !is_inline_image(p) || !seen.insert(p.part_id.as_str()) {
+        if !is_inline_media(p) || !seen.insert(p.part_id.as_str()) {
             continue;
+        }
+        let renderable = is_renderable_image(&p.kind);
+        if renderable {
+            shown.insert(p.part_id.as_str());
         }
         media.push(Attachment {
             blob_id: p.blob_id.clone(),
@@ -186,18 +188,22 @@ fn inline_media_html(msg: &WireEmail) -> Option<(String, Vec<Attachment>)> {
             name: p.name.clone(),
             kind: p.kind.to_lowercase(),
             size: i64::try_from(p.size).unwrap_or(i64::MAX),
-            cid: inline_part_cid(p),
-            inline: true,
+            cid: if renderable {
+                inline_part_cid(p)
+            } else {
+                String::new()
+            },
+            inline: renderable,
         });
     }
-    if media.is_empty() {
-        return None;
+    if shown.is_empty() {
+        return (None, media);
     }
 
     let own = join_body_values(msg, &msg.html_body, "text/html").to_lowercase();
     let mut out = String::new();
     for p in msg.html_body.iter().flatten() {
-        if is_inline_image(p) {
+        if shown.contains(p.part_id.as_str()) {
             let cid = inline_part_cid(p);
             // HTML 部件自己已经引用了这张图, 不再重复插入。
             if own.contains(&format!("cid:{}", cid.to_lowercase())) {
@@ -226,15 +232,36 @@ fn inline_media_html(msg: &WireEmail) -> Option<(String, Vec<Attachment>)> {
             _ => {}
         }
     }
-    Some((out, media))
+    (Some(out), media)
 }
 
-/// htmlBody 里的部件是不是要在正文里显示的图片。
-fn is_inline_image(p: &BodyPart) -> bool {
+/// htmlBody 里的部件是不是随正文内联的非文字内容 (图片、音频、视频)。
+fn is_inline_media(p: &BodyPart) -> bool {
+    let kind = p.kind.to_lowercase();
     !p.blob_id.is_empty()
         && !p.part_id.is_empty()
-        && p.kind.to_lowercase().starts_with("image/")
+        && !kind.starts_with("text/")
+        && !kind.starts_with("multipart/")
         && !p.disposition.eq_ignore_ascii_case("attachment")
+}
+
+/// WebView 的 `<img>` 画得出的图片类型。HEIC (iPhone 原图)、TIFF (扫描件) 等画不出来。
+fn is_renderable_image(kind: &str) -> bool {
+    matches!(
+        kind.to_lowercase().as_str(),
+        "image/jpeg"
+            | "image/jpg"
+            | "image/pjpeg"
+            | "image/png"
+            | "image/apng"
+            | "image/gif"
+            | "image/webp"
+            | "image/avif"
+            | "image/bmp"
+            | "image/svg+xml"
+            | "image/x-icon"
+            | "image/vnd.microsoft.icon"
+    )
 }
 
 /// 部件的 Content-ID; 没有时用 partId 生成一个。
@@ -474,6 +501,44 @@ mod tests {
         );
         let cids: Vec<&str> = media.iter().map(|m| m.cid.as_str()).collect();
         assert_eq!(cids, ["photo@x", "logo@x"]);
+    }
+
+    // 画不出的图片 (iPhone 原图 HEIC、扫描件 TIFF) 与音频不进正文, 作为普通附件列出; 只有这类部件时正文照旧。
+    #[test]
+    fn test_bodies_lists_unrenderable_media_as_attachments() {
+        let msg = WireEmail {
+            html_body: vec![
+                body_part("1", "text/html"),
+                image_part("2", "b2", "image/heic", ""),
+                image_part("3", "b3", "audio/mpeg", ""),
+            ],
+            body_values: [("1".to_owned(), value("<p>A</p>"))].into(),
+            ..WireEmail::default()
+        };
+        let (_, html, media) = bodies(&msg);
+        assert_eq!(html, "<p>A</p>");
+        let got: Vec<(&str, &str, bool)> = media
+            .iter()
+            .map(|m| (m.part_id.as_str(), m.cid.as_str(), m.inline))
+            .collect();
+        assert_eq!(got, [("2", "", false), ("3", "", false)]);
+
+        // 与画得出的图片混在一起时, 只有后者插进正文。
+        let msg = WireEmail {
+            html_body: vec![
+                body_part("1", "text/html"),
+                image_part("2", "b2", "image/tiff", ""),
+                image_part("3", "b3", "image/jpeg", ""),
+            ],
+            body_values: [("1".to_owned(), value("<p>A</p>"))].into(),
+            ..WireEmail::default()
+        };
+        let (_, html, media) = bodies(&msg);
+        assert_eq!(
+            html,
+            "<p>A</p>\n<div><img src=\"cid:czl-part-3@local\" alt=\"\" style=\"max-width:100%;height:auto\"></div>\n"
+        );
+        assert_eq!((media[0].inline, media[1].inline), (false, true));
     }
 
     // 附件栏里已有的部件 (例如 HTML 以 cid 引用的签名图) 不算夹在正文里的图片, 正文照旧。
