@@ -70,11 +70,24 @@ pub(super) async fn fetch_body_json(app: &Arc<App>, account: &str, id: &str) -> 
     if eml::is_eml_id(&id) {
         return app.eml_detail(&id);
     }
-    let s = app.mail_syncer(&account).await?;
-    // 正文写进已有的那一行; 本机还没有这封信时先把元数据取下来。
-    app.ensure_email(&account, &id).await;
-    s.fetch_body(&account, &id).await?;
+    if let Err(err) = fetch_body_from_server(app, &account, &id).await {
+        // 重新拉取的是已缓存的正文 (见缓存层的 missing_inline_media) 时, 离线或未登录也照常显示旧正文。
+        if let Ok(d) = app.cached_email(&account, &id).await
+            && (!d.body_text.is_empty() || !d.body_html.is_empty())
+        {
+            return reply(d);
+        }
+        return Err(err);
+    }
     reply(app.cached_email(&account, &id).await?)
+}
+
+async fn fetch_body_from_server(app: &Arc<App>, account: &str, id: &str) -> AppResult<()> {
+    let s = app.mail_syncer(account).await?;
+    // 正文写进已有的那一行; 本机还没有这封信时先把元数据取下来。
+    app.ensure_email(account, id).await;
+    s.fetch_body(account, id).await?;
+    Ok(())
 }
 
 /// 预取指定邮件的正文 (打开邮件时由界面传入相邻的几封), 立即返回。
