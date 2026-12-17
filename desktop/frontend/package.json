@@ -11,6 +11,7 @@
     "test:settings-search": "node --test components/settings/search-index.test.cjs",
     "test:drafts": "node --experimental-strip-types --test lib/draft-transition.test.mjs",
     "test:keyboard": "node --experimental-strip-types --test lib/keyboard-layout.test.mjs",
+    "test:file-icon": "node --experimental-strip-types --test lib/file-icon.test.mjs",
     "test:open-email": "node --experimental-strip-types --test lib/open-email.test.mjs",
     "test:meeting": "node --experimental-strip-types --test lib/meeting-parse.test.mjs",
     "test:shortcuts": "node --test lib/shortcuts.test.cjs",

@@ -7,11 +7,6 @@ import { useEffect, useState } from "react";
 import {
   Download,
   Eye,
-  File,
-  FileArchive,
-  FileImage,
-  FileSpreadsheet,
-  FileText,
   FolderOpen,
   FolderDown,
   Loader2,
@@ -30,6 +25,7 @@ import {
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { api, blobUrl, errorMessage, isPreviewable, type Attachment } from "@/lib/api";
 import { requestOpenFileEmail } from "@/lib/app-bus";
+import { fileIcon } from "@/lib/file-icon";
 import { fileSize } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -160,7 +156,7 @@ function AttachmentChip({
   onSaveAs: () => void;
 }) {
   useI18n();
-  const Icon = iconFor(a);
+  const { icon: Icon, className: iconClass } = fileIcon(a.name, a.type);
   const canPreview = isPreviewable(a.type);
 
   return (
@@ -185,7 +181,7 @@ function AttachmentChip({
           {busy ? (
             <Loader2 className="text-muted-foreground size-4 shrink-0 animate-spin" />
           ) : (
-            <Icon className="text-muted-foreground size-4 shrink-0" />
+            <Icon className={cn("size-4 shrink-0", iconClass)} />
           )}
           <span className="min-w-0 truncate">{a.name || t("(未命名附件)")}</span>
 
@@ -253,16 +249,6 @@ function ChipAction({
       {children}
     </button>
   );
-}
-
-function iconFor(a: Attachment) {
-  const type = a.type.toLowerCase();
-  const ext = (a.name.split(".").pop() ?? "").toLowerCase();
-  if (type.startsWith("image/")) return FileImage;
-  if (/zip|rar|7z|tar|gzip/.test(type) || ["zip", "rar", "7z", "tar", "gz"].includes(ext)) return FileArchive;
-  if (/sheet|excel|csv/.test(type) || ["xls", "xlsx", "csv"].includes(ext)) return FileSpreadsheet;
-  if (type.startsWith("text/") || type === "application/pdf" || /word|document/.test(type)) return FileText;
-  return File;
 }
 
 function AttachmentPreview({

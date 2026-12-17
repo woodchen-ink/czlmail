@@ -18,11 +18,6 @@ import {
   List,
   Scissors,
   Star,
-  File,
-  FileArchive,
-  FileImage,
-  FileSpreadsheet,
-  FileText,
   Folder,
   FolderInput,
   FolderPlus,
@@ -93,6 +88,7 @@ import {
   type PIMChange,
 } from "@/lib/api";
 import { primaryPersonal, withFeature } from "@/lib/account-features";
+import { fileIcon } from "@/lib/file-icon";
 import { fileSize } from "@/lib/format";
 import { onFileDrop } from "@/lib/file-drop";
 
@@ -564,7 +560,7 @@ export function FilesShell({ active }: { active: boolean }) {
             )}
           >
             {nodes.map((n) => {
-              const Icon = iconFor(n);
+              const { icon: Icon, className: iconClass } = iconFor(n);
               const menuItems = (
                 Item: typeof ContextMenuItem | typeof DropdownMenuItem,
                 Sep: typeof ContextMenuSeparator,
@@ -694,12 +690,7 @@ export function FilesShell({ active }: { active: boolean }) {
                           <Loader2 className="text-muted-foreground size-10 animate-spin" />
                         ) : (
                           <Icon
-                            className={cn(
-                              "size-10",
-                              n.isDirectory
-                                ? "text-folder-archive"
-                                : "text-muted-foreground",
-                            )}
+                            className={cn("size-10", iconClass)}
                             strokeWidth={1.25}
                           />
                         )}
@@ -748,12 +739,7 @@ export function FilesShell({ active }: { active: boolean }) {
                           <Loader2 className="text-muted-foreground size-4 shrink-0 animate-spin" />
                         ) : (
                           <Icon
-                            className={cn(
-                              "size-4 shrink-0",
-                              n.isDirectory
-                                ? "text-folder-archive"
-                                : "text-muted-foreground",
-                            )}
+                            className={cn("size-4 shrink-0", iconClass)}
                           />
                         )}
                         {/* 列表窄 (手机) 时大小与时间不占列, 放在名称下面一行, 名称才有地方显示。 */}
@@ -1163,25 +1149,10 @@ function MoveDialog({
   );
 }
 
+/** 文件夹用文件夹图标; 文件与附件共用同一套类型图标和颜色。 */
 function iconFor(n: FileNode) {
-  if (n.isDirectory) return Folder;
-  const type = (n.contentType || "").toLowerCase();
-  const ext = (n.name.split(".").pop() ?? "").toLowerCase();
-  if (type.startsWith("image/")) return FileImage;
-  if (
-    /zip|rar|7z|tar|gzip/.test(type) ||
-    ["zip", "rar", "7z", "tar", "gz"].includes(ext)
-  )
-    return FileArchive;
-  if (/sheet|excel|csv/.test(type) || ["xls", "xlsx", "csv"].includes(ext))
-    return FileSpreadsheet;
-  if (
-    type.startsWith("text/") ||
-    type === "application/pdf" ||
-    /word|document|json/.test(type)
-  )
-    return FileText;
-  return File;
+  if (n.isDirectory) return { icon: Folder, className: "text-folder-archive" };
+  return fileIcon(n.name, n.contentType);
 }
 
 function formatTime(unix: number): string {
