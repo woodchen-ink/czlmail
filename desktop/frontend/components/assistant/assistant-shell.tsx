@@ -257,9 +257,9 @@ export function AssistantShell({ active }: { active: boolean }) {
                 <Steps
                   steps={[
                     t("在上方开启 MCP。"),
-                    t("打开 Claude Desktop，进入「设置 → 开发者 → 编辑配置」，会打开 claude_desktop_config.json。"),
+                    t("打开 Claude Desktop，进入「Settings → Desktop app → Extensions」，在「Local MCP servers」里点「Edit config」，会打开 claude_desktop_config.json。"),
                     t("把下面的内容合并进去（已有 mcpServers 时，只加 czlmail 这一项）。"),
-                    t("保存后完全退出并重新打开 Claude Desktop，在对话框的工具列表里能看到 czlmail。"),
+                    t("保存后完全退出并重新打开 Claude Desktop，点输入框里的「+」→「Connectors」，能看到 czlmail。"),
                   ]}
                 />
                 <CodeBlock code={desktopConfig} />
