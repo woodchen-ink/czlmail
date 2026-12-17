@@ -19,8 +19,9 @@ import {
  * 附件与文件的类型图标: 附件栏、列表行的附件名标签、写信时的附件、文件模块共用,
  * 同一种文件在哪里都是同一个图标和颜色。
  *
- * 只用 Lucide 图标加颜色区分 (不用 Office 等商标图标); 颜色亮色用 600、暗色用 400,
- * 两种主题下都清楚。没有颜色的类型沿用 text-muted-foreground。
+ * 只用 Lucide 图标加颜色区分 (不用 Office 等商标图标)。上色的只有最常要找的五类 (PDF、文档、表格、
+ * 演示、图片), 颜色是 globals.css 里的 --file-* (取自日历与账号共用的低饱和色系, 暗色主题随之切换);
+ * 其余类型靠图标形状区分, 沿用 text-muted-foreground。
  */
 export type FileKind =
   | "pdf"
@@ -40,17 +41,17 @@ export type FileKind =
   | "other";
 
 const KINDS: Record<FileKind, { icon: LucideIcon; className: string }> = {
-  pdf: { icon: FileText, className: "text-red-600 dark:text-red-400" },
-  word: { icon: FileText, className: "text-blue-600 dark:text-blue-400" },
-  spreadsheet: { icon: FileSpreadsheet, className: "text-green-600 dark:text-green-400" },
-  presentation: { icon: FileChartPie, className: "text-orange-600 dark:text-orange-400" },
-  image: { icon: FileImage, className: "text-violet-600 dark:text-violet-400" },
-  video: { icon: FilePlay, className: "text-pink-600 dark:text-pink-400" },
-  audio: { icon: FileMusic, className: "text-cyan-600 dark:text-cyan-400" },
-  archive: { icon: FileArchive, className: "text-amber-600 dark:text-amber-400" },
-  email: { icon: Mail, className: "text-sky-600 dark:text-sky-400" },
-  calendar: { icon: CalendarDays, className: "text-teal-600 dark:text-teal-400" },
-  contact: { icon: FileUser, className: "text-indigo-600 dark:text-indigo-400" },
+  pdf: { icon: FileText, className: "text-file-pdf" },
+  word: { icon: FileText, className: "text-file-word" },
+  spreadsheet: { icon: FileSpreadsheet, className: "text-file-sheet" },
+  presentation: { icon: FileChartPie, className: "text-file-slides" },
+  image: { icon: FileImage, className: "text-file-image" },
+  video: { icon: FilePlay, className: "text-muted-foreground" },
+  audio: { icon: FileMusic, className: "text-muted-foreground" },
+  archive: { icon: FileArchive, className: "text-muted-foreground" },
+  email: { icon: Mail, className: "text-muted-foreground" },
+  calendar: { icon: CalendarDays, className: "text-muted-foreground" },
+  contact: { icon: FileUser, className: "text-muted-foreground" },
   key: { icon: FileKey, className: "text-muted-foreground" },
   code: { icon: FileCode, className: "text-muted-foreground" },
   text: { icon: FileText, className: "text-muted-foreground" },

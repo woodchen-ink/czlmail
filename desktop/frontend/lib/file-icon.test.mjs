@@ -31,9 +31,11 @@ test("the extension wins over application/octet-stream", () => {
   assert.equal(fileKind(undefined), "other");
 });
 
-test("coloured kinds carry a dark-mode colour, the rest stay muted", () => {
-  assert.equal(fileIcon("a.bin").className, "text-muted-foreground");
-  for (const name of ["a.pdf", "a.docx", "a.xlsx", "a.pptx", "a.png", "a.zip"]) {
-    assert.match(fileIcon(name).className, /-600 dark:text-\w+-400$/);
+test("only the five common kinds are coloured, from the app's own palette", () => {
+  for (const name of ["a.bin", "a.zip", "a.mp4", "a.mp3", "a.eml", "a.ics", "a.vcf"]) {
+    assert.equal(fileIcon(name).className, "text-muted-foreground");
+  }
+  for (const name of ["a.pdf", "a.docx", "a.xlsx", "a.pptx", "a.png"]) {
+    assert.match(fileIcon(name).className, /^text-file-(pdf|word|sheet|slides|image)$/);
   }
 });
