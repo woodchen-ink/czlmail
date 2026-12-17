@@ -722,13 +722,21 @@ function bridgeScript(nonce: string): string {
     // 同一缩放下视口变了、内容的变化正好是视口变化乘上其中一个比例, 就认定版式跟随视口。
     // 之后上报的高度一律折算回本文档第一次量高度时的视口(baseView): 这个值与 iframe 现在多高无关,
     // 上报后不会再变; 缩放来回切换也回到同一个高度, 不会越切越高。
-    if (!vpRatio && lastView && view !== lastView && bodyZoom === lastZoom) {
-      var factors = [1];
-      for (var z = 0; z < zoomed.length; z++) factors.push(parseFloat(zoomed[z].style.zoom) || 1);
-      for (var f = 0; f < factors.length; f++) {
-        if (Math.abs(bottom - lastH - (view - lastView) * bodyZoom * factors[f]) <= 1) {
-          vpRatio = factors[f];
-          break;
+    // 认定只是推断: 几张一样高的图先后加载完, 内容也会连着两次增高同样多, 与跟随视口分不出来。
+    // 所以认定之后每次视口再变都核对一遍(视口变化由 resize 触发上报, 见脚本末尾), 内容没有照比例跟着变就撤销,
+    // 按实际高度上报。视口只差一两个像素时不下结论: 取整造成的 1px 来回正好落在容差里。
+    if (lastView && view !== lastView && bodyZoom === lastZoom) {
+      var grew = bottom - lastH, moved = (view - lastView) * bodyZoom;
+      if (vpRatio) {
+        if (Math.abs(grew - moved * vpRatio) > 1) vpRatio = 0;
+      } else {
+        var factors = [1];
+        for (var z = 0; z < zoomed.length; z++) factors.push(parseFloat(zoomed[z].style.zoom) || 1);
+        for (var f = 0; f < factors.length; f++) {
+          if (Math.abs(moved * factors[f]) >= 4 && Math.abs(grew - moved * factors[f]) <= 1) {
+            vpRatio = factors[f];
+            break;
+          }
         }
       }
     }
@@ -886,7 +894,12 @@ function bridgeScript(nonce: string): string {
     for (var i = 0; i < all.length; i++) {
       var el = all[i], s = getComputedStyle(el);
       if (s.position !== "absolute" && s.position !== "fixed") continue;
-      if (s.visibility === "hidden" || s.display === "none") continue;
+      if (s.visibility === "hidden" || s.display === "none" || s.opacity === "0") continue;
+      // 移出屏幕或缩成一个点的盒子是有意藏起来的(预览摘要、给读屏软件的文字), 放回文档流反而露出来:
+      // 正文全是图片的邮件里, 摘要那一句话就占了全部文字的大半。
+      // 按样式判断而不量盒子: 脚本运行时正文还没排版, 量出来都是 0。
+      var left = parseFloat(s.left), top = parseFloat(s.top), width = parseFloat(s.width), height = parseFloat(s.height);
+      if (left <= -100 || top <= -100 || width <= 2 || height <= 2 || s.clip !== "auto" || s.clipPath !== "none") continue;
       var anchored = true;
       for (var p = el.parentElement; p && p !== body && anchored; p = p.parentElement) {
         var ps = getComputedStyle(p);
@@ -900,6 +913,9 @@ function bridgeScript(nonce: string): string {
   revealSwallowedBody();
   unpinPageBoxes();
   window.addEventListener("load", report);
+  // 视口高度变了也量一次: documentElement 的高度不随视口变, 下面的 ResizeObserver 不会触发,
+  // 而 report 要靠它核对"版式跟随视口"的认定。高度没变时父窗口收到的是同一个值, 不会循环。
+  window.addEventListener("resize", report);
   parent.postMessage({ type: "ready" }, "*");
   // 图片加载完成会改变高度，需要再报一次。
   new ResizeObserver(report).observe(document.documentElement);
