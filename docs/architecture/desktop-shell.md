@@ -8,6 +8,12 @@
 - 窗口没有独立的系统标题栏（`shell/window.rs`、`components/window-controls.tsx`）：各栏顶行挂 `titlebar` 类（空白处拖动、双击最大化，其中的按钮输入框照常点），左侧模块栏整条可拖；邮件阅读栏未选中邮件时也保留顶部拖动区。拖动靠 CSS 变量 `--wails-draggable: drag`：`boot.js` 在这类区域按下左键后真的移动了才调 `startDrag`（一按下就拖会与界面自己的双击最大化撞在一起）。
 - Windows 无边框（`decorations(false).shadow(true)`，保留系统阴影与圆角，贴边调整大小由 Tauri 处理），最小化 / 最大化 / 关闭画在右上角；关闭经 `CloseWindow` 调 `window.close()`，与系统按钮同走 `CloseRequested`；贴着窗口右缘的顶行按实际位置打 `data-caption-end` 让出按钮宽度，不靠各模块登记。
 - macOS 保留红绿灯（`TitleBarStyle::Overlay` + 隐藏标题），模块栏在 macOS 上加宽到 68px、Logo 下移给它让位；**不要改用带 NSToolbar 的标题栏样式**：工具栏会截走窗口顶部 38px 的点击，顶行按钮点不动。Linux 用系统标题栏。
+- 独立窗口（`shell/window.rs` 的 `open_popout`，界面 `lib/popout.ts`、`components/popout-window.tsx`）：邮件或草稿单独开一个 `popout-*` 窗口，入口是双击列表行、阅读工具条、右键菜单与写信面板的「在新窗口中打开」，只有桌面壳有。
+  - 界面方法 `OpenWindow(kind, accountId, emailId, title)` 由壳处理（同 `CloseWindow`，内核里是空操作）；窗口加载同一个页面、同一个数据目录，地址带 `?popout=message|draft&account=&id=&label=`，与主窗口共用 `app_webview()` 的设置，`capabilities/main.json` 按 `popout-*` 放行订阅事件。同一封邮件 / 草稿再打开时置前已有窗口（标签由账号与 id 拼出），空白新邮件每次新开。
+  - 关闭：系统的关闭（Alt+F4、任务栏）先以 `window:close-requested` 事件交给页面，写信窗口存好草稿后自己调 `CloseWindow`（弹出窗口里直接销毁）；页面没响应时 5 秒内再关一次直接关。界面自绘的关闭按钮先派发可取消的 `czlmail:window-close`。
+  - 阅读窗口与写信窗口各记一份位置与大小（`popout-message-window.json` / `popout-draft-window.json`，格式同 `window.json`），已开着几个时依次错开。只有主页面向看门狗报到；文件对话框挂在有焦点的弹出窗口上。
+  - 弹出窗口里的改动经 BroadcastChannel `czlmail.windows` 通知主窗口重载列表；写信面板挪到新窗口时，回复 / 转发的原邮件与 References 经 localStorage 交接（存下来的草稿只有 In-Reply-To）。
+  - 已知限制：草稿在独立窗口里开着时，主窗口单击它仍会在写信面板里再开一份（自动保存后草稿换了 id，双击也找不到原窗口），两处同时编辑会留下重复草稿。
 - 设置与 AI 助手没有顶行：Windows 上内容区上方留 40px 拖动区给窗口按钮（只在 `html.win`）。
 - 从托盘恢复（`window::show`）：窗口最小化时才 `unminimize`（无条件还原会把最大化的窗口变回普通大小），再 `show`，抢前台走 `rust-platform-ffi/src/window.rs` 的 `raise_to_foreground`（AttachThreadInput 挂到当前前台线程后 SetForegroundWindow）。**不要用「置顶再取消」那套**：取消那一步没落地窗口就会一直压在所有程序上面。
 - 托盘用 Tauri 的 `TrayIconBuilder`。Windows 托盘图标是多帧 ico（16 / 20 符号、24 / 32 完整标志），按主显示器缩放挑帧，不交给解码器（它总取最大一帧，100% 缩放下会糊）。macOS 菜单栏是模板图 `build/tray/menubar@2x.png`，点击出菜单（打开/退出），未读数显示在图标右侧与 Dock 角标；窗口隐藏后点 Dock 图标经 `RunEvent::Reopen` 找回。
