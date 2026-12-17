@@ -108,7 +108,10 @@ function post(message: WindowMessage) {
 
 /* ---------- 开在写信窗口里的草稿 ---------- */
 
-/** 写信窗口: 报告自己正在写的草稿 (打开、每次存草稿之后、主窗口问起时)。 */
+/** 主窗口的写信面板也登记自己开着的草稿, 用这个标签 (壳的 `FocusWindow` 认它, 置前主窗口)。 */
+export const MAIN_WINDOW = "main";
+
+/** 写信窗口 (与主窗口的写信面板): 报告自己正在写的草稿 (打开、每次存草稿之后、别的窗口问起时)。 */
 export function announceDraftWindow(label: string, accountId: string, ids: string[]) {
   if (!label || !accountId) return;
   post({ type: "draft-window", label, accountId, ids: ids.filter(Boolean) });

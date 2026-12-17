@@ -29,6 +29,8 @@ export function BindNoteVault(arg1:string,arg2:string):Promise<notes.Vault>;
 
 export function CancelAI(arg1:string):Promise<void>;
 
+export function CancelExport():Promise<void>;
+
 export function CancelScheduledSend(arg1:string,arg2:string,arg3:string):Promise<void>;
 
 export function CancelSignIn():Promise<void>;

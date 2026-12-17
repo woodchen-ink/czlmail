@@ -291,6 +291,12 @@ impl Exchange {
                 let id = st.new_id(acc, &prefix);
                 let mut obj = obj.clone();
                 if typ == "Email" {
+                    // 同真实服务器: 回复 (In-Reply-To 指向已有邮件的 Message-ID) 归入那封邮件的会话。
+                    if !obj.contains_key("threadId")
+                        && let Some(thread) = replied_thread(st.account(acc), &obj)
+                    {
+                        obj.insert("threadId".into(), thread.into());
+                    }
                     obj = new_email(&id, obj);
                 }
                 if typ == "FileNode" {
@@ -899,6 +905,37 @@ fn email_matches(m: &Map<String, Value>, f: Option<&Map<String, Value>>) -> bool
         f.get(*key)
             .and_then(Value::as_str)
             .is_none_or(|needle| contains(hay, needle))
+    })
+}
+
+/// 新邮件的 In-Reply-To 指向的那封邮件所在的会话; 没有这样的邮件时为 `None`。
+fn replied_thread(
+    account: &mut super::state::AccountData,
+    obj: &Map<String, Value>,
+) -> Option<String> {
+    let ids = |v: Option<&Value>| -> Vec<String> {
+        v.and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(Value::as_str)
+                    .map(|s| s.trim_matches(|c| c == '<' || c == '>').to_owned())
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let wanted = ids(obj.get("inReplyTo"));
+    if wanted.is_empty() {
+        return None;
+    }
+    account.coll("Email").objs.values().find_map(|o| {
+        let own = ids(o.data.get("messageId"));
+        if !own.iter().any(|m| wanted.contains(m)) {
+            return None;
+        }
+        o.data
+            .get("threadId")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
     })
 }
 

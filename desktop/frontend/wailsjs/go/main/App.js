@@ -46,6 +46,10 @@ export function CancelAI(arg1) {
   return window['go']['main']['App']['CancelAI'](arg1);
 }
 
+export function CancelExport() {
+  return window['go']['main']['App']['CancelExport']();
+}
+
 export function CancelScheduledSend(arg1, arg2, arg3) {
   return window['go']['main']['App']['CancelScheduledSend'](arg1, arg2, arg3);
 }

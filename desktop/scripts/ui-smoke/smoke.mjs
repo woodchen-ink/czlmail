@@ -330,6 +330,8 @@ step("remote-image", async () => {
 
 step("attachments", async () => {
   await openEmail("a1/att1");
+  // 留一张图: 附件图标的颜色与形状只能用眼睛看。
+  await page.screenshot({ path: path.join(OUT, "attachments.png") });
   await page.locator('div[role=button][title^="notes.txt"]').click({ button: "right" });
   await click("预览", { sel: "[role=menuitem]" });
   const txt = await until("preview text", () => page.evaluate(() => document.querySelector("[role=dialog] pre")?.innerText));
@@ -458,6 +460,114 @@ step("reply", async () => {
   await page.getByRole("button", { name: "发送" }).last().click();
   const sent = await until("reply sent", async () => (await serverList("a1", "Email")).find((e) => e.mailboxIds.sent && /Reply from smoke/.test(JSON.stringify(e.bodyValues))), 15000);
   check(JSON.stringify(sent.inReplyTo) === JSON.stringify(["conv3@example.test"]), `In-Reply-To ${JSON.stringify(sent.inReplyTo)}`);
+});
+
+step("date-groups", async () => {
+  await sidebar("收件箱");
+  const set = (on) => page.evaluate(async (on) => {
+    const app = window.go.main.App;
+    await app.SaveSettings({ ...(await app.GetSettings()), listDateGroups: on });
+  }, on);
+  await set(true);
+  try {
+    const header = page.locator("[data-mail-list] li.sticky button[aria-expanded]").first();
+    await header.waitFor();
+    // 吸顶的组标题必须是不透明的底色, 否则滚过的邮件行会从标题下透出来。
+    const bg = await header.evaluate((b) => getComputedStyle(b.parentElement).backgroundColor);
+    check(!/rgba\(.*,\s*0?\.\d+\)|transparent/.test(bg), `group header background is see-through: ${bg}`);
+    const rows = (await rowKeys()).length;
+    await header.click();
+    await until("group collapsed", async () => (await header.getAttribute("aria-expanded")) === "false" && (await rowKeys()).length < rows);
+    await header.click();
+    await until("group expanded", async () => (await rowKeys()).length === rows);
+    await page.screenshot({ path: path.join(OUT, "date-groups.png") });
+  } finally {
+    await set(false);
+  }
+  await until("groups off", async () => (await page.locator("[data-mail-list] li.sticky").count()) === 0);
+});
+
+step("popout-draft", async () => {
+  const inPane = page.locator('input[placeholder="主题"]:visible');
+  const closePane = () => click("关闭", { area: [300, -161] }).catch(() => {});
+  // 空白的新邮件开在独立窗口里, 写上主题等它存成草稿。
+  await page.evaluate(() => window.go.main.App.OpenWindow("draft", "a1", "", ""));
+  const pop = await until("popout window", () => page.context().pages().find((p) => p.url().includes("popout=draft")), 15000);
+  const label = new URL(pop.url()).searchParams.get("label");
+  const subject = pop.locator('input[placeholder="主题"]');
+  await subject.waitFor();
+  await subject.fill("UI smoke popout");
+  const first = await until("popout draft on server", async () => (await serverList("a1", "Email")).find((e) => e.subject === "UI smoke popout" && e.mailboxIds.drafts), 15000);
+  // 主窗口在草稿箱里点开同一封: 把那个窗口置前, 写信面板里不再开一份 (两处各自保存会留下重复的草稿)。
+  await sidebar("草稿");
+  await until("draft row", async () => (await rowKeys()).includes(`a1/${first.id}`));
+  await row(`a1/${first.id}`).click();
+  await sleep(1500);
+  check((await inPane.count()) === 0, "the draft was opened in the compose pane as well");
+  // 再改一次: 草稿换了 id。列表还显示旧 id 的那一行时点它, 同样认得出来 (窗口报的是这封草稿用过的全部 id)。
+  await subject.fill("UI smoke popout 2");
+  const second = await until("popout draft saved again", async () => (await serverList("a1", "Email")).find((e) => e.subject === "UI smoke popout 2" && e.mailboxIds.drafts), 15000);
+  check(second.id !== first.id, "saving did not change the draft id");
+  for (const id of [first.id, second.id]) {
+    check(await page.evaluate(([label]) => window.go.main.App.FocusWindow(label), [label]), "FocusWindow did not find the window");
+    if (!(await rowKeys()).includes(`a1/${id}`)) continue;
+    await row(`a1/${id}`).click();
+    await sleep(1200);
+    check((await inPane.count()) === 0, `draft ${id} was opened in the compose pane while its window is open`);
+  }
+  // 窗口关掉后, 主窗口照常在写信面板里打开。
+  await pop.evaluate(() => window.go.main.App.CloseWindow()).catch(() => {});
+  await until("popout closed", () => !page.context().pages().some((p) => p.url().includes("popout=draft")));
+  check(!(await page.evaluate(([label]) => window.go.main.App.FocusWindow(label), [label])), "FocusWindow found a closed window");
+  await until("draft row after close", async () => (await rowKeys()).includes(`a1/${second.id}`));
+  await row(`a1/${second.id}`).click();
+  await inPane.waitFor();
+  check((await inPane.inputValue()) === "UI smoke popout 2", "draft did not open in the compose pane after the window closed");
+  await closePane();
+});
+
+step("popout-reply", async () => {
+  const inPane = page.locator('input[placeholder="主题"]:visible');
+  const replyDraft = async () => (await serverList("a1", "Email")).find((e) => e.subject === "Re: Report with attachments" && e.mailboxIds.drafts);
+  // 写一封回复, 存成草稿后挪到独立窗口。
+  await sidebar("收件箱");
+  await openEmail("a1/att1");
+  await toolbar("回复");
+  await page.locator("[contenteditable=true]:visible").first().click();
+  await page.keyboard.type("Reply kept in a window.");
+  await until("reply draft on server", replyDraft, 15000);
+  await click("在新窗口中打开", { exact: false });
+  const pop = await until("reply window", () => page.context().pages().find((p) => p.url().includes("popout=draft")), 15000);
+  await pop.locator('input[placeholder="主题"]').waitFor();
+  await until("pane closed", async () => (await inPane.count()) === 0);
+  // 主窗口里再点回复: 未发送的回复正开在窗口里, 把它置前, 面板里不再开一份。
+  // 先等本地缓存里有这封草稿 (按会话找未发送的回复读的是缓存)。
+  await until("reply draft in the local cache", async () => {
+    const want = (await replyDraft())?.id;
+    const list = await page.evaluate(() => window.go.main.App.ThreadEmails("a1", "att1"));
+    return (list || []).some((e) => e.isDraft && e.id === want) && want;
+  }, 15000);
+  await openEmail("a1/att1");
+  await toolbar("回复");
+  await sleep(1500);
+  check((await inPane.count()) === 0, "the reply draft was opened in the compose pane while its window is open");
+  await pop.evaluate(() => window.go.main.App.CloseWindow()).catch(() => {});
+  await until("reply window closed", () => !page.context().pages().some((p) => p.url().includes("popout=draft")));
+  // 反过来: 回复开在主窗口的写信面板里, 阅读窗口里点回复把主窗口置前, 那个窗口不进写信。
+  await toolbar("回复");
+  await inPane.waitFor();
+  await page.evaluate(() => window.go.main.App.OpenWindow("message", "a1", "att1", ""));
+  const reader = await until("message window", () => page.context().pages().find((p) => p.url().includes("popout=message")), 15000);
+  const replyButton = reader.locator('button[aria-label="回复"]').first();
+  await replyButton.waitFor();
+  await sleep(800);
+  await replyButton.click();
+  await sleep(1500);
+  check((await reader.locator('input[placeholder="主题"]').count()) === 0, "the reading window opened the reply that is already open in the main window");
+  await reader.evaluate(() => window.go.main.App.CloseWindow()).catch(() => {});
+  await until("message window closed", () => !page.context().pages().some((p) => p.url().includes("popout=message")));
+  check((await serverList("a1", "Email")).filter((e) => e.subject === "Re: Report with attachments" && e.mailboxIds.drafts).length === 1, "duplicate reply drafts on the server");
+  await click("关闭", { area: [300, -161] }).catch(() => {});
 });
 
 step("calendar", async () => {

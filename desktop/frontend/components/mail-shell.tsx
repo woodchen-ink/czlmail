@@ -109,6 +109,9 @@ import { cachedList, rememberList } from "@/lib/list-cache";
 import { beginDraftIntent } from "@/lib/draft-transition";
 import {
   DraftWindows,
+  MAIN_WINDOW,
+  announceDraftWindow,
+  announceDraftWindowClosed,
   canOpenWindows,
   focusDraftWindow,
   onWindowMessage,
@@ -304,13 +307,42 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
   const [windows] = useState(canOpenWindows);
   // 正开在单独写信窗口里的草稿: 列表里再点它时把那个窗口置前, 不在写信面板里再开一份 (两处编辑会留下两封草稿)。
   const draftWindows = useRef(new DraftWindows());
+  // 反过来, 写信面板里开着的草稿也报给别的窗口 (标签是主窗口): 阅读窗口里点回复时,
+  // 未发送的回复正开在这里就把主窗口置前, 不在那个窗口里再开一份。ids 是这封草稿存过的全部 id。
+  const paneDraft = useRef<{ accountId: string; ids: string[] } | null>(null);
+  const announcePaneDraft = useCallback(() => {
+    const d = paneDraft.current;
+    if (d && d.accountId && d.ids.length) announceDraftWindow(MAIN_WINDOW, d.accountId, d.ids);
+  }, []);
+  const paneDraftSaved = useCallback(
+    (saved: { accountId: string; draftId: string }) => {
+      const d = paneDraft.current;
+      if (!d) return;
+      if (d.accountId !== saved.accountId) paneDraft.current = { accountId: saved.accountId, ids: [saved.draftId] };
+      else if (!d.ids.includes(saved.draftId)) d.ids.push(saved.draftId);
+      announcePaneDraft();
+    },
+    [announcePaneDraft],
+  );
   useEffect(() => {
     if (!windows) return;
     const registry = draftWindows.current;
-    const off = onWindowMessage((m) => void registry.handle(m));
+    const off = onWindowMessage((m) => {
+      if (m.type === "draft-windows-query") announcePaneDraft();
+      // 自己报的 (写信面板里的草稿) 不记: 在列表里再点它是照常在面板里打开。
+      else if (!("label" in m) || m.label !== MAIN_WINDOW) registry.handle(m);
+    });
     queryDraftWindows();
     return off;
-  }, [windows]);
+  }, [windows, announcePaneDraft]);
+  // 写信面板里的草稿换了 (打开、关闭、换一封): 重新报一次。
+  useEffect(() => {
+    if (!windows) return;
+    const id = draft?.draftId ?? "";
+    paneDraft.current = draft && id ? { accountId: draft.accountId ?? "", ids: [id] } : draft ? { accountId: draft.accountId ?? "", ids: [] } : null;
+    if (paneDraft.current?.ids.length) announcePaneDraft();
+    else announceDraftWindowClosed(MAIN_WINDOW);
+  }, [windows, draft, announcePaneDraft]);
   // 写回复、转发时盖在侧栏与列表上对照的原邮件。从草稿箱续编的回复要按 In-Reply-To 找, 找到后记在这里 (按草稿对象区分)。
   const [foundSource, setFoundSource] = useState<{ draft: ComposeDraft; ref: EmailRef } | null>(null);
   const draftSource = draft
@@ -1589,17 +1621,37 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
   );
 
   /**
-   * 导出的结果: 取消了保存对话框 (path 为空且没有失败) 时收起提示, 部分失败时说出第一条原因。
+   * 跑一次导出成 .zip, 提示里带进度与「取消」(几万封的文件夹要下载很久)。同一时刻只跑一个:
+   * 进度事件与取消都不区分是哪一次导出。
+   * 结果: 取消了保存对话框 (path 为空且没有失败) 时收起提示, 中途取消时说一声, 部分失败时说出第一条原因。
    */
-  const exportDone = useCallback((res: main.ExportResult | null, toastId: string) => {
-    if (!res || (!res.path && res.failed === 0)) {
-      toast.dismiss(toastId);
+  const exporting = useRef(false);
+  const runExport = useCallback(async (title: string, job: () => Promise<main.ExportResult | null>) => {
+    if (exporting.current) {
+      toast.info(t("已有一个导出在进行，等它完成或先取消。"));
       return;
     }
-    if (res.failed > 0) {
-      toast.warning(t("导出 {0} 封，失败 {1} 封：{2}", res.exported, res.failed, errorMessage(res.firstError)), { id: toastId });
-    } else {
-      toast.success(t("已导出 {0} 封到 {1}", res.exported, res.path), { id: toastId });
+    exporting.current = true;
+    const id = "export-zip";
+    const action = { label: t("取消"), onClick: () => void api.cancelExport().catch(() => {}) };
+    toast.loading(title, { id, action, duration: Infinity });
+    const off = onEvent(Events.exportProgress, (done: number, total: number) =>
+      toast.loading(`${title} ${done} / ${total}`, { id, action, duration: Infinity }),
+    );
+    // 结果的提示不带「取消」, 也照常自动消失。
+    const settled = { id, action: undefined, duration: undefined };
+    try {
+      const res = await job();
+      if (res?.cancelled) toast.info(t("已取消导出"), settled);
+      else if (!res || (!res.path && res.failed === 0)) toast.dismiss(id);
+      else if (res.failed > 0)
+        toast.warning(t("导出 {0} 封，失败 {1} 封：{2}", res.exported, res.failed, errorMessage(res.firstError)), settled);
+      else toast.success(t("已导出 {0} 封到 {1}", res.exported, res.path), settled);
+    } catch (err) {
+      toast.error(errorMessage(err), settled);
+    } finally {
+      off();
+      exporting.current = false;
     }
   }, []);
 
@@ -1624,15 +1676,9 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
       const first = rows[0];
       const oneThread = !!first?.threadId && rows.every((e) => e && threadKey(e) === threadKey(first));
       const name = oneThread && first.subject ? first.subject : t("导出的邮件");
-      const toastId = `export:${keys[0]}`;
-      toast.loading(t("正在导出 {0} 封邮件…", keys.length), { id: toastId });
-      try {
-        exportDone(await api.exportEmails(keys, name), toastId);
-      } catch (err) {
-        toast.error(errorMessage(err), { id: toastId });
-      }
+      await runExport(t("正在导出 {0} 封邮件…", keys.length), () => api.exportEmails(keys, name));
     },
-    [exportDone],
+    [runExport],
   );
 
   /** 「全部账号」里一类文件夹的右键「导出」: 各账号的同类文件夹进同一个 .zip, 每个账号一个子文件夹。 */
@@ -1640,20 +1686,15 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
     async (boxes: { accountId: string; mailbox: Mailbox; accountLabel: string }[], label: string) => {
       const withMail = boxes.filter((b) => b.mailbox.totalEmails > 0);
       if (withMail.length === 0) return;
-      const toastId = `export:unified:${label}`;
-      toast.loading(t("正在导出「{0}」…", label), { id: toastId });
-      try {
-        const res = await api.exportMailboxes(
+      await runExport(t("正在导出「{0}」…", label), () =>
+        api.exportMailboxes(
           withMail.map((b) => `${b.accountId}/${b.mailbox.id}`),
           withMail.map((b) => b.accountLabel),
           label,
-        );
-        exportDone(res, toastId);
-      } catch (err) {
-        toast.error(errorMessage(err), { id: toastId });
-      }
+        ),
+      );
     },
-    [exportDone],
+    [runExport],
   );
 
   const importEmails = useCallback(() => {
@@ -1678,13 +1719,7 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
           return importInto(acc, box.id);
         case "export":
           // 整个文件夹在服务端的全部邮件, 不只是已经加载到本地的那一段。
-          toast.loading(t("正在导出「{0}」…", name), { id: toastId });
-          try {
-            exportDone(await api.exportMailbox(acc, box.id, name), toastId);
-          } catch (err) {
-            toast.error(errorMessage(err), { id: toastId });
-          }
-          return;
+          return runExport(t("正在导出「{0}」…", name), () => api.exportMailbox(acc, box.id, name));
         case "refresh":
           try {
             await api.syncNow(acc);
@@ -1741,7 +1776,7 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
         }
       }
     },
-    [unified, showsMailbox, importInto, exportDone, loadMailboxes, reload, adjustUnread],
+    [unified, showsMailbox, importInto, runExport, loadMailboxes, reload, adjustUnread],
   );
 
   /**
@@ -2718,6 +2753,7 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
                 leaveRef={leaveDraft}
                 onPopOut={windows && !compact ? (target) => void popOutCompose(target) : undefined}
                 popOutRef={popOutDraft}
+                onDraftSaved={windows ? paneDraftSaved : undefined}
                 sourcePanel={
                   draftSource && !compact && !focusMode
                     ? { open: sourceOpen, onToggle: () => toggleSource(!sourceOpen) }

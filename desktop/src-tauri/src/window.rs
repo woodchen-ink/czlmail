@@ -367,6 +367,14 @@ fn bring_to_front(window: &WebviewWindow<Wry>) {
 /// 按新 id 算出的标签找不到它, 界面记着窗口自己报来的标签 (lib/popout.ts 的草稿窗口登记)。
 /// 没有这个窗口时返回 `false`。
 pub(crate) fn focus_popout(app: &AppHandle<Wry>, label: &str) -> bool {
+    // 草稿开在主窗口的写信面板里时, 别的窗口请主窗口露面 (同从托盘恢复)。
+    if label == LABEL {
+        if app.get_webview_window(LABEL).is_none() {
+            return false;
+        }
+        show(app);
+        return true;
+    }
     if !is_popout(label) {
         return false;
     }

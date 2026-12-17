@@ -26,8 +26,11 @@ import {
   WINDOW_CLOSE_EVENT,
   announceDraftWindow,
   announceDraftWindowClosed,
+  DraftWindows,
   announceMailChanged,
+  focusDraftWindow,
   onWindowMessage,
+  queryDraftWindows,
   takeDraftHandoff,
   type PopoutParams,
 } from "@/lib/popout";
@@ -97,11 +100,16 @@ export function PopoutWindow({ params }: { params: PopoutParams }) {
     openDraftRef.current = { accountId: mode.draft.accountId ?? accountId, ids: id ? [id] : [] };
     announceDraft();
   }, [mode, accountId, announceDraft, draftClosed]);
-  // 主窗口 (重新) 打开时问一遍; 窗口关掉时报告。
+  // 别的写信窗口里开着的草稿: 在阅读窗口里点回复时, 未发送的回复已经开在另一个窗口里就把它置前 (见 startReply)。
+  const draftWindows = useRef(new DraftWindows());
+  // 主窗口或别的窗口 (重新) 打开时问一遍; 窗口关掉时报告。
   useEffect(() => {
+    const registry = draftWindows.current;
     const off = onWindowMessage((m) => {
       if (m.type === "draft-windows-query") announceDraft();
+      else registry.handle(m);
     });
+    queryDraftWindows();
     window.addEventListener("pagehide", draftClosed);
     return () => {
       off();
@@ -203,6 +211,8 @@ export function PopoutWindow({ params }: { params: PopoutParams }) {
     async (email: EmailDetail, all: boolean) => {
       // 已经有一封回复这封邮件的草稿时接着写那封, 同主窗口。
       const existing = await findReplyDraft(email, mailboxes).catch(() => null);
+      // 这封回复正开在另一个写信窗口里: 把那个窗口置前, 不在这里再开一份。
+      if (existing && (await focusDraftWindow(draftWindows.current, accountId, existing.id))) return;
       if (existing) {
         compose({
           ...draftFromEmail(existing, accountId),

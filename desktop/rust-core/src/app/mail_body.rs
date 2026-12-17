@@ -7,12 +7,15 @@
 use std::{
     io::Read,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
     time::Duration,
 };
 
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::{App, Args, args::reply, attachment_local::safe_filename, eml, mail_actions::id_list};
 use crate::{
@@ -27,7 +30,7 @@ const PREFETCH_MAX: usize = 20;
 const PREFETCH_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// zip 导入的上限, 防止压缩炸弹: 一个几 KB 的 zip 可以展开成几十 GB。
-const MAX_ZIP_ENTRIES: usize = 5000;
+const MAX_ZIP_ENTRIES: usize = 200_000;
 const MAX_ENTRY_BYTES: u64 = 64 << 20;
 
 #[cfg(test)]
@@ -41,6 +44,7 @@ pub(super) const ASYNC_METHODS: &[&str] = &[
     "ExportEmails",
     "ExportMailbox",
     "ExportMailboxes",
+    "CancelExport",
     "ImportEmails",
 ];
 
@@ -59,6 +63,10 @@ pub(super) async fn dispatch(
         "ExportEmails" => export_emails(app, args).await,
         "ExportMailbox" => export_mailbox(app, args).await,
         "ExportMailboxes" => export_mailboxes(app, args).await,
+        "CancelExport" => {
+            EXPORT_GENERATION.fetch_add(1, Ordering::AcqRel);
+            Ok(Value::Null)
+        }
         "ImportEmails" => import_emails(app, args).await,
         _ => return None,
     })
@@ -189,7 +197,19 @@ struct ExportResult {
     exported: u64,
     failed: u64,
     first_error: String,
+    /// 用户中途取消了 (`CancelExport`): 写了一半的压缩包已删掉, path 为空。
+    cancelled: bool,
 }
+
+/// 导出进度事件, 负载是 (已处理的封数, 总封数); 处理包括下载失败跳过的。
+pub(super) const EVENT_EXPORT_PROGRESS: &str = "mail:export-progress";
+
+/// 每处理这么多封报一次进度 (第一封与最后一封总会报)。
+const EXPORT_PROGRESS_EVERY: u64 = 20;
+
+/// 取消导出的代次: 每次 `CancelExport` 加一, 进行中的导出发现代次变了就停下。
+/// 界面同一时刻只让一个导出在跑, 所以不区分是哪一个。
+static EXPORT_GENERATION: AtomicU64 = AtomicU64::new(0);
 
 /// 导出时同时在下载的原文封数: 逐封下载一个大文件夹太慢, 全部并发又会把服务器打满。
 const EXPORT_PARALLEL: usize = 4;
@@ -370,8 +390,15 @@ impl App {
 
         let mut names = ZipNames::default();
         let mut pending = std::collections::VecDeque::new();
+        let generation = EXPORT_GENERATION.load(Ordering::Acquire);
+        let total = items.len() as u64;
+        let mut done = 0_u64;
         let mut items = items.into_iter();
         loop {
+            if EXPORT_GENERATION.load(Ordering::Acquire) != generation {
+                res.cancelled = true;
+                break;
+            }
             while pending.len() < EXPORT_PARALLEL
                 && let Some(item) = items.next()
             {
@@ -397,6 +424,10 @@ impl App {
             let Some((job, dir, subject, received_at)) = pending.pop_front() else {
                 break;
             };
+            done += 1;
+            if done == 1 || done == total || done.is_multiple_of(EXPORT_PROGRESS_EVERY) {
+                self.emit(EVENT_EXPORT_PROGRESS, vec![json!(done), json!(total)]);
+            }
             let raw = match job.await {
                 Ok(Ok(raw)) => raw,
                 Ok(Err(err)) => {
@@ -415,6 +446,10 @@ impl App {
             }
         }
         drop(tx);
+        // 取消后还在下载的几封不用等。
+        for (job, ..) in pending {
+            job.abort();
+        }
         match writer.await {
             Ok(Ok(n)) => res.exported = n,
             Ok(Err(err)) => {
@@ -422,6 +457,11 @@ impl App {
                 return Err(AppError::new(2037, "write file failed"));
             }
             Err(_) => return Err(AppError::new(2037, "write file failed")),
+        }
+        if res.cancelled {
+            // 写了一半的包没有用, 不留在用户选的位置。
+            let _ = std::fs::remove_file(&path);
+            res.exported = 0;
         }
         if res.exported == 0 {
             res.path.clear();
@@ -920,6 +960,53 @@ mod tests {
         let res = m.t.app.write_export_zip(none.clone(), items).await.unwrap();
         assert_eq!((res.exported, res.failed, res.path.as_str()), (0, 1, ""));
         assert!(!none.exists());
+
+        // 进度: 第一封与最后一封都报过, 负载是 (已处理, 总数)。
+        let progress = m.t.events.payloads(EVENT_EXPORT_PROGRESS);
+        assert!(progress.contains(&vec![json!(1), json!(3)]), "{progress:?}");
+        assert!(progress.contains(&vec![json!(3), json!(3)]), "{progress:?}");
+
+        // 中途取消: 写了一半的包删掉, 结果里标出来。取消发生在导出开始之后才算数, 之前的不影响下一次。
+        m.t.app.call("CancelExport", vec![]).await.unwrap();
+        let refs = m.syncer.mailbox_message_refs("a", "archive").await.unwrap();
+        let cancel_items = |n: usize| -> Vec<ExportItem> {
+            refs.iter()
+                .cycle()
+                .take(n)
+                .map(|r| ExportItem {
+                    account: "a".into(),
+                    dir: String::new(),
+                    source: ExportSource::Blob(r.blob_id.clone()),
+                    subject: r.subject.clone(),
+                    received_at: r.received_at,
+                })
+                .collect()
+        };
+        let kept = dir.path().join("kept.zip");
+        let res =
+            m.t.app
+                .write_export_zip(kept.clone(), cancel_items(3))
+                .await
+                .unwrap();
+        assert_eq!((res.exported, res.cancelled), (3, false));
+        let cancelled = dir.path().join("cancelled.zip");
+        let app = Arc::clone(&m.t.app);
+        let (target, items) = (cancelled.clone(), cancel_items(2000));
+        let running = tokio::spawn(async move { app.write_export_zip(target, items).await });
+        // 等它真的开始 (报出第一封的进度) 再取消。
+        while !m
+            .t
+            .events
+            .payloads(EVENT_EXPORT_PROGRESS)
+            .contains(&vec![json!(1), json!(2000)])
+        {
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+        m.t.app.call("CancelExport", vec![]).await.unwrap();
+        let res = running.await.unwrap().unwrap();
+        assert!(res.cancelled, "{res:?}");
+        assert_eq!((res.exported, res.path.as_str()), (0, ""));
+        assert!(!cancelled.exists());
 
         // 没有桌面壳时保存对话框打不开。
         let err =

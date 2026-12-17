@@ -562,7 +562,7 @@ struct StructurePart {
 
 /// 结构树里有没有附件清单缺少的内联图片。
 ///
-/// 只看 multipart/mixed 这类容器里直接放着的图片: RFC 8621 把它们放进 textBody 与
+/// 看 multipart/mixed 这类容器里直接放着的图片, 以及整封只有一张图片的邮件: RFC 8621 把它们放进 textBody 与
 /// htmlBody 而不是 attachments; multipart/related 里的图片由 HTML 以 cid 引用,
 /// 本来就在 attachments 里。
 fn missing_inline_media(structure: &str, atts: &[Attachment]) -> bool {
@@ -573,6 +573,12 @@ fn missing_inline_media(structure: &str, atts: &[Attachment]) -> bool {
         return false;
     };
     let have: std::collections::HashSet<&str> = atts.iter().map(|a| a.part_id.as_str()).collect();
+    // 整封邮件就是一张图片 (没有 multipart 容器): 同样只进 textBody / htmlBody。
+    if root.kind.to_lowercase().starts_with("image/") {
+        return !root.disposition.eq_ignore_ascii_case("attachment")
+            && !root.part_id.is_empty()
+            && !have.contains(root.part_id.as_str());
+    }
     fn walk(p: &StructurePart, have: &std::collections::HashSet<&str>) -> bool {
         let container = p.kind.to_lowercase();
         for c in &p.sub_parts {
@@ -832,5 +838,9 @@ mod inline_media_tests {
         assert!(!missing_inline_media(attached, &[]));
         assert!(!missing_inline_media("", &[]));
         assert!(!missing_inline_media(r#"{"type":"image/png""#, &[]));
+        // 整封就是一张图片的邮件。
+        let single = r#"{"partId":"1","type":"image/jpeg"}"#;
+        assert!(missing_inline_media(single, &[]));
+        assert!(!missing_inline_media(single, &[att("1")]));
     }
 }

@@ -209,9 +209,34 @@ export function EmailList({
   const allRows = useMemo(() => threadRows(emails, flat), [emails, flat]);
   // 日期分组: 收起的组只留组标题, 组里的行既不显示也不参与键盘移动与多选范围 (rows 只含看得见的行)。
   const [collapsedGroups, setCollapsedGroups] = useState<Set<DateGroupKey>>(new Set());
+  // 日界: 列表开着跨过零点时「今天」「昨天」要跟着换, 不等下一次重新加载。
+  const [today, setToday] = useState(() => new Date().toDateString());
+  useEffect(() => {
+    if (!dateGroups) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const arm = () => {
+      const now = new Date();
+      const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+      // 多等一秒: 定时器早到几毫秒时日期还没变。电脑睡过零点后醒来, 到期的定时器会立刻触发。
+      timer = setTimeout(() => {
+        setToday(new Date().toDateString());
+        arm();
+      }, next.getTime() - now.getTime() + 1000);
+    };
+    arm();
+    // 窗口从后台回来时也核对一次 (睡眠期间定时器不一定准)。
+    const onVisible = () => document.visibilityState === "visible" && setToday(new Date().toDateString());
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [dateGroups]);
   const groupOfRow = useMemo(
     () => (dateGroups ? groupRowsByDate(allRows, (r) => r.head.receivedAt, (r) => r.head.isPinned, new Date()) : null),
-    [allRows, dateGroups],
+    // today: 只为跨过零点时重算。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [allRows, dateGroups, today],
   );
   const rows = useMemo(
     () => (groupOfRow ? allRows.filter((_, i) => !collapsedGroups.has(groupOfRow[i])) : allRows),
