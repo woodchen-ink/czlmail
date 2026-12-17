@@ -1707,5 +1707,10 @@
   "展开 {0}": "Expand {0}",
   "收起 {0}": "Collapse {0}",
   "按日期分组": "Group by date",
-  "邮件列表分成今天、昨天、上周、上月等可以收起的组，搜索结果也一样": "The message list is split into collapsible groups such as Today, Yesterday, Last week and Last month, search results too"
+  "邮件列表分成今天、昨天、上周、上月等可以收起的组，搜索结果也一样": "The message list is split into collapsible groups such as Today, Yesterday, Last week and Last month, search results too",
+  "选择日期": "Choose a date",
+  "上一年": "Previous year",
+  "下一年": "Next year",
+  "日期无效，请按 {0} 输入": "Not a valid date, type it as {0}",
+  "时间无效，例如 9:30 或 14:00": "Not a valid time, e.g. 9:30 or 14:00"
 }

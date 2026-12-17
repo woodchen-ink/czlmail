@@ -16,6 +16,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { api, errorMessage, type Calendar, type TaskItem } from "@/lib/api";
 import { parseLocalDateTime, toDateInput, toTimeInput } from "@/lib/date";
 import { main } from "@/wailsjs/go/models";
+import { DateInput, TimeInput } from "@/components/date-input";
 
 /** 编辑栏里可选的状态; 别的客户端写的 failed / cancelled 原样保留, 只在当前值是它时列出。 */
 export const getProgressOptions = (current: string) => {
@@ -144,17 +145,15 @@ export function TaskEditor({
         <div className="flex flex-col gap-1.5">
           <Label>{t("截止时间")}</Label>
           <div className="flex gap-2">
-            <Input
-              type="date"
+            <DateInput
               value={dueDate}
-              onChange={(e) => setDueDate(e.target.value)}
+              onChange={setDueDate}
             />
-            <Input
-              type="time"
+            <TimeInput
               className="w-28"
               value={dueTime}
               disabled={!dueDate}
-              onChange={(e) => setDueTime(e.target.value)}
+              onChange={setDueTime}
             />
             {dueDate && (
               <Button

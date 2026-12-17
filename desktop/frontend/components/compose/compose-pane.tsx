@@ -1,6 +1,6 @@
 "use client";
 
-import { dateLocale, getLocale, t } from "@/lib/i18n";
+import { getLocale, t } from "@/lib/i18n";
 import { useI18n } from "@/components/locale-provider";
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -58,7 +58,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
@@ -77,7 +76,8 @@ import {
   type UploadedAttachment,
 } from "@/lib/api";
 import { fileIcon } from "@/lib/file-icon";
-import { fileSize } from "@/lib/format";
+import { dateTime, fileSize } from "@/lib/format";
+import { DateInput, TimeInput } from "@/components/date-input";
 import { isSendShortcut, sendAriaKeys, sendShortcutText, useShortcuts } from "@/lib/shortcuts";
 import { editorHtmlToEmail, htmlToText, isHtmlEmpty, sanitizeInline, textToEditorHtml } from "@/lib/html";
 import { allowDraftLeave, hasDraftContent } from "@/lib/draft-transition";
@@ -200,7 +200,10 @@ export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourc
   const [sending, setSending] = useState(false);
   const [maxDelay, setMaxDelay] = useState(0);
   const [scheduleOpen, setScheduleOpen] = useState(false);
-  const [scheduleAt, setScheduleAt] = useState("");
+  const [scheduleDay, setScheduleDay] = useState("");
+  const [scheduleTime, setScheduleTime] = useState("");
+  // Local date and time; new Date("YYYY-MM-DDTHH:mm") reads it in the local zone.
+  const scheduleAt = scheduleDay && scheduleTime ? `${scheduleDay}T${scheduleTime}` : "";
   const [confirm, setConfirm] = useState<null | { message: string; proceed: () => void }>(null);
   const [aiPanel, setAIPanel] = useState<null | { title: string; text: string; running: boolean }>(null);
   const [replyIntentOpen, setReplyIntentOpen] = useState(false);
@@ -634,7 +637,7 @@ export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourc
       const req = buildRequest(true);
       req.sendAt = sendAt;
       await api.sendEmail(req);
-      toast.success(sendAt ? t("已安排在 {0} 发送", new Date(sendAt).toLocaleString(dateLocale())) : separately ? t("已分别发送") : t("已发送"));
+      toast.success(sendAt ? t("已安排在 {0} 发送", dateTime(new Date(sendAt))) : separately ? t("已分别发送") : t("已发送"));
       onSent();
       onClose();
     } catch (err) {
@@ -1139,7 +1142,7 @@ export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourc
                 {schedulePresets().map((p) => (
                   <DropdownMenuItem key={p.label} onSelect={() => schedule(p.date)}>
                     <span className="flex-1">{p.label}</span>
-                    <span className="text-muted-foreground text-xs">{p.date.toLocaleString(dateLocale(), { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}</span>
+                    <span className="text-muted-foreground text-xs">{dateTime(p.date)}</span>
                   </DropdownMenuItem>
                 ))}
                 <DropdownMenuSeparator />
@@ -1156,7 +1159,10 @@ export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourc
           <DialogHeader>
             <DialogTitle>{t("定时发送")}</DialogTitle>
           </DialogHeader>
-          <Input type="datetime-local" value={scheduleAt} onChange={(e) => setScheduleAt(e.target.value)} />
+          <div className="flex gap-2">
+            <DateInput value={scheduleDay} onChange={setScheduleDay} aria-label={t("日期")} />
+            <TimeInput className="w-24" value={scheduleTime} onChange={setScheduleTime} />
+          </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setScheduleOpen(false)}>
               {t("取消")}</Button>

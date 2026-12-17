@@ -1,5 +1,6 @@
 "use client";
 
+import { dateTime } from "@/lib/format";
 import { useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { EditorView } from "@codemirror/view";
 import { ListTree, X } from "lucide-react";
@@ -115,7 +116,7 @@ export function NoteDocumentTools({ text, note, children }: { text: string; note
   </div>;
 }
 
-/** Local date and minute, e.g. 2025/3/21 09:05. */
+/** Local date and minute in the UI language, the same form as elsewhere in the app. */
 function formatTime(value: number) {
-  return new Date(value).toLocaleString(undefined, { year: "numeric", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  return dateTime(new Date(value), { year: "always" });
 }

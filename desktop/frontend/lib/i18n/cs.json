@@ -1707,5 +1707,10 @@
   "展开 {0}": "Rozbalit: {0}",
   "收起 {0}": "Sbalit: {0}",
   "按日期分组": "Seskupovat podle data",
-  "邮件列表分成今天、昨天、上周、上月等可以收起的组，搜索结果也一样": "Seznam zpráv se rozdělí do sbalitelných skupin Dnes, Včera, Minulý týden, Minulý měsíc atd., stejně i výsledky hledání"
+  "邮件列表分成今天、昨天、上周、上月等可以收起的组，搜索结果也一样": "Seznam zpráv se rozdělí do sbalitelných skupin Dnes, Včera, Minulý týden, Minulý měsíc atd., stejně i výsledky hledání",
+  "选择日期": "Vybrat datum",
+  "上一年": "Předchozí rok",
+  "下一年": "Další rok",
+  "日期无效，请按 {0} 输入": "Neplatné datum, zadejte ve tvaru {0}",
+  "时间无效，例如 9:30 或 14:00": "Neplatný čas, např. 9:30 nebo 14:00"
 }

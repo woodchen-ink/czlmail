@@ -1,6 +1,7 @@
 "use client";
 
-import { dateLocale, t } from "@/lib/i18n";
+import { dateTime, numericDate } from "@/lib/format";
+import { t } from "@/lib/i18n";
 import { useI18n } from "@/components/locale-provider";
 
 import { useEffect, useState } from "react";
@@ -70,11 +71,11 @@ function texts(r: SignatureCheck): { title: string; summary: string } {
 }
 
 function day(v: unknown) {
-  return new Date(String(v)).toLocaleDateString(dateLocale());
+  return numericDate(String(v));
 }
 
-function dateTime(v: unknown) {
-  return new Date(String(v)).toLocaleString(dateLocale(), { dateStyle: "short", timeStyle: "short" });
+function signedTime(v: unknown) {
+  return dateTime(String(v), { year: "always" });
 }
 
 /**
@@ -185,7 +186,7 @@ export function SignatureBadge({ accountId, email }: { accountId: string; email:
             {result.signedAt && !String(result.signedAt).startsWith("0001") && (
               <>
                 <dt className="text-muted-foreground">{t("签名时间")}</dt>
-                <dd>{dateTime(result.signedAt)}</dd>
+                <dd>{signedTime(result.signedAt)}</dd>
               </>
             )}
             <dt className="text-muted-foreground">{t("指纹")}</dt>

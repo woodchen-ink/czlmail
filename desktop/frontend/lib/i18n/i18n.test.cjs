@@ -283,6 +283,18 @@ test("Translation calls cannot be shadowed by a task, template, or timer variabl
   assert.deepEqual(conflicts, []);
 });
 
+/** lib/date.ts and lib/format.ts may only reach the i18n state and the pure date-text rules. */
+function dateModule(specifier, api) {
+  if (specifier === "@/lib/i18n") return api;
+  assert.equal(specifier, "@/lib/date-text");
+  const output = ts.transpileModule(fs.readFileSync(path.join(root, "lib/date-text.ts"), "utf8"), { compilerOptions: {
+    module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022,
+  } }).outputText;
+  const compiled = { exports: {} };
+  vm.runInNewContext(output, { module: compiled, exports: compiled.exports, Intl, Date, String, Map });
+  return compiled.exports;
+}
+
 test("Date labels change language but date input and protocol values do not", () => {
   const { api } = loadLocale();
   const file = path.join(root, "lib/date.ts");
@@ -292,7 +304,7 @@ test("Date labels change language but date input and protocol values do not", ()
   const compiledModule = { exports: {} };
   vm.runInNewContext(output, {
     module: compiledModule, exports: compiledModule.exports,
-    require: (specifier) => { assert.equal(specifier, "@/lib/i18n"); return api; },
+    require: (specifier) => dateModule(specifier, api),
   });
   const dates = compiledModule.exports;
   const date = new Date(2026, 9, 16, 15, 30);
@@ -314,9 +326,9 @@ test("The mail list writes dates the way the interface language does", () => {
   const compiledModule = { exports: {} };
   vm.runInNewContext(output, {
     module: compiledModule, exports: compiledModule.exports,
-    require: (specifier) => { assert.equal(specifier, "@/lib/i18n"); return api; },
+    require: (specifier) => dateModule(specifier, api),
   });
-  const { listDate } = compiledModule.exports;
+  const { listDate, contactDate, numericDate } = compiledModule.exports;
   const year = new Date().getFullYear();
   // Never today: January 2 or 3 of the current year, and the same day five years back.
   const day = new Date().getMonth() === 0 && new Date().getDate() === 2 ? 3 : 2;
@@ -329,6 +341,10 @@ test("The mail list writes dates the way the interface language does", () => {
   api.setLocale("cs");
   assert.equal(plain(listDate(recent)), `${dd}.01. 09:05`);
   assert.equal(plain(listDate(old)), `${dd}.01.${year - 5} 09:05`);
+  // Contacts, tasks, files and the rest use the same form as the list.
+  assert.equal(contactDate("1970-09-02"), "02.09.1970");
+  assert.equal(contactDate("--09-02"), "02.09.");
+  assert.equal(numericDate(old), `${dd}.01.${year - 5}`);
   api.setLocale("en");
   assert.equal(listDate(recent), `01/${dd} 09:05`);
   assert.equal(listDate(old), `01/${dd}/${year - 5} 09:05`);

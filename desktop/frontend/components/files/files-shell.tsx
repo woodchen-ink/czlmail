@@ -89,7 +89,7 @@ import {
 } from "@/lib/api";
 import { primaryPersonal, withFeature } from "@/lib/account-features";
 import { fileIcon } from "@/lib/file-icon";
-import { fileSize } from "@/lib/format";
+import { dateTime, fileSize } from "@/lib/format";
 import { onFileDrop } from "@/lib/file-drop";
 
 type Prompt =
@@ -1157,7 +1157,5 @@ function iconFor(n: FileNode) {
 
 function formatTime(unix: number): string {
   if (!unix) return "";
-  const d = new Date(unix * 1000);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  return dateTime(new Date(unix * 1000), { year: "always" });
 }

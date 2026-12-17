@@ -11,6 +11,7 @@
  * 邮件里提到的人只写进日程说明：加成参加者的话服务器会给他们发邀请。
  */
 
+import { numericDate } from "@/lib/format";
 import { dateLocale, t } from "@/lib/i18n";
 import { useI18n } from "@/components/locale-provider";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
@@ -71,11 +72,10 @@ function remember(key: string, state: "dismissed" | { accountId: string; eventId
   if (handled.size > HANDLED_MAX) handled.delete(handled.keys().next().value!);
 }
 
-/** 「11.12.」式不带空格的日期，带星期；不是今年时带年份。 */
+/** Weekday and the app's numeric date (st 11.12.); the year only when it is not this year. */
 function dayLabel(d: Date): string {
-  const opts: Intl.DateTimeFormatOptions = { weekday: "short", day: "numeric", month: "numeric" };
-  if (d.getFullYear() !== new Date().getFullYear()) opts.year = "numeric";
-  return new Intl.DateTimeFormat(dateLocale(), opts).format(d).replace(/(\d)\.\s+(?=\d)/g, "$1.");
+  const weekday = new Intl.DateTimeFormat(dateLocale(), { weekday: "short" }).format(d);
+  return `${weekday} ${numericDate(d, { year: "auto" })}`;
 }
 
 function whenLabel(e: FoundEvent): string {

@@ -68,6 +68,7 @@ import {
 import { main } from "@/wailsjs/go/models";
 import { MEETING_LINK, openMeetingLink } from "@/lib/external";
 import type { EventPrefill } from "@/lib/app-bus";
+import { DateInput, TimeInput } from "@/components/date-input";
 
 /** 打开面板的目标：已有事件（可能是重复事件的某一次），或新建时的初始时间。 */
 export type EventTarget =
@@ -541,33 +542,29 @@ export function EventPanel({
                   {t("全天")}</Label>
                 <div className="grid grid-cols-[auto_1fr_auto] items-center gap-2">
                   <span className="text-muted-foreground text-sm">{t("开始")}</span>
-                  <Input
-                    type="date"
+                  <DateInput
                     value={form.startDate}
-                    onChange={(e) => update("startDate", e.target.value)}
+                    onChange={(v) => update("startDate", v)}
                   />
                   {!form.allDay ? (
-                    <Input
-                      type="time"
+                    <TimeInput
                       className="w-28"
                       value={form.startTime}
-                      onChange={(e) => update("startTime", e.target.value)}
+                      onChange={(v) => update("startTime", v)}
                     />
                   ) : (
                     <span />
                   )}
                   <span className="text-muted-foreground text-sm">{t("结束")}</span>
-                  <Input
-                    type="date"
+                  <DateInput
                     value={form.endDate}
-                    onChange={(e) => update("endDate", e.target.value)}
+                    onChange={(v) => update("endDate", v)}
                   />
                   {!form.allDay ? (
-                    <Input
-                      type="time"
+                    <TimeInput
                       className="w-28"
                       value={form.endTime}
-                      onChange={(e) => update("endTime", e.target.value)}
+                      onChange={(v) => update("endTime", v)}
                     />
                   ) : (
                     <span />
@@ -716,11 +713,10 @@ export function EventPanel({
                           />
                         )}
                         {form.endMode === "until" && (
-                          <Input
-                            type="date"
+                          <DateInput
                             className="w-40"
                             value={form.until}
-                            onChange={(e) => update("until", e.target.value)}
+                            onChange={(v) => update("until", v)}
                           />
                         )}
                       </div>
