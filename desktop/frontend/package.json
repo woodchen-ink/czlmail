@@ -14,6 +14,7 @@
     "test:file-icon": "node --experimental-strip-types --test lib/file-icon.test.mjs",
     "test:open-email": "node --experimental-strip-types --test lib/open-email.test.mjs",
     "test:meeting": "node --experimental-strip-types --test lib/meeting-parse.test.mjs",
+    "test:date-groups": "node --experimental-strip-types --test lib/date-groups.test.mjs",
     "test:shortcuts": "node --test lib/shortcuts.test.cjs",
     "test:mail-browser": "node components/email-body.browser.cjs",
     "test:notes-sync": "node --test lib/notes/use-note-sync.test.cjs",

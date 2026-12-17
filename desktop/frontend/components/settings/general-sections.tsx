@@ -23,6 +23,7 @@ import { languageName, onSpellSettingsChange, spellSettings, type SpellSettings 
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { czechLayoutSetting, setCzechLayout, type CzechLayoutSetting } from "@/lib/keyboard-layout";
 import { PANEL_SECTIONS, sectionLabel, setSectionShown, useSidePanel } from "@/lib/side-panel";
+import { clearConversationFolders, useConversationFolders } from "@/lib/conversation-view";
 
 export function AppearanceSection({ active }: { active: boolean }) {
   useI18n();
@@ -283,10 +284,43 @@ function StatusDot({ on }: { on: boolean }) {
 export function ReadingSection({ active }: { active: boolean }) {
   useI18n();
   const { settings, save } = useSettings(active);
+  const ownFolders = Object.keys(useConversationFolders()).length;
   return (
     <>
       <SectionTitle title={t("阅读")} />
       <Card>
+        <Row
+          title={t("按会话显示")}
+          desc={
+            <>
+              {t("同一会话的邮件在列表里合并为一行。单个文件夹可以用邮件列表上方的按钮另行切换。")}
+              {ownFolders > 0 && (
+                <>
+                  {" "}
+                  {t("单独设置的文件夹：{0}。", ownFolders)}{" "}
+                  <button type="button" className="text-foreground underline underline-offset-2" onClick={clearConversationFolders}>
+                    {t("全部恢复默认")}
+                  </button>
+                </>
+              )}
+            </>
+          }
+        >
+          <Switch
+            checked={settings?.conversationView ?? true}
+            disabled={!settings}
+            onCheckedChange={(on) => save({ conversationView: on })}
+          />
+        </Row>
+        <Divider />
+        <Row title={t("按日期分组")} desc={t("邮件列表分成今天、昨天、上周、上月等可以收起的组，搜索结果也一样")}>
+          <Switch
+            checked={!!settings?.listDateGroups}
+            disabled={!settings}
+            onCheckedChange={(on) => save({ listDateGroups: on })}
+          />
+        </Row>
+        <Divider />
         <Row title={t("标记为已读")} desc={t("打开邮件后何时标记为已读")}>
           <OptionSelect
             value={settings?.markRead ?? "immediate"}
