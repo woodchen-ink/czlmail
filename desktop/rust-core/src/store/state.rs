@@ -115,6 +115,36 @@ mod tests {
         assert_eq!(version, crate::store::migrate::SCHEMA_VERSION);
     }
 
+    /// 旧库的全文索引 (只有主题、摘要、正文, 区分变音符号) 打开时换成新的并补齐数据。
+    #[test]
+    fn old_fts_is_rebuilt() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("test.db");
+        let s = Store::open(&path).unwrap();
+        s.write(|tx| {
+            tx.execute_batch(
+                "DROP TABLE emails_fts;
+                 CREATE VIRTUAL TABLE emails_fts USING fts5(subject, preview, body_text,
+                     content='emails', content_rowid='rowid', tokenize='trigram');",
+            )
+            .map_err(StoreError::query)
+        })
+        .unwrap();
+        drop(s);
+        let s = Store::open(&path).unwrap();
+        let sql: String = s
+            .read(|db| {
+                db.query_row(
+                    "SELECT sql FROM sqlite_master WHERE name = 'emails_fts'",
+                    [],
+                    |r| r.get(0),
+                )
+                .map_err(StoreError::query)
+            })
+            .unwrap();
+        assert!(sql.contains("remove_diacritics"), "{sql}");
+    }
+
     /// 同步在写连接上开着事务时, 界面的查询走只读连接, 不能排在事务后面。
     #[test]
     fn reads_do_not_wait_for_write_transaction() {
