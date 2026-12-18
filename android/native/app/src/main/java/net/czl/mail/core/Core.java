@@ -33,7 +33,7 @@ public final class Core {
         System.loadLibrary("czlcore");
         configureEnvironment(app);
         new Thread(() -> {
-            Native.start();
+            Native.start(app);
             started.countDown();
         }, "czl-core-start").start();
     }

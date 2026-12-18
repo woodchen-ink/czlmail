@@ -49,6 +49,10 @@ native/app/src/main/java/net/czl/mail/
 - **调用链**：界面照常调 `wailsjs/go/main/App`，`native-bridge.ts` 转成插件 `call`，Java 在后台线程调 JNI → 内核 `App::call` 按方法名分发。
   内核的事件经 JNI 回调到插件 `notifyListeners`。字符串一律以 UTF-8 `byte[]` 过 JNI：`NewStringUTF` 的 modified UTF-8 处理不了 emoji
 - **环境变量**：`HOME`（配置、缓存库、日志落在 `files/.config/czlmail`）、`XDG_CACHE_HOME`/`TMPDIR`（缓存目录）、`TZ`（Android 没有 `/etc/localtime`）在 `start` 之前由 `Native.setenv` 设进进程环境
+- **TLS 证书校验**：内核的 HTTPS 请求由系统的信任管理器校验证书（系统证书库加用户自己装的 CA），经 `rustls-platform-verifier` 调它随 APK 带的 Java 组件
+  `org.rustls:rustls-platform-verifier`。两处缺一不可：`Native.start(Context)` 在启动内核前把 `Context` 交给校验器（`jni_glue.rs` 的 `init_tls`），
+  `app/build.gradle` 按 `desktop/Cargo.lock` 里的版本引入该组件（上游只发布在它自己的 Maven 仓库）。**没初始化时第一次 TLS 握手就 panic**，表现为填完服务器地址就出错
+- **panic**：JNI 入口里内核的 panic 截成报错（调用返回 `2996 <方法>: panic`，本地路径答 500），不变成 Java 异常让程序退出；panic 的内容与位置在 `czlmail.log`
 - **SQLite**：rusqlite 的 bundled（随内核编进来，带 FTS5），与桌面端相同。包里带 x86_64 供模拟器用
 - **本地路径**：页面源是 `https://localhost`，`/czl-*` 与页面同源，由 `LocalWebViewClient` 拦截，`localUrl()` 在安卓返回相对路径（iOS 才需要 `czl-local://`）
 - **凭据**：Android Keystore 里生成不可导出的 AES 密钥，密文存私有 SharedPreferences；没有明文回落。程序关闭备份（密钥不随备份迁移，恢复后的密文解不开）

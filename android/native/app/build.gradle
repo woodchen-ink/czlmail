@@ -10,6 +10,13 @@ def versionParts = (appVersion =~ /^v?(\d+)\.(\d+)\.(\d+)/)
 def appVersionCode = versionParts.find() ? versionParts.group(1).toInteger() * 1000000 + versionParts.group(2).toInteger() * 1000 + versionParts.group(3).toInteger() : 1
 def appVersionName = appVersion ? appVersion.replaceFirst(/^v/, "") : "0.0.0-dev"
 
+// TLS 证书校验器 (Rust 侧的 rustls-platform-verifier) 配套的 Java 组件, 内核经 JNI 调它用系统的信任管理器校验证书;
+// 缺了它或版本对不上, 第一次 HTTPS 请求就失败。版本必须与内核编进去的一致, 所以从 Cargo.lock 读, 不另写一份。
+def cargoLock = file("../../../desktop/Cargo.lock")
+def verifierMatch = (cargoLock.text =~ /name = "rustls-platform-verifier-android"\r?\nversion = "([^"]+)"/)
+if (!verifierMatch.find()) throw new GradleException("rustls-platform-verifier-android not found in $cargoLock")
+def tlsVerifierVersion = verifierMatch.group(1)
+
 // 发版签名: 密钥库与密码只从环境变量读 (CI 的 secrets), 不入库。没配时 release 包不签名。
 def releaseKeystore = System.getenv("CZL_ANDROID_KEYSTORE")
 
@@ -58,6 +65,17 @@ repositories {
     flatDir{
         dirs '../capacitor-cordova-android-plugins/src/main/libs', 'libs'
     }
+    // 上游只在这个 Maven 仓库发布该组件 (不在 Maven Central); 限定只从这里取这一个 group。
+    exclusiveContent {
+        forRepository {
+            maven {
+                url = "https://github.com/rustls/rustls-platform-verifier/raw/maven-archive/android-release-support/maven/"
+            }
+        }
+        filter {
+            includeGroup "org.rustls"
+        }
+    }
 }
 
 dependencies {
@@ -66,6 +84,7 @@ dependencies {
     implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
     implementation project(':capacitor-android')
+    implementation "org.rustls:rustls-platform-verifier:$tlsVerifierVersion"
     testImplementation "junit:junit:$junitVersion"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"

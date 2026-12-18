@@ -4,7 +4,7 @@
 
 use std::fs::{File, OpenOptions};
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Mutex, Once};
 
 const MAX_LOG_BYTES: u64 = 5 << 20;
 
@@ -19,6 +19,19 @@ pub(crate) fn init(data_dir: &Path) {
         .with_env_filter(filter)
         .with_writer(Mutex::new(file))
         .try_init();
+    log_panics();
+}
+
+/// panic 的内容与位置记进日志: 入口把 panic 截成报错后只剩 `2996 <方法>: panic`, 手机上又看不到 stderr。
+fn log_panics() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        let previous = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            tracing::error!(panic = %info, "panic");
+            previous(info);
+        }));
+    });
 }
 
 fn open_log(path: &Path) -> Option<File> {

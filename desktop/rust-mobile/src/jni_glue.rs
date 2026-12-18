@@ -16,7 +16,7 @@ use jni::refs::Global;
 use jni::sys::{JNI_ERR, JNI_VERSION_1_6, jint, jlong};
 use jni::{Env, EnvUnowned, JavaVM, jni_sig, jni_str};
 
-use crate::bridge::{BRIDGE, Native};
+use crate::bridge::Native;
 use crate::kernel;
 
 /// `JNI_OnLoad` 里找好的类: 内核线程上调 `FindClass` 用的是系统类加载器, 找不到应用的类。
@@ -143,14 +143,32 @@ pub extern "system" fn Java_net_czl_mail_core_Native_setenv<'local>(
     .resolve::<ThrowRuntimeExAndDefault>()
 }
 
-/// 启动内核。只有第一次调用生效; 由 Java 在后台线程调用。
+/// 把应用的 `Context` 交给 TLS 证书校验器。
+///
+/// Android 上证书由系统的信任管理器校验 (系统证书库加用户自己装的 CA), `rustls-platform-verifier`
+/// 要经 JNI 调它随 APK 带的 Java 组件 (`org.rustls.platformverifier`, 见 `android/native/app/build.gradle`),
+/// 为此得先拿到 JavaVM、`Context` 与应用的类加载器。**没初始化时第一次 TLS 握手就 panic**,
+/// 所以放在启动内核之前 (恢复会话就会发请求)。
+#[cfg(target_os = "android")]
+fn init_tls(env: &mut Env, context: JObject) -> jni::errors::Result<()> {
+    rustls_platform_verifier::android::init_with_env(env, context)
+}
+
+#[cfg(not(target_os = "android"))]
+fn init_tls(_env: &mut Env, _context: JObject) -> jni::errors::Result<()> {
+    Ok(())
+}
+
+/// 启动内核。只有第一次调用生效; 由 Java 在后台线程调用, `context` 为应用的 `Context`。
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_net_czl_mail_core_Native_start<'local>(
     mut env: EnvUnowned<'local>,
     _class: JClass<'local>,
+    context: JObject<'local>,
 ) {
-    env.with_env(|_env| -> jni::errors::Result<()> {
-        kernel::start(Arc::new(JniCallbacks));
+    env.with_env(|env| -> jni::errors::Result<()> {
+        init_tls(env, context)?;
+        kernel::start_guarded(Arc::new(JniCallbacks));
         Ok(())
     })
     .resolve::<ThrowRuntimeExAndDefault>()
@@ -166,11 +184,7 @@ pub extern "system" fn Java_net_czl_mail_core_Native_call<'local>(
 ) -> JByteArray<'local> {
     env.with_env(|env| -> jni::errors::Result<JByteArray<'local>> {
         let (method, args) = (text(env, &method)?, text(env, &args)?);
-        let result = match kernel::get() {
-            Some(k) => k.call(&method, &args),
-            None => Err(kernel::NOT_STARTED.to_owned()),
-        };
-        let (flag, body) = match result {
+        let (flag, body) = match kernel::call(&method, &args) {
             Ok(out) => (b'0', out),
             Err(err) => (b'1', err),
         };
@@ -193,10 +207,7 @@ pub extern "system" fn Java_net_czl_mail_core_Native_serve<'local>(
 ) -> JObject<'local> {
     env.with_env(|env| -> jni::errors::Result<JObject<'local>> {
         let (method, url, headers) = (text(env, &method)?, text(env, &url)?, text(env, &headers)?);
-        let response = match kernel::get() {
-            Some(k) => k.serve(&method, &url, &headers),
-            None => kernel::serve_without_kernel(),
-        };
+        let response = kernel::serve(&method, &url, &headers);
         let header_json = crate::local::headers_json(&response);
         let hs = env.byte_array_from_slice(header_json.as_bytes())?;
         let body = env.byte_array_from_slice(&response.body)?;
@@ -226,7 +237,7 @@ pub extern "system" fn Java_net_czl_mail_core_Native_hostReply<'local>(
 ) {
     env.with_env(|env| -> jni::errors::Result<()> {
         let reply = text(env, &reply)?;
-        BRIDGE.deliver(id, &reply);
+        kernel::host_reply(id, &reply);
         Ok(())
     })
     .resolve::<ThrowRuntimeExAndDefault>()
@@ -241,9 +252,7 @@ pub extern "system" fn Java_net_czl_mail_core_Native_openURL<'local>(
 ) {
     env.with_env(|env| -> jni::errors::Result<()> {
         let url = text(env, &url)?;
-        if let Some(k) = kernel::get() {
-            k.open_url(&url);
-        }
+        kernel::open_url(&url);
         Ok(())
     })
     .resolve::<ThrowRuntimeExAndDefault>()
@@ -256,9 +265,7 @@ pub extern "system" fn Java_net_czl_mail_core_Native_resume<'local>(
     _class: JClass<'local>,
 ) {
     env.with_env(|_env| -> jni::errors::Result<()> {
-        if let Some(k) = kernel::get() {
-            k.resume();
-        }
+        kernel::resume();
         Ok(())
     })
     .resolve::<ThrowRuntimeExAndDefault>()
@@ -273,9 +280,7 @@ pub extern "system" fn Java_net_czl_mail_core_Native_notificationActivated<'loca
 ) {
     env.with_env(|env| -> jni::errors::Result<()> {
         let action_id = text(env, &action_id)?;
-        if let Some(k) = kernel::get() {
-            k.notification_activated(&action_id);
-        }
+        kernel::notification_activated(&action_id);
         Ok(())
     })
     .resolve::<ThrowRuntimeExAndDefault>()

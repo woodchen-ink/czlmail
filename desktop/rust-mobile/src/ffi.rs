@@ -9,13 +9,12 @@
 //! - `CzlSetenv`    在 `CzlStart` 之前设环境变量
 //!
 //! 返回给原生壳的字符串与字节都用 `malloc` 分配 (同 Go 的 `C.CString` / `C.CBytes`), 用完调 `CzlFree`
-//! (或直接 `free`) 释放。入口里的 panic 一律截住, 不让它越过 FFI 边界。
+//! (或直接 `free`) 释放。入口里的 panic 一律截住 (`kernel` 的同名入口), 不让它越过 FFI 边界。
 
 use std::ffi::{CStr, c_char, c_int, c_void};
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
-use crate::bridge::{BRIDGE, Native};
+use crate::bridge::Native;
 use crate::kernel;
 
 /// 事件推给界面: `name` 为事件名, `args` 为参数数组的 JSON。
@@ -101,10 +100,7 @@ fn malloc_copy(bytes: &[u8], extra: usize) -> *mut c_void {
 /// 启动内核。只有第一次调用生效。
 #[unsafe(no_mangle)]
 pub extern "C" fn CzlStart(event: CzlEventFn, host: CzlHostFn) {
-    let started = catch_unwind(|| kernel::start(Arc::new(CCallbacks { event, host })));
-    if started.is_err() {
-        tracing::error!("panic while starting core");
-    }
+    kernel::start_guarded(Arc::new(CCallbacks { event, host }));
 }
 
 /// 在 `CzlStart` 之前设置环境变量 (Android 的 HOME / TMPDIR / TZ 等)。
@@ -135,12 +131,7 @@ pub unsafe extern "C" fn CzlCall(
 ) -> *mut c_char {
     // SAFETY: 调用方保证两个指针有效。
     let (method, args) = unsafe { (read_str(method), read_str(args)) };
-    let result = catch_unwind(AssertUnwindSafe(|| match kernel::get() {
-        Some(k) => k.call(&method, &args),
-        None => Err(kernel::NOT_STARTED.to_owned()),
-    }))
-    .unwrap_or_else(|_| Err(format!("2996 {method}: panic")));
-    let (flag, text) = match result {
+    let (flag, text) = match kernel::call(&method, &args) {
         Ok(out) => (0, out),
         Err(err) => (1, err),
     };
@@ -169,17 +160,13 @@ pub unsafe extern "C" fn CzlFree(p: *mut c_void) {
 pub unsafe extern "C" fn CzlHostReply(id: i64, reply: *const c_char) {
     // SAFETY: 调用方保证指针有效。
     let reply = unsafe { read_str(reply) };
-    let _ = catch_unwind(AssertUnwindSafe(|| BRIDGE.deliver(id, &reply)));
+    kernel::host_reply(id, &reply);
 }
 
 /// 程序回到前台。
 #[unsafe(no_mangle)]
 pub extern "C" fn CzlResume() {
-    let _ = catch_unwind(|| {
-        if let Some(k) = kernel::get() {
-            k.resume();
-        }
-    });
+    kernel::resume();
 }
 
 /// 系统交来的链接 (`czlmail://`、`mailto:`)。
@@ -190,11 +177,7 @@ pub extern "C" fn CzlResume() {
 pub unsafe extern "C" fn CzlOpenURL(url: *const c_char) {
     // SAFETY: 调用方保证指针有效。
     let url = unsafe { read_str(url) };
-    let _ = catch_unwind(AssertUnwindSafe(|| {
-        if let Some(k) = kernel::get() {
-            k.open_url(&url);
-        }
-    }));
+    kernel::open_url(&url);
 }
 
 /// 用户点开了本程序发出的通知。
@@ -205,11 +188,7 @@ pub unsafe extern "C" fn CzlOpenURL(url: *const c_char) {
 pub unsafe extern "C" fn CzlNotificationActivated(action_id: *const c_char) {
     // SAFETY: 调用方保证指针有效。
     let action_id = unsafe { read_str(action_id) };
-    let _ = catch_unwind(AssertUnwindSafe(|| {
-        if let Some(k) = kernel::get() {
-            k.notification_activated(&action_id);
-        }
-    }));
+    kernel::notification_activated(&action_id);
 }
 
 /// 处理一次本地路径请求。`url` 为完整地址 (如 `czl-local://app/czl-blob?...`), 只取路径与查询;
@@ -232,11 +211,7 @@ pub unsafe extern "C" fn CzlServe(
 ) {
     // SAFETY: 调用方保证三个指针有效。
     let (method, url, headers) = unsafe { (read_str(method), read_str(url), read_str(headers)) };
-    let response = catch_unwind(AssertUnwindSafe(|| match kernel::get() {
-        Some(k) => k.serve(&method, &url, &headers),
-        None => kernel::serve_without_kernel(),
-    }))
-    .unwrap_or_else(|_| czlmail_core::local_http::LocalResponse::empty(500));
+    let response = kernel::serve(&method, &url, &headers);
 
     let header_json = crate::local::headers_json(&response);
     // 响应体超过 int 能表示的长度时不交出 (本地路径的响应远小于此: 附件预览上限几十 MB)。

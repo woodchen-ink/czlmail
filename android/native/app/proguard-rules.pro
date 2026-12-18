@@ -19,3 +19,6 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# TLS 证书校验器的 Java 组件只被内核经 JNI 调用, 代码里看不到引用; 开启混淆 / 裁剪时不能被当成死代码去掉。
+-keep, includedescriptorclasses class org.rustls.platformverifier.** { *; }

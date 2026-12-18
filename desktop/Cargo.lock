@@ -1027,6 +1027,7 @@ dependencies = [
  "czlmail-core",
  "jni 0.22.4",
  "libc",
+ "rustls-platform-verifier",
  "security-framework-sys",
  "serde",
  "serde_json",

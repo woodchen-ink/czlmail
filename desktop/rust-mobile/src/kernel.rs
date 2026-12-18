@@ -2,6 +2,7 @@
 //!
 //! C ABI 与 JNI 两套入口都只做编解码, 落到这里的同一组方法上。
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, OnceLock};
 
 use czlmail_core::local_http::{LocalHttp, LocalResponse};
@@ -19,7 +20,7 @@ const VERSION: &str = match option_env!("CZLMAIL_VERSION") {
 };
 
 /// 内核还没启动 (或启动失败) 时调用的报错, 同 Go 版。
-pub(crate) const NOT_STARTED: &str = "2261 core not started";
+const NOT_STARTED: &str = "2261 core not started";
 
 pub(crate) struct Kernel {
     runtime: tokio::runtime::Runtime,
@@ -48,6 +49,66 @@ pub(crate) fn start(native: Arc<dyn Native>) {
 /// 已启动的内核。
 pub(crate) fn get() -> Option<&'static Kernel> {
     KERNEL.get().and_then(Option::as_ref)
+}
+
+// 以下是 C ABI 与 JNI 共用的入口: 内核没启动时按约定报错, panic 一律截在这里, 不越过 FFI 边界
+// (越过 C ABI 是未定义行为; 越过 JNI 会变成 Java 异常让整个程序退出)。panic 的内容由 `logging` 装的钩子记进日志。
+
+/// 启动内核; 启动中的 panic 只记日志, 之后的调用按「没启动」报错。
+pub(crate) fn start_guarded(native: Arc<dyn Native>) {
+    if catch_unwind(AssertUnwindSafe(|| start(native))).is_err() {
+        tracing::error!("panic while starting core");
+    }
+}
+
+/// 调界面方法; panic 时报 `2996 <方法>: panic`。
+pub(crate) fn call(method: &str, args: &str) -> Result<String, String> {
+    catch_unwind(AssertUnwindSafe(|| match get() {
+        Some(k) => k.call(method, args),
+        None => Err(NOT_STARTED.to_owned()),
+    }))
+    .unwrap_or_else(|_| Err(format!("2996 {method}: panic")))
+}
+
+/// 处理一次本地路径请求; panic 时答 500。
+pub(crate) fn serve(method: &str, url: &str, headers: &str) -> LocalResponse {
+    catch_unwind(AssertUnwindSafe(|| match get() {
+        Some(k) => k.serve(method, url, headers),
+        None => local::not_started(),
+    }))
+    .unwrap_or_else(|_| LocalResponse::empty(500))
+}
+
+/// 系统交来的链接。
+pub(crate) fn open_url(url: &str) {
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if let Some(k) = get() {
+            k.open_url(url);
+        }
+    }));
+}
+
+/// 程序回到前台。
+pub(crate) fn resume() {
+    let _ = catch_unwind(|| {
+        if let Some(k) = get() {
+            k.resume();
+        }
+    });
+}
+
+/// 用户点开了本程序发出的通知。
+pub(crate) fn notification_activated(action_id: &str) {
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if let Some(k) = get() {
+            k.notification_activated(action_id);
+        }
+    }));
+}
+
+/// 原生壳答复宿主请求。
+pub(crate) fn host_reply(id: i64, reply: &str) {
+    let _ = catch_unwind(AssertUnwindSafe(|| BRIDGE.deliver(id, reply)));
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -101,7 +162,7 @@ fn boot(bridge: &'static Bridge) -> Result<Kernel, BootError> {
 impl Kernel {
     /// 按方法名调界面方法 (Go 版 `CzlCall` → `internal/rpc`)。`args` 是参数数组的 JSON;
     /// 成功返回结果 JSON, 失败返回 `<码> <英文>`, 与 Wails 绑定 reject 的内容相同。
-    pub(crate) fn call(&self, method: &str, args: &str) -> Result<String, String> {
+    fn call(&self, method: &str, args: &str) -> Result<String, String> {
         let args = parse_args(method, args).map_err(|err| err.to_string())?;
         let value = self
             .runtime
@@ -111,7 +172,7 @@ impl Kernel {
     }
 
     /// 处理一次本地路径请求 (Go 版 `CzlServe`)。
-    pub(crate) fn serve(&self, method: &str, url: &str, headers: &str) -> LocalResponse {
+    fn serve(&self, method: &str, url: &str, headers: &str) -> LocalResponse {
         match local::request(method, url, headers) {
             Some(request) => self.runtime.block_on(self.app.serve(request)),
             None => local::bad_request(),
@@ -119,19 +180,19 @@ impl Kernel {
     }
 
     /// 系统交来的链接 (`czlmail://`、`mailto:`), 由内核排进打开请求队列 (Go 版 `CzlOpenURL` → `handleArgs`)。
-    pub(crate) fn open_url(&self, url: &str) {
+    fn open_url(&self, url: &str) {
         let _guard = self.runtime.enter();
         ShellHooks::handle_args(&*self.app, &[url.to_owned()]);
     }
 
     /// 程序回到前台 (Go 版 `CzlResume`: 续期推送订阅、笔记立刻同步一轮、重新登记日程提醒)。
-    pub(crate) fn resume(&self) {
+    fn resume(&self) {
         let _guard = self.runtime.enter();
         self.app.resume();
     }
 
     /// 用户点开了本程序发出的通知 (Go 版 `CzlNotificationActivated`)。
-    pub(crate) fn notification_activated(&self, action_id: &str) {
+    fn notification_activated(&self, action_id: &str) {
         let _guard = self.runtime.enter();
         platform::notification_activated(action_id);
     }
@@ -158,11 +219,6 @@ impl EventSink for NativeEvents {
         let args = Value::Array(args).to_string();
         self.bridge.emit(name, &args);
     }
-}
-
-/// 内核没启动时本地路径的响应。
-pub(crate) fn serve_without_kernel() -> LocalResponse {
-    local::not_started()
 }
 
 #[cfg(test)]
@@ -203,6 +259,10 @@ mod tests {
     fn not_started_before_boot() {
         // 测试进程里没人启动内核。
         assert!(get().is_none());
-        assert_eq!(serve_without_kernel().status, 503);
+        assert_eq!(
+            call("GetVersion", "[]").unwrap_err(),
+            "2261 core not started"
+        );
+        assert_eq!(serve("GET", "czl-local://app/czl-blob", "{}").status, 503);
     }
 }
