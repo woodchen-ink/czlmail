@@ -53,6 +53,11 @@ pub struct Config {
     /// Go 版没有作用域时写 `null` (nil 切片), 这里用 `None` 表示, 写回时同样是 `null`。
     #[serde(default)]
     pub scopes: Option<Vec<String>>,
+    /// 动态注册 `client_id` 时申报的权限。服务器可以把客户端限制在注册时申报的范围内
+    /// (Stalwart 如此), 所以它与本次要申请的权限不一致时得重新注册; `None` 是没申报权限的旧注册,
+    /// 或用户自己填的客户端 ID (不是本应用注册的)。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_scopes: Option<Vec<String>>,
     /// 会话建立后由服务器给出, 仅用于界面显示与密钥库的条目名。
     #[serde(default, deserialize_with = "null_default")]
     pub username: String,
