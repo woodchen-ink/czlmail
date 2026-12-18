@@ -26,6 +26,20 @@ struct RegistrationRequest<'a> {
     response_types: [&'a str; 1],
     token_endpoint_auth_method: &'a str,
     application_type: &'a str,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    scope: String,
+}
+
+fn registration_request<'a>(meta: &Metadata, redirect_uri: &'a str) -> RegistrationRequest<'a> {
+    RegistrationRequest {
+        client_name: "CZL Mail",
+        redirect_uris: [redirect_uri],
+        grant_types: ["authorization_code", "refresh_token"],
+        response_types: ["code"],
+        token_endpoint_auth_method: "none",
+        application_type: "native",
+        scope: meta.scopes().join(" "),
+    }
 }
 
 /// 动态注册一个公开客户端。
@@ -42,15 +56,8 @@ pub async fn register(meta: &Metadata, redirect_uri: &str) -> AuthResult<ClientI
         });
     }
 
-    let body = serde_json::to_vec(&RegistrationRequest {
-        client_name: "CZL Mail",
-        redirect_uris: [redirect_uri],
-        grant_types: ["authorization_code", "refresh_token"],
-        response_types: ["code"],
-        token_endpoint_auth_method: "none",
-        application_type: "native",
-    })
-    .map_err(AuthError::EncodeRegistration)?;
+    let body = serde_json::to_vec(&registration_request(meta, redirect_uri))
+        .map_err(AuthError::EncodeRegistration)?;
 
     let client = http_client().map_err(AuthError::Register)?;
     let resp = client
@@ -87,15 +94,16 @@ mod tests {
 
     #[test]
     fn registration_request_shape() {
-        let body = serde_json::to_value(RegistrationRequest {
-            client_name: "CZL Mail",
-            redirect_uris: ["http://127.0.0.1:47821/callback"],
-            grant_types: ["authorization_code", "refresh_token"],
-            response_types: ["code"],
-            token_endpoint_auth_method: "none",
-            application_type: "native",
-        })
-        .unwrap_or_default();
+        let meta = Metadata {
+            scopes_supported: vec![
+                "openid".into(),
+                "urn:ietf:params:oauth:scope:mail".into(),
+                "urn:stalwart:oauth:scope:full".into(),
+            ],
+            ..Metadata::default()
+        };
+        let request = registration_request(&meta, "http://127.0.0.1:47821/callback");
+        let body = serde_json::to_value(request).unwrap();
         assert_eq!(
             body,
             serde_json::json!({
@@ -105,8 +113,20 @@ mod tests {
                 "response_types": ["code"],
                 "token_endpoint_auth_method": "none",
                 "application_type": "native",
+                "scope": "openid urn:ietf:params:oauth:scope:mail",
             })
         );
+    }
+
+    #[test]
+    fn registration_omits_empty_scope() {
+        let meta = Metadata {
+            scopes_supported: vec!["other".into()],
+            ..Metadata::default()
+        };
+        let request = registration_request(&meta, "http://127.0.0.1:47821/callback");
+        let body = serde_json::to_value(request).unwrap();
+        assert!(body.get("scope").is_none());
     }
 
     #[tokio::test]

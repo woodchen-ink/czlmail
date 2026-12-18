@@ -11,7 +11,7 @@
 - OAuth 默认按邮件服务器公布的授权服务器走（动态注册）。Stalwart 配了 OIDC 目录时公布的授权服务器仍是自己，授权页只认本地密码、不会跳转外部 IdP；这时登录页「单点登录」填 IdP 地址 + 客户端 ID，直接向 IdP 授权，邮件服务器校验 IdP 令牌（与 Bulwark 相同）。IdP 上需建公开客户端（无密钥、PKCE），回调 `http://127.0.0.1:47821~47824/callback`。
 - 会话恢复按 `cfg.issuer` 重新发现（`core/app/signin_connect.rs` 的 `oauth_credentials_from_store`），不能按邮件服务器公布的授权服务器。
 - 登录自动配置（`core/app/signin_hint.rs` 的 `discover_sign_in`）：服务器地址输入后查 `https://<主机>/.well-known/czlmail.json`，再查上级域名（`mail.example.com` → `example.com`，跟随 HTTPS 跳转，不降级到 HTTP），内容 `{"version":1,"oauth":{"name","issuer","clientId"}}`，找到就显示「使用 XX 登录」。只走 HTTPS，不用 DNS TXT（可被劫持）。
-- OAuth 路径：RFC 9728 资源元数据找授权服务器（`core/auth/metadata.rs`）→ RFC 7591 动态注册（`core/auth/register.rs`，公开客户端；服务器与回调地址不变时复用）→ PKCE + 回环重定向（`core/auth/flow.rs`，候选端口 47821–47824，都被占用时用临时端口）。可取消（`CancelSignIn`）；取消句柄按代次归属（`core/app/signin_runtime.rs` 的 `begin_flow` / `end_flow` / `cancel_flows`），被中止的旧流程不会擦掉新流程的句柄。
+- OAuth 路径：RFC 9728 资源元数据找授权服务器（`core/auth/metadata.rs`）→ RFC 7591 动态注册（`core/auth/register.rs`，公开客户端，注册时申报与授权请求相同的权限：Stalwart 把动态客户端限制在注册时申报的范围内，不申报时授权页报 `invalid_scope`；授权服务器、回调地址与申报的权限都不变时复用，配置里的 `clientScopes` 记着申报过什么，没有这个字段的旧注册在下次登录时重新注册一次）→ PKCE + 回环重定向（`core/auth/flow.rs`，候选端口 47821–47824，都被占用时用临时端口）。可取消（`CancelSignIn`）；取消句柄按代次归属（`core/app/signin_runtime.rs` 的 `begin_flow` / `end_flow` / `cancel_flows`），被中止的旧流程不会擦掉新流程的句柄。
 - 连接失败由 `classify_auth_failure` 调 `probe_session`（`core/app/session_guard.rs`）向会话地址补一次请求归类：2060 凭据错 / 2061 非 JMAP 地址 / 2062 不可达 / 2063 服务器异常 / 2064 OAuth 令牌被拒 / 2065 令牌续不了期 / 2020 密钥库里没有凭据 / 2066 网关还没有上游邮箱（网关对没有邮箱的用户回 403 problem JSON）。401 才是凭据错；403 在登录时按凭据问题提示，但不算「登录失效」。
 
 ### 多登录

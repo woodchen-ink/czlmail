@@ -152,6 +152,15 @@ pub(super) enum NewSignIn {
     },
 }
 
+/// 已缓存的客户端不能再用、要重新动态注册: 没注册过, 换了授权服务器或回调地址,
+/// 或者注册时申报的权限与这次要申请的不同 (含没申报权限的旧注册)。
+fn needs_registration(cfg: &Config, issuer: &str, redirect_uri: &str, scopes: &[String]) -> bool {
+    cfg.client_id.is_empty()
+        || cfg.redirect_uri != redirect_uri
+        || cfg.issuer != issuer
+        || cfg.client_scopes.as_deref() != Some(scopes)
+}
+
 impl App {
     /// 界面传来的登录前缀必须存在 (可能刚被移除)。
     pub(super) fn sign_in_by_id(&self, id: &str) -> AppResult<()> {
@@ -272,27 +281,27 @@ impl App {
 
             let (listener, redirect_uri) = auth::listen_loopback().await?;
             let mut cfg = self.oauth_start_config(id, is_new, &metadata.issuer, &redirect_uri)?;
-            // 复用已注册的客户端: 只有服务器变了或回环端口变了时才重新注册,
+            let scopes = metadata.scopes();
+            // 复用已注册的客户端: 只有服务器、回环端口或要申请的权限变了时才重新注册,
             // 否则每次登录都会在服务器上堆一个新的客户端条目。
             if !client_id.is_empty() {
                 client_id.clone_into(&mut cfg.client_id);
                 cfg.redirect_uri.clone_from(&redirect_uri);
-            } else if cfg.client_id.is_empty()
-                || cfg.redirect_uri != redirect_uri
-                || cfg.issuer != metadata.issuer
-            {
+                cfg.client_scopes = None;
+            } else if needs_registration(&cfg, &metadata.issuer, &redirect_uri, &scopes) {
                 let info = auth::register(&metadata, &redirect_uri)
                     .await
                     .inspect_err(|err| tracing::warn!(error = %err, "oauth register failed"))?;
                 tracing::info!(redirect = %redirect_uri, "oauth client registered");
                 cfg.client_id = info.id;
                 cfg.redirect_uri.clone_from(&redirect_uri);
+                cfg.client_scopes = Some(scopes.clone());
             }
             mail_host.clone_into(&mut cfg.server_host);
             cfg.auth_method = AUTH_OAUTH.to_owned();
             cfg.issuer.clone_from(&metadata.issuer);
             cfg.session_endpoint.clone_from(&session_endpoint);
-            cfg.scopes = Some(metadata.scopes());
+            cfg.scopes = Some(scopes);
 
             let weak = Arc::downgrade(self);
             let auth_cfg = auth::Config {
@@ -381,6 +390,7 @@ impl App {
                 issuer: c.issuer.clone(),
                 client_id: c.client_id.clone(),
                 redirect_uri: c.redirect_uri.clone(),
+                client_scopes: c.client_scopes.clone(),
                 ..Config::default()
             })
             .unwrap_or_default())
@@ -511,6 +521,47 @@ impl Drop for FlowEnd<'_> {
 mod tests {
     use super::*;
     use crate::app::testing::TestApp;
+
+    #[test]
+    fn registration_is_reused_only_for_same_server_port_and_scopes() {
+        let scopes = vec!["openid".to_owned(), "offline_access".to_owned()];
+        let cfg = Config {
+            issuer: "https://mail.example.net".into(),
+            client_id: "client".into(),
+            redirect_uri: "http://127.0.0.1:47821/callback".into(),
+            client_scopes: Some(scopes.clone()),
+            ..Config::default()
+        };
+        let needs = |c: &Config, scopes: &[String]| {
+            needs_registration(
+                c,
+                "https://mail.example.net",
+                "http://127.0.0.1:47821/callback",
+                scopes,
+            )
+        };
+        assert!(!needs(&cfg, &scopes));
+        assert!(needs(&Config::default(), &scopes));
+        assert!(needs(&cfg, &scopes[..1]));
+        assert!(needs_registration(
+            &cfg,
+            "https://idp.example.net",
+            "http://127.0.0.1:47821/callback",
+            &scopes
+        ));
+        assert!(needs_registration(
+            &cfg,
+            "https://mail.example.net",
+            "http://127.0.0.1:47822/callback",
+            &scopes
+        ));
+        // 旧版本注册的客户端没申报权限: 服务器不认它申请的权限, 重新注册一次。
+        let legacy = Config {
+            client_scopes: None,
+            ..cfg.clone()
+        };
+        assert!(needs(&legacy, &scopes));
+    }
 
     fn pw(endpoint: &str, user: &str) -> Config {
         Config {
