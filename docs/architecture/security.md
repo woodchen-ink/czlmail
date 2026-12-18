@@ -25,6 +25,7 @@
 - 背景图（style url() / background 属性）不经代理，仍直连。
 - **沙箱 iframe 不能请求本地路径**：WebView2 154 起，不透明源 iframe 发出的请求不再经过 WebResourceRequested（wry 的 WebView2 自定义协议挂在这个事件上），`/czl-remote`、`/czl-blob` 在正文里会全部裂图且内核收不到请求。清洗时（`deferLocalImages`）把这些图片的 src 换成 `data-czl-img=<下标>`，iframe 报 `ready` 后由父页面（同源，照常拦截）fetch 成 data: 再 postMessage 过去，桥接脚本只收 `data:image/`。代取的地址列表只含清洗器自己生成的地址（cid 内嵌用 WeakSet 标记，不信任邮件里的属性），iframe 无法让父页面取任意地址。
 - 打印用无脚本的同源 iframe（`allow-same-origin allow-modals`），远程图片保持屏蔽（`proxyRemote: false`）。
+- 壳的导航回调（`src-tauri/src/window.rs` 的 `is_allowed_navigation`）只放行应用自己的源与 `about:srcdoc`：WebKitGTK（Linux）把 iframe 的导航也交给它，正文与打印的 srcdoc iframe 不放行就是空白；WebView2 与 WKWebView 只交主页面的导航。新加 iframe 时地址不在这两类里，Linux 上会被拦。
 
 ## 本地路径
 

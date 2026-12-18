@@ -50,8 +50,14 @@ pub(crate) fn is_app_url(url: &Url) -> bool {
     url.scheme() == home.scheme() && url.host_str() == home.host_str() && url.port() == home.port()
 }
 
+/// 导航回调放行的地址: 应用自己的源, 加上 `about:srcdoc`。
+///
+/// WebKitGTK (Linux) 把 iframe 的导航也交给这个回调 (WebView2 与 WKWebView 只交主页面的),
+/// 邮件正文与打印用的 srcdoc iframe 载入时地址是 `about:srcdoc`, 不放行就整片空白。
+/// 只认这一个确切的地址: 顶层页面去不了 `about:srcdoc`, 所以不用按系统区分;
+/// iframe 往别处的导航 (正文里漏网的跳转) 在 Linux 上照样拦下。
 fn is_allowed_navigation(url: &Url) -> bool {
-    is_app_url(url) || (cfg!(target_os = "linux") && url.as_str() == "about:srcdoc")
+    is_app_url(url) || url.as_str() == "about:srcdoc"
 }
 
 /// 关闭窗口时只隐藏, 常驻托盘 (macOS 为菜单栏与 Dock) 继续收信。
@@ -111,7 +117,7 @@ fn app_webview(builder: Builder<'_>) -> Builder<'_> {
         .on_navigation(|url| {
             let allowed = is_allowed_navigation(url);
             if !allowed {
-                tracing::warn!(url = %url, "blocked main frame navigation");
+                tracing::warn!(url = %url, "blocked navigation");
             }
             allowed
         })
@@ -572,12 +578,12 @@ mod tests {
         assert!(!is_app_url(&Url::parse("file:///C:/mail.eml").unwrap()));
     }
 
-    #[cfg(target_os = "linux")]
     #[test]
-    fn linux_allows_only_the_exact_srcdoc_url_for_about_navigation() {
+    fn navigation_allows_only_the_exact_srcdoc_url_besides_the_app() {
         let srcdoc = Url::parse("about:srcdoc").unwrap();
         assert!(!is_app_url(&srcdoc));
         assert!(is_allowed_navigation(&srcdoc));
+        assert!(is_allowed_navigation(&home_url()));
         for url in ["about:blank", "about:srcdoc?x=1", "https://example.com/"] {
             assert!(!is_allowed_navigation(&Url::parse(url).unwrap()));
         }
