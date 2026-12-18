@@ -17,13 +17,29 @@ const RELAUNCH_SCRIPT: &str = r#"pid="$1"; app="$2"
 while kill -0 "$pid" 2>/dev/null; do sleep 0.2; done
 exec "$app""#;
 
-/// 正在运行的 AppImage 文件: AppImage 运行时把它的路径放在环境变量 `APPIMAGE` 里。
+/// 正在运行的 AppImage 文件: AppImage 运行时把它的路径放在环境变量 `APPIMAGE` 里, 把解开的内容所在目录放在 `APPDIR` 里。
+///
+/// 只认「本程序确实是从 `APPDIR` 里跑起来的」: 用 deb / rpm 装的程序在带着这两个变量的环境里启动时
+/// (从另一个 AppImage 里的终端、或有人特意设了变量), 不能去覆盖 `APPIMAGE` 指的那个不相干的文件。
 pub(super) fn running_appimage() -> Option<PathBuf> {
-    appimage_from(std::env::var_os("APPIMAGE").map(PathBuf::from))
+    appimage_from(
+        std::env::var_os("APPIMAGE").map(PathBuf::from),
+        std::env::var_os("APPDIR").map(PathBuf::from),
+        std::env::current_exe().ok(),
+    )
 }
 
-fn appimage_from(path: Option<PathBuf>) -> Option<PathBuf> {
-    path.filter(|p| p.is_absolute() && p.is_file())
+fn appimage_from(
+    appimage: Option<PathBuf>,
+    appdir: Option<PathBuf>,
+    exe: Option<PathBuf>,
+) -> Option<PathBuf> {
+    let (appimage, appdir, exe) = (appimage?, appdir?, exe?);
+    (appimage.is_absolute()
+        && appimage.is_file()
+        && appdir.is_absolute()
+        && exe.starts_with(&appdir))
+    .then_some(appimage)
 }
 
 /// 调用方随后应退出应用。
@@ -62,15 +78,43 @@ mod tests {
     use super::*;
 
     #[test]
-    fn appimage_must_be_an_existing_absolute_file() {
+    fn appimage_needs_an_existing_file_and_an_exe_inside_appdir() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("czlmail.AppImage");
         std::fs::write(&file, b"x").unwrap();
-        assert_eq!(appimage_from(Some(file.clone())), Some(file));
-        assert_eq!(appimage_from(None), None);
-        assert_eq!(appimage_from(Some(dir.path().join("missing"))), None);
-        assert_eq!(appimage_from(Some(dir.path().to_owned())), None);
-        assert_eq!(appimage_from(Some(PathBuf::from("czlmail.AppImage"))), None);
+        let appdir = PathBuf::from("/tmp/.mount_czlmail");
+        let exe = appdir.join("usr/bin/czlmail");
+        let from = |appimage: Option<PathBuf>, appdir: Option<PathBuf>, exe: &Path| {
+            appimage_from(appimage, appdir, Some(exe.to_owned()))
+        };
+
+        assert_eq!(
+            from(Some(file.clone()), Some(appdir.clone()), &exe),
+            Some(file.clone())
+        );
+        // 系统包装的程序: 变量是别人留下的, 程序不在 APPDIR 里。
+        assert_eq!(
+            from(
+                Some(file.clone()),
+                Some(appdir.clone()),
+                Path::new("/usr/bin/czlmail")
+            ),
+            None
+        );
+        assert_eq!(from(Some(file.clone()), None, &exe), None);
+        assert_eq!(from(None, Some(appdir.clone()), &exe), None);
+        assert_eq!(
+            from(Some(dir.path().join("missing")), Some(appdir.clone()), &exe),
+            None
+        );
+        assert_eq!(
+            from(Some(dir.path().to_owned()), Some(appdir.clone()), &exe),
+            None
+        );
+        assert_eq!(
+            from(Some(PathBuf::from("czlmail.AppImage")), Some(appdir), &exe),
+            None
+        );
     }
 
     #[test]
