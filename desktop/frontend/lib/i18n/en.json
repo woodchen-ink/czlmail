@@ -1216,6 +1216,7 @@
   "导入邮件模板": "Import email templates",
   "模板文件 (*.json)": "Template file (*.json)",
   "应用所在文件夹没有写入权限，已在访达中显示新版本，请手动拖入「应用程序」。": "The app's folder is not writable. The new version is shown in Finder; drag it into Applications.",
+  "当前版本是用系统安装包（deb / rpm）安装的，无法在程序内更新。已打开下载页面，请下载新的安装包安装。": "This copy was installed from a system package (deb / rpm) and cannot update itself. The download page has been opened; install the new package from there.",
   "请先把 CZL Mail 拖到「应用程序」文件夹，再开启开机自启。": "Move CZL Mail into the Applications folder before turning on launch at login.",
   "授权未完成": "Authorization not completed",
   "状态校验失败，请重试。": "State check failed. Please try again.",

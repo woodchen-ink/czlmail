@@ -1,5 +1,5 @@
 //! 更新的错误。码沿用 Go 版 `api_update.go` 给界面的区段: 2150 检查失败、2153 下载或校验失败、
-//! 2154 启动安装失败、2155 macOS 的 .app 所在目录写不进去。
+//! 2154 启动安装失败、2155 macOS 的 .app 所在目录写不进去、2156 Linux 上是系统安装包装的 (程序里换不了)。
 
 use crate::AppError;
 
@@ -51,6 +51,9 @@ pub enum UpdateError {
     /// .app 所在目录当前用户写不进去 (如非管理员装在 /Applications), 新版本已在访达中显示, 需要用户手动拖入。
     #[error("application folder is not writable")]
     AppDirNotWritable,
+    /// Linux 上不是以 AppImage 运行 (deb / rpm 装进系统目录, 替换要 root), 下载页已在浏览器里打开, 需要用户自己装。
+    #[error("installed from a system package")]
+    SystemPackage,
 }
 
 impl UpdateError {
@@ -73,6 +76,7 @@ impl UpdateError {
             | Self::NotAppBundle
             | Self::ReadOnlyLocation => 2154,
             Self::AppDirNotWritable => 2155,
+            Self::SystemPackage => 2156,
         }
     }
 
@@ -97,6 +101,9 @@ impl UpdateError {
             }
             Self::AppDirNotWritable => {
                 "the app folder is not writable; the new version was revealed in Finder, drag it into Applications"
+            }
+            Self::SystemPackage => {
+                "installed from a system package; the download page was opened, install the new package from there"
             }
         }
     }

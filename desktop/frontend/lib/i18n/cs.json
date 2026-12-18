@@ -1216,6 +1216,7 @@
   "导入邮件模板": "Importovat šablony zpráv",
   "模板文件 (*.json)": "Soubor šablon (*.json)",
   "应用所在文件夹没有写入权限，已在访达中显示新版本，请手动拖入「应用程序」。": "Do složky aplikace nelze zapisovat. Nová verze je zobrazena ve Finderu, přetáhněte ji do složky Aplikace.",
+  "当前版本是用系统安装包（deb / rpm）安装的，无法在程序内更新。已打开下载页面，请下载新的安装包安装。": "Tato verze byla nainstalována ze systémového balíčku (deb / rpm) a nemůže se sama aktualizovat. Otevřela se stránka ke stažení, nainstalujte odtud nový balíček.",
   "请先把 CZL Mail 拖到「应用程序」文件夹，再开启开机自启。": "Než zapnete spouštění po přihlášení, přesuňte CZL Mail do složky Aplikace.",
   "授权未完成": "Autorizace nebyla dokončena",
   "状态校验失败，请重试。": "Kontrola stavu selhala. Zkuste to znovu.",

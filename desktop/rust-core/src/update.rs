@@ -8,6 +8,8 @@
 
 mod download;
 mod error;
+#[cfg(target_os = "linux")]
+mod install_linux;
 #[cfg(target_os = "macos")]
 mod install_macos;
 mod package;
@@ -16,6 +18,6 @@ mod version;
 
 pub use download::download;
 pub use error::UpdateError;
-pub use package::{ANDROID_ASSET, asset_name, install};
+pub use package::{ANDROID_ASSET, asset_name, install, manual_install_only};
 pub use release::{CHECKSUM_ASSET, REPO, Release, latest};
 pub use version::newer;

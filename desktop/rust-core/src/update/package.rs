@@ -10,6 +10,9 @@
 //! - macOS: 在线更新下载 `czlmail-darwin-universal.zip` (里面是签名并钉过公证票据的 `czlmail.app`:
 //!   CI 把 Tauri 打出的 `CZL Mail.app` 改回 Wails 版的包名), 解压后原地替换正在运行的 .app;
 //!   DMG 只给首次安装的用户下载。
+//! - Linux: 发 `czlmail-linux-amd64.AppImage` / `.deb` / `.rpm` 三种。在线更新只对 AppImage 生效:
+//!   下载新的 AppImage 校验后原地替换正在运行的那个文件, 退出后重新打开 (`install_linux.rs`);
+//!   deb / rpm 装在系统目录里, 程序换不了, 改为打开下载页 (2156)。只发 x86_64。
 //! - Android: 一个 APK 内含 arm64 与 x86_64 两套内核, 系统按设备取用; 安装由宿主交给系统安装器。
 
 use std::path::Path;
@@ -41,6 +44,9 @@ pub fn asset_name() -> &'static str {
         "czlmail-darwin-universal.zip"
     } else if cfg!(target_os = "android") {
         ANDROID_ASSET
+    } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        // 在线更新只换 AppImage; deb / rpm 由用户从下载页取。
+        "czlmail-linux-amd64.AppImage"
     } else {
         ""
     }
@@ -68,9 +74,23 @@ fn install_platform(path: &Path) -> Result<(), UpdateError> {
     super::install_macos::install_app(path)
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(target_os = "linux")]
+fn install_platform(path: &Path) -> Result<(), UpdateError> {
+    super::install_linux::install_appimage(path)
+}
+
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 fn install_platform(_path: &Path) -> Result<(), UpdateError> {
     Err(UpdateError::InstallUnsupported)
+}
+
+/// 本机的安装方式程序里更新不了, 只能让用户从下载页取新的安装包: Linux 上不是以 AppImage 运行时如此。
+/// 调用方据此在下载之前就打开下载页并报 [`UpdateError::SystemPackage`], 不白下一个用不上的包。
+pub fn manual_install_only() -> bool {
+    #[cfg(target_os = "linux")]
+    return super::install_linux::running_appimage().is_none();
+    #[cfg(not(target_os = "linux"))]
+    false
 }
 
 #[cfg(test)]
@@ -83,7 +103,7 @@ mod tests {
         assert_eq!(asset_name(), "czlmail-amd64-installer.exe");
         #[cfg(target_os = "macos")]
         assert_eq!(asset_name(), "czlmail-darwin-universal.zip");
-        #[cfg(all(target_os = "linux", not(target_os = "android")))]
-        assert_eq!(asset_name(), "");
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        assert_eq!(asset_name(), "czlmail-linux-amd64.AppImage");
     }
 }

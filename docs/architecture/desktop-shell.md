@@ -8,6 +8,7 @@
 - 窗口没有独立的系统标题栏（`shell/window.rs`、`components/window-controls.tsx`）：各栏顶行挂 `titlebar` 类（空白处拖动、双击最大化，其中的按钮输入框照常点），左侧模块栏整条可拖；邮件阅读栏未选中邮件时也保留顶部拖动区。拖动靠 CSS 变量 `--wails-draggable: drag`：`boot.js` 在这类区域按下左键后真的移动了才调 `startDrag`（一按下就拖会与界面自己的双击最大化撞在一起）。
 - Windows 无边框（`decorations(false).shadow(true)`，保留系统阴影与圆角，贴边调整大小由 Tauri 处理），最小化 / 最大化 / 关闭画在右上角；关闭经 `CloseWindow` 调 `window.close()`，与系统按钮同走 `CloseRequested`；贴着窗口右缘的顶行按实际位置打 `data-caption-end` 让出按钮宽度，不靠各模块登记。
 - macOS 保留红绿灯（`TitleBarStyle::Overlay` + 隐藏标题），模块栏在 macOS 上加宽到 68px、Logo 下移给它让位；**不要改用带 NSToolbar 的标题栏样式**：工具栏会截走窗口顶部 38px 的点击，顶行按钮点不动。Linux 用系统标题栏。
+- Linux 桌面版（x86_64）随发版出 AppImage、deb、rpm 三种包（`release.yml` 的 `linux` 任务，在 ubuntu-22.04 上编，要 webkit2gtk-4.1）。没有托盘、开机自启与默认邮件程序登记（`platform/integration_other.rs`），关窗即退出；数据目录 `~/.config/czlmail`，凭据经 Secret Service（GNOME Keyring / KWallet）。在线更新只对 AppImage 生效（原地替换 `APPIMAGE` 指向的文件），deb / rpm 打开下载页（2156）。WebKitGTK 把 iframe 的导航也交给导航回调，见 `security.md`。
 - 独立窗口（`shell/window.rs` 的 `open_popout`，界面 `lib/popout.ts`、`components/popout-window.tsx`）：邮件或草稿单独开一个 `popout-*` 窗口，入口是双击列表行、阅读工具条、右键菜单与写信面板的「在新窗口中打开」，只有桌面壳有。
   - 界面方法 `OpenWindow(kind, accountId, emailId, title)` 由壳处理（同 `CloseWindow`，内核里是空操作）；窗口加载同一个页面、同一个数据目录，地址带 `?popout=message|draft&account=&id=&label=`，与主窗口共用 `app_webview()` 的设置，`capabilities/main.json` 按 `popout-*` 放行订阅事件。同一封邮件 / 草稿再打开时置前已有窗口（标签由账号与 id 拼出），空白新邮件每次新开。
   - 关闭：系统的关闭（Alt+F4、任务栏）先以 `window:close-requested` 事件交给页面，写信窗口存好草稿后自己调 `CloseWindow`（弹出窗口里直接销毁）；页面没响应时 5 秒内再关一次直接关。界面自绘的关闭按钮先派发可取消的 `czlmail:window-close`。

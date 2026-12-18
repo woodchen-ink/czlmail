@@ -1,4 +1,4 @@
-# 打 v* tag 时构建 Windows 安装包、macOS 应用(DMG) 与 Android APK, 生成 SHA256SUMS 并发布 GitHub Release。
+# 打 v* tag 时构建 Windows 安装包、macOS 应用(DMG)、Linux 包 (AppImage / deb / rpm) 与 Android APK, 生成 SHA256SUMS 并发布 GitHub Release。
 # 桌面端与 Android 的在线更新读取这里发布的 Release, 并用 SHA256SUMS 校验下载的安装包。
 #
 # 资产名是与已安装客户端的约定, 旧版 (Go) 的更新器也按它们找包, 不能改:
@@ -6,6 +6,8 @@
 #   czlmail-darwin-universal.zip  macOS 在线更新用 (钉过公证票据的 czlmail.app)
 #   czlmail-darwin-universal.dmg  macOS 首次安装
 #   czlmail-android.apk           Android
+#   czlmail-linux-amd64.AppImage  Linux 在线更新用 (原地替换正在运行的 AppImage), 也可首次使用
+#   czlmail-linux-amd64.deb / .rpm  Linux 系统安装包, 程序内不更新 (打开下载页)
 #   SHA256SUMS                    没有它或哈希不符, 客户端一律拒装
 # 见 desktop/rust-core/src/update/package.rs。
 name: release
@@ -275,6 +277,86 @@ jobs:
             desktop/build/bin/czlmail-darwin-universal.zip
           if-no-files-found: error
 
+  # Linux 桌面版 (x86_64): 同一个 Tauri 壳。在 22.04 上编: glibc 越旧, 能跑的发行版越多; Tauri 2 要的 webkit2gtk-4.1 从 22.04 起才有。
+  linux:
+    needs: checks
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: desktop/frontend/package.json
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: desktop/frontend/pnpm-lock.yaml
+
+      # Tauri 在 Linux 上的编译依赖; rpm 用来打 .rpm, patchelf 与 file 是打 AppImage 的工具要的。
+      - name: System dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev \
+            build-essential patchelf file rpm
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+
+      - name: Build frontend
+        working-directory: desktop/frontend
+        run: pnpm install --frozen-lockfile && pnpm build
+
+      # tauri.conf.json 的 version 只能是纯数字 x.y.z (也是 deb / rpm 的包版本), 完整的 tag 经 CZLMAIL_VERSION 编进程序。
+      # 三种包按发版约定改名: 架构沿用 Windows 包的写法 amd64, 文件名里不带版本号 (在线更新按固定名字找 AppImage)。
+      - name: Build
+        working-directory: desktop/src-tauri
+        env:
+          VERSION: ${{ github.event.inputs.version || github.ref_name }}
+        run: |
+          set -euo pipefail
+          PRODUCT_VERSION="${VERSION#v}"; PRODUCT_VERSION="${PRODUCT_VERSION%%-*}"; PRODUCT_VERSION="${PRODUCT_VERSION%%+*}"
+          CZLMAIL_VERSION="$VERSION" npx --yes "@tauri-apps/cli@${TAURI_CLI_VERSION}" build --ci \
+            --bundles deb,rpm,appimage \
+            --config "{\"version\":\"${PRODUCT_VERSION}\"}"
+          bundle=../target/release/bundle
+          mkdir -p ../build/bin
+          cp "$bundle"/appimage/*.AppImage ../build/bin/czlmail-linux-amd64.AppImage
+          cp "$bundle"/deb/*.deb ../build/bin/czlmail-linux-amd64.deb
+          cp "$bundle"/rpm/*.rpm ../build/bin/czlmail-linux-amd64.rpm
+          chmod +x ../build/bin/czlmail-linux-amd64.AppImage
+
+      # 包里要有主程序、桌面入口与图标; 主程序名是与在线更新、单实例、日志路径的约定。
+      - name: Check packages
+        working-directory: desktop/build/bin
+        run: |
+          set -euo pipefail
+          dpkg-deb --info czlmail-linux-amd64.deb
+          dpkg-deb --contents czlmail-linux-amd64.deb | tee deb.txt
+          grep -q 'usr/bin/czlmail$' deb.txt
+          grep -q '\.desktop$' deb.txt
+          rpm -qpl czlmail-linux-amd64.rpm | tee rpm.txt
+          grep -q '^/usr/bin/czlmail$' rpm.txt
+          rm -f deb.txt rpm.txt
+          # AppImage 能解开且里面的主程序认得出版本参数之外的动态库 (缺库时 ldd 报 not found)。
+          ./czlmail-linux-amd64.AppImage --appimage-extract >/dev/null
+          test -x squashfs-root/usr/bin/czlmail
+          ! (LD_LIBRARY_PATH="$PWD/squashfs-root/usr/lib:$PWD/squashfs-root/usr/lib/x86_64-linux-gnu" ldd squashfs-root/usr/bin/czlmail | grep 'not found')
+          rm -rf squashfs-root
+          ls -la
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-linux
+          path: |
+            desktop/build/bin/czlmail-linux-amd64.AppImage
+            desktop/build/bin/czlmail-linux-amd64.deb
+            desktop/build/bin/czlmail-linux-amd64.rpm
+          if-no-files-found: error
+
   android:
     needs: windows
     runs-on: ubuntu-latest
@@ -350,7 +432,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: [windows, macos, android]
+    needs: [windows, macos, linux, android]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
@@ -387,7 +469,8 @@ jobs:
         working-directory: dist
         run: |
           set -euo pipefail
-          for f in czlmail-amd64-installer.exe czlmail-darwin-universal.zip czlmail-darwin-universal.dmg czlmail-android.apk; do
+          for f in czlmail-amd64-installer.exe czlmail-darwin-universal.zip czlmail-darwin-universal.dmg czlmail-android.apk \
+              czlmail-linux-amd64.AppImage czlmail-linux-amd64.deb czlmail-linux-amd64.rpm; do
             test -s "$f" || { echo "::error::缺少发版资产 $f"; exit 1; }
           done
           sha256sum czlmail-* > SHA256SUMS && cat SHA256SUMS
