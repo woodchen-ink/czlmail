@@ -224,7 +224,8 @@ fn is_release_version(version: &str) -> bool {
 }
 
 /// 下载并校验最新安装包, 安装后退出应用并自动重新打开 CZL Mail。
-/// Windows 静默运行安装程序; macOS 解压 .app 的 zip 包原地替换;
+/// Windows 静默运行安装程序; macOS 解压 .app 的 zip 包原地替换; Linux 原地替换正在运行的 AppImage
+/// (用 deb / rpm 装的改为打开下载页, 报 2156);
 /// Android 把 APK 交给系统安装器 (用户确认后系统结束并替换本程序), 本进程不主动退出。
 async fn install_update(app: &Arc<App>) -> AppResult<Value> {
     let Ok(_guard) = app.update.installing.try_lock() else {
@@ -234,6 +235,11 @@ async fn install_update(app: &Arc<App>) -> AppResult<Value> {
     let Some(release) = info.release.filter(|_| info.available) else {
         return Err(AppError::new(2152, "no newer version available"));
     };
+    if update::manual_install_only() {
+        // Linux 上用 deb / rpm 装的: 程序换不了系统目录里的文件, 打开下载页让用户取新的安装包。
+        app.open_url(&release.url);
+        return Err(UpdateError::SystemPackage.into());
+    }
     let progress = Arc::clone(app);
     let path = update::download(&release, move |done, total| {
         progress.emit(
