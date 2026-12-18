@@ -50,6 +50,10 @@ pub(crate) fn is_app_url(url: &Url) -> bool {
     url.scheme() == home.scheme() && url.host_str() == home.host_str() && url.port() == home.port()
 }
 
+fn is_allowed_navigation(url: &Url) -> bool {
+    is_app_url(url) || (cfg!(target_os = "linux") && url.as_str() == "about:srcdoc")
+}
+
 /// 关闭窗口时只隐藏, 常驻托盘 (macOS 为菜单栏与 Dock) 继续收信。
 /// 只有托盘可用的平台才能这样做, 否则窗口隐藏后用户再也找不回来; Linux 暂无托盘。
 pub(crate) const HIDE_ON_CLOSE: bool = cfg!(any(windows, target_os = "macos"));
@@ -105,7 +109,7 @@ fn app_webview(builder: Builder<'_>) -> Builder<'_> {
         // (邮件拖到文件夹、排序) 全部失灵。系统拖入的文件改由 boot.js 在页面里接住 (见 drop.rs)。
         .disable_drag_drop_handler()
         .on_navigation(|url| {
-            let allowed = is_app_url(url);
+            let allowed = is_allowed_navigation(url);
             if !allowed {
                 tracing::warn!(url = %url, "blocked main frame navigation");
             }
@@ -566,6 +570,17 @@ mod tests {
         assert!(!is_app_url(&Url::parse("https://example.com/").unwrap()));
         assert!(!is_app_url(&Url::parse("http://evil.localhost/").unwrap()));
         assert!(!is_app_url(&Url::parse("file:///C:/mail.eml").unwrap()));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_allows_only_the_exact_srcdoc_url_for_about_navigation() {
+        let srcdoc = Url::parse("about:srcdoc").unwrap();
+        assert!(!is_app_url(&srcdoc));
+        assert!(is_allowed_navigation(&srcdoc));
+        for url in ["about:blank", "about:srcdoc?x=1", "https://example.com/"] {
+            assert!(!is_allowed_navigation(&Url::parse(url).unwrap()));
+        }
     }
 
     fn request(kind: PopoutKind, account: &str, id: &str) -> PopoutRequest {
