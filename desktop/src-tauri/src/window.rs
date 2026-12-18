@@ -50,6 +50,16 @@ pub(crate) fn is_app_url(url: &Url) -> bool {
     url.scheme() == home.scheme() && url.host_str() == home.host_str() && url.port() == home.port()
 }
 
+/// 导航回调放行的地址: 应用自己的源, 加上 `about:srcdoc`。
+///
+/// WebKitGTK (Linux) 把 iframe 的导航也交给这个回调 (WebView2 与 WKWebView 只交主页面的),
+/// 邮件正文与打印用的 srcdoc iframe 载入时地址是 `about:srcdoc`, 不放行就整片空白。
+/// 只认这一个确切的地址: 顶层页面去不了 `about:srcdoc`, 所以不用按系统区分;
+/// iframe 往别处的导航 (正文里漏网的跳转) 在 Linux 上照样拦下。
+fn is_allowed_navigation(url: &Url) -> bool {
+    is_app_url(url) || url.as_str() == "about:srcdoc"
+}
+
 /// 关闭窗口时只隐藏, 常驻托盘 (macOS 为菜单栏与 Dock) 继续收信。
 /// 只有托盘可用的平台才能这样做, 否则窗口隐藏后用户再也找不回来; Linux 暂无托盘。
 pub(crate) const HIDE_ON_CLOSE: bool = cfg!(any(windows, target_os = "macos"));
@@ -105,9 +115,9 @@ fn app_webview(builder: Builder<'_>) -> Builder<'_> {
         // (邮件拖到文件夹、排序) 全部失灵。系统拖入的文件改由 boot.js 在页面里接住 (见 drop.rs)。
         .disable_drag_drop_handler()
         .on_navigation(|url| {
-            let allowed = is_app_url(url);
+            let allowed = is_allowed_navigation(url);
             if !allowed {
-                tracing::warn!(url = %url, "blocked main frame navigation");
+                tracing::warn!(url = %url, "blocked navigation");
             }
             allowed
         })
@@ -566,6 +576,17 @@ mod tests {
         assert!(!is_app_url(&Url::parse("https://example.com/").unwrap()));
         assert!(!is_app_url(&Url::parse("http://evil.localhost/").unwrap()));
         assert!(!is_app_url(&Url::parse("file:///C:/mail.eml").unwrap()));
+    }
+
+    #[test]
+    fn navigation_allows_only_the_exact_srcdoc_url_besides_the_app() {
+        let srcdoc = Url::parse("about:srcdoc").unwrap();
+        assert!(!is_app_url(&srcdoc));
+        assert!(is_allowed_navigation(&srcdoc));
+        assert!(is_allowed_navigation(&home_url()));
+        for url in ["about:blank", "about:srcdoc?x=1", "https://example.com/"] {
+            assert!(!is_allowed_navigation(&Url::parse(url).unwrap()));
+        }
     }
 
     fn request(kind: PopoutKind, account: &str, id: &str) -> PopoutRequest {
