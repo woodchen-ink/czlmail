@@ -9,7 +9,7 @@ import { toast } from "sonner";
 
 import { calendarColor } from "@/components/calendar/calendar-utils";
 import { bookLabel } from "@/components/contacts/contact-editor";
-import { AccountPicker, Card, SectionTitle, useAccounts } from "@/components/settings/ui";
+import { AccountPicker, Card, Row, SectionTitle, useAccounts } from "@/components/settings/ui";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -23,14 +23,54 @@ import {
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
-import { api, errorMessage, type AddressBook, type Calendar } from "@/lib/api";
+import { api, errorMessage, Events, onEvent, type AddressBook, type Calendar, type SystemSyncStatus } from "@/lib/api";
+import { nativePlatform } from "@/lib/native-bridge";
 
 type Edit = { kind: "calendar" | "book"; id: string; name: string; color: string };
+
+/**
+ * 同步到系统日历 / 系统通讯录的开关。只有 Android 支持 (应用可以在系统里登记自己的账号), 别的平台不显示;
+ * 打开时后端先向用户要系统权限, 没给就报错、开关不动。
+ */
+function useSystemSync(active: boolean, kind: "calendars" | "contacts") {
+  const [status, setStatus] = useState<SystemSyncStatus | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!active || nativePlatform() !== "android") return;
+    const load = () =>
+      api
+        .getSystemSync()
+        .then(setStatus)
+        .catch(() => setStatus(null));
+    load();
+    // 系统权限被收回时内核会自己把开关关掉。
+    return onEvent(Events.systemSyncChanged, load);
+  }, [active]);
+
+  const toggle = useCallback(
+    async (on: boolean) => {
+      setBusy(true);
+      try {
+        setStatus(await api.setSystemSync(kind, on));
+      } catch (err) {
+        toast.error(errorMessage(err));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [kind],
+  );
+
+  return { shown: !!status?.supported, on: !!status?.[kind], busy, toggle };
+}
 
 /** 日历与通讯录的管理(新建、重命名、改色、删除)。 */
 export function CalendarsSection({ active }: { active: boolean }) {
   useI18n();
+  const systemSync = useSystemSync(active, "calendars");
   const { accounts, accountId, setAccountId } = useAccounts(active, "calendars");
   const [calendars, setCalendars] = useState<Calendar[] | null>(null);
   const [edit, setEdit] = useState<Edit | null>(null);
@@ -52,7 +92,7 @@ export function CalendarsSection({ active }: { active: boolean }) {
 
   return (
     <>
-      <div className="flex items-end justify-between gap-4">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between sm:gap-4">
         <SectionTitle title={t("日历")} desc={t("日历保存在服务器上，与 Bulwark、手机上的 CalDAV 客户端同步。在日历侧栏里右键日历也能管理。")} />
         <div className="flex shrink-0 items-center gap-2">
           <AccountPicker accounts={accounts} value={accountId} onChange={setAccountId} />
@@ -96,6 +136,13 @@ export function CalendarsSection({ active }: { active: boolean }) {
           })
         )}
       </Card>
+      {systemSync.shown && (
+        <Card>
+          <Row title={t("同步到系统日历")} desc={t("把全部账号的日程写进系统日历，日历小组件和别的应用也能看到。系统日历里只能查看，修改请在 CZL Mail 里进行；提醒仍由 CZL Mail 发出。")}>
+            <Switch checked={systemSync.on} disabled={systemSync.busy} onCheckedChange={systemSync.toggle} />
+          </Row>
+        </Card>
+      )}
 
       <NameDialog
         edit={edit}
@@ -123,6 +170,7 @@ export function CalendarsSection({ active }: { active: boolean }) {
 
 export function AddressBooksSection({ active }: { active: boolean }) {
   useI18n();
+  const systemSync = useSystemSync(active, "contacts");
   const { accounts, accountId, setAccountId } = useAccounts(active, "contacts");
   const [books, setBooks] = useState<AddressBook[] | null>(null);
   const [edit, setEdit] = useState<Edit | null>(null);
@@ -144,7 +192,7 @@ export function AddressBooksSection({ active }: { active: boolean }) {
 
   return (
     <>
-      <div className="flex items-end justify-between gap-4">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between sm:gap-4">
         <SectionTitle title={t("通讯录")} desc={t("「信任的发件人」由程序自动维护，用于放行远程图片，不能在这里删除。")} />
         <div className="flex shrink-0 items-center gap-2">
           <AccountPicker accounts={accounts} value={accountId} onChange={setAccountId} />
@@ -187,6 +235,13 @@ export function AddressBooksSection({ active }: { active: boolean }) {
           })
         )}
       </Card>
+      {systemSync.shown && (
+        <Card>
+          <Row title={t("同步到系统通讯录")} desc={t("把全部账号的联系人写进系统通讯录，可用于来电显示和别的应用。系统通讯录里只能查看，修改请在 CZL Mail 里进行。")}>
+            <Switch checked={systemSync.on} disabled={systemSync.busy} onCheckedChange={systemSync.toggle} />
+          </Row>
+        </Card>
+      )}
 
       <NameDialog
         edit={edit}

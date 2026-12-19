@@ -30,11 +30,12 @@ import net.czl.mail.MainActivity;
 
 /**
  * 处理内核发来的宿主请求 (desktop/rust-mobile 的 bridge.rs, 各请求的发出处见 host.rs、secrets.rs)。
- * 请求类型与 iOS 壳的 HostHandler.swift 一一对应, 另有 Android 专属的 saveDir / secret* / installPackage。
+ * 请求类型与 iOS 壳的 HostHandler.swift 一一对应, 另有 Android 专属的 saveDir / secret* / installPackage /
+ * systemSyncPermission / syncSystemCalendars / syncSystemContacts (同步到系统日历与通讯录, 见 SystemSync)。
  * 每个请求都必须答复一次, 否则内核侧的调用会一直等。
  *
  * 凭据、保存目录与日程提醒在回调线程上直接答复 (内核启动恢复会话时就要读凭据, 不能等主线程);
- * 需要界面的请求切到主线程。
+ * 写系统日历 / 通讯录交给 SystemSync 自己的后台线程; 需要界面的请求切到主线程。
  */
 public final class HostHandler {
     private static final String TAG = "CzlHost";
@@ -73,6 +74,12 @@ public final class HostHandler {
             case "scheduleReminders":
                 scheduleReminders(ctx, id, obj);
                 return;
+            case "syncSystemCalendars":
+                SystemSync.sync(ctx, id, SystemSync.KIND_CALENDARS, obj);
+                return;
+            case "syncSystemContacts":
+                SystemSync.sync(ctx, id, SystemSync.KIND_CONTACTS, obj);
+                return;
             default:
                 JSONObject o = obj;
                 main.post(() -> handleOnMain(ctx, id, kind, o));
@@ -106,6 +113,9 @@ public final class HostHandler {
                 break;
             case "installPackage":
                 installPackage(ctx, id, obj);
+                break;
+            case "systemSyncPermission":
+                SystemSync.requestPermission(ctx, activity.get(), id, obj.optString("kind"));
                 break;
             default:
                 Core.reply(id, null, "2266 unsupported host request: " + kind);

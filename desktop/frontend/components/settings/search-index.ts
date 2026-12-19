@@ -23,13 +23,15 @@ export type SettingsEntry = {
   anchor?: string;
   /** 只在桌面端出现的设置。 */
   desktop?: boolean;
+  /** 只在 Android 出现的设置。 */
+  android?: boolean;
 };
 
 const e = (section: Section, title: string, ...desc: string[]): SettingsEntry => ({ section, title, desc });
 
 /**
  * 生成不出来的部分, 与生成的条目同分区同标题时并进去 (说明合并, anchor / desktop 以这里为准), 否则是另外一项:
- * 不是 <Row> 的设置 (表单字段、按钮、卡片标题), 仅桌面端的行, 以及想让人搜到的选项名。
+ * 不是 <Row> 的设置 (表单字段、按钮、卡片标题), 仅桌面端或仅 Android 的行, 以及想让人搜到的选项名。
  */
 const EXTRA: readonly SettingsEntry[] = [
   { ...e("account", "删除本机数据"), desktop: true },
@@ -51,6 +53,8 @@ const EXTRA: readonly SettingsEntry[] = [
   e("vacation", "回复内容"),
   { ...e("privacy", "内容与发件人"), anchor: "隐私与安全" },
   e("about", "检查更新"),
+  { ...e("calendars", "同步到系统日历"), android: true },
+  { ...e("addressbooks", "同步到系统通讯录"), android: true },
 ];
 
 function merged(): readonly SettingsEntry[] {
@@ -64,6 +68,7 @@ function merged(): readonly SettingsEntry[] {
     same.desc = [...new Set([...(same.desc ?? []), ...(extra.desc ?? [])])];
     if (extra.anchor) same.anchor = extra.anchor;
     if (extra.desktop) same.desktop = true;
+    if (extra.android) same.android = true;
   }
   // 另外加的项排回自己的分区里, 结果同分时按设置页里的先后列出。
   const sections = [...new Set(list.map((item) => item.section))];
@@ -100,11 +105,11 @@ export type SettingsHit = {
 
 type Prepared = SettingsHit & { titles: string; texts: string; ownTitle: string; ownDescs: string[] };
 
-function prepare(locale: Locale, native: boolean): Prepared[] {
+function prepare(locale: Locale, native: boolean, android: boolean): Prepared[] {
   const languages = [...new Set<Locale>([locale, "en", "zh-CN"])];
   // 说明里的 {0} 占位与引号不参与匹配。
   const clean = (s: string) => s.replace(/\{\d+\}/g, " ");
-  const fixed = SETTINGS_INDEX.filter((item) => !(native && item.desktop)).map((item, i): Prepared => {
+  const fixed = SETTINGS_INDEX.filter((item) => !(native && item.desktop) && !(item.android && !android)).map((item, i): Prepared => {
     const title = inLocale(locale, item.title, item.context);
     const titles = languages.map((l) => inLocale(l, item.title, item.context));
     const descs = languages.flatMap((l) => (item.desc ?? []).map((d) => clean(translate(l, d))));
@@ -133,12 +138,12 @@ function prepare(locale: Locale, native: boolean): Prepared[] {
  * 按空格分词, 每个词都要出现在标题或说明里 (任一语言, 不分大小写与变音符号)。
  * 当前语言标题以查询开头的排最前, 其次是标题里含有, 再其次是别的语言的标题, 最后是只有说明匹配的。
  */
-export function searchSettings(query: string, visible: ReadonlySet<Section>, native: boolean): SettingsHit[] {
+export function searchSettings(query: string, visible: ReadonlySet<Section>, native: boolean, android = false): SettingsHit[] {
   const words = foldText(query).split(/\s+/).filter(Boolean);
   if (words.length === 0) return [];
   const whole = words.join(" ");
   const scored: { hit: SettingsHit; rank: number; order: number }[] = [];
-  prepare(getLocale(), native).forEach((p, order) => {
+  prepare(getLocale(), native, android).forEach((p, order) => {
     if (!visible.has(p.section) || !words.every((w) => p.texts.includes(w))) return;
     const rank = p.ownTitle.startsWith(whole)
       ? 0

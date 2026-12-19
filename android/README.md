@@ -39,10 +39,12 @@ native/app/src/main/java/net/czl/mail/
   core/SyncService      后台同步前台服务; core/BootReceiver 开机与更新后拉起
   core/Notifications    通知渠道与通知
   core/Reminders        日程提醒的系统闹钟 (整表替换、重启后恢复); core/ReminderReceiver 到点弹通知
+  core/SystemSync       同步到系统日历 / 通讯录: 权限、系统账号、后台线程; core/SystemCalendars、SystemContacts 写入与对账
+  core/SystemAccountService  登记本程序的系统账号类型; core/SystemSyncService 声明账号下有日历 / 联系人数据且只读
 ```
 
 内核侧的安卓专属代码在 `desktop/rust-mobile`：`jni_glue.rs`（JNI 入口与回调）、`secrets.rs`（凭据经宿主请求交给 `SecretStore`）、`host.rs`（文件选择、保存目录、通知、OAuth 回跳）、`bridge.rs`（宿主请求的通道）；与 iOS 共用 `kernel.rs`、`host.rs`。
-日程提醒登记（`scheduleReminders`）与安装更新（`installPackage`）的载荷由内核自己组织（`desktop/rust-core/src/app/mobile.rs`），经同一个通道发出。
+日程提醒登记（`scheduleReminders`）、安装更新（`installPackage`）与同步到系统日历 / 通讯录（`systemSyncPermission`、`syncSystemCalendars`、`syncSystemContacts`）的载荷由内核自己组织（`desktop/rust-core/src/app/mobile.rs`、`system_sync.rs`），经同一个通道发出。
 
 ## 平台差异与约束
 
@@ -64,6 +66,10 @@ native/app/src/main/java/net/czl/mail/
   重启与程序更新会清掉闹钟，`BootReceiver` 按存下的列表重新登记。准点靠 `USE_EXACT_ALARM`（13+，安装即有；Google Play 只允许日历 / 闹钟类程序声明）与
   `SCHEDULE_EXACT_ALARM`（12），拿不到时退回非精确闹钟。内核在会话连上、日历同步、保存设置、退出登录、回到前台（`MainActivity.onResume` → `CzlResume`）时重新登记，
   登记成功后它自己的 30 秒轮询不再弹。用户在系统设置里「强行停止」后闹钟全部失效，下次打开才恢复
+- **系统日历 / 通讯录**：设置里两个开关（默认关），打开时才请求日历或通讯录权限。数据挂在本程序自己的系统账号下（账号类型 `net.czl.mail`，
+  `SystemAccountService` 登记，不存凭据），日历是只读日历，联系人标为只读；两个开关都关掉时删掉账号，系统随之清掉它名下的数据，卸载时同样。
+  内核每次交来应有的全部行，`SystemCalendars` / `SystemContacts` 按哈希对账（事件的 `SYNC_DATA1`、联系人的 `SYNC1`），规则与换算见
+  `docs/architecture/sync.md`。系统日历不接受的事件（它读不懂的重复规则）跳过不写。日志只记异常类型，不记日程与联系人内容
 - **OAuth**：授权页开在系统浏览器，回调仍走内核的回环端口；回环页 302 到 `czlmail://signin`（`MobileBrowser::return_url`）让浏览器把程序带回前台——后台进程自己无法启动界面
 - **返回键**：先交给界面 `window.__czlBack()`（`lib/native-back.ts`：关弹窗、详情回列表、收侧栏，登记方是 `useEdgeSwipe` 的返回手势与侧栏抽屉），界面不处理时 `moveTaskToBack` 退到后台，不结束进程
 - **文件**：选择文件复制进缓存目录再交给内核（内核读不了 content://）；不支持选择文件夹（导入/导出笔记库、上传文件夹在内核里失败）。

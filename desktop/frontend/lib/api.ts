@@ -26,6 +26,7 @@ export type SessionStatus = main.SessionStatus;
 export type SignInInfo = main.SignInInfo;
 export type SignInSyncStatus = main.SignInSyncStatus;
 export type AppSettings = main.AppSettings;
+export type SystemSyncStatus = main.SystemSyncStatus;
 export type ComposeRequest = main.ComposeRequest;
 export type SigningCertificate = smime.Certificate;
 export type SignatureCheck = smime.Verification;
@@ -104,6 +105,8 @@ export const Events = {
   unread: "mail:unread",
   pimChanged: "pim:changed",
   settingsChanged: "settings:changed",
+  /** 内核自己关掉了「同步到系统日历 / 通讯录」的开关 (系统权限被收回)。 */
+  systemSyncChanged: "systemsync:changed",
   accountsChanged: "session:accounts-changed",
   openEvent: "calendar:open",
   updateAvailable: "update:available",
@@ -309,6 +312,9 @@ export const api = {
   setMCP: guard(App.SetMCP),
   resetMCPToken: guard(App.ResetMCPToken),
 
+  getSystemSync: guard(App.GetSystemSync),
+  setSystemSync: guard(App.SetSystemSync),
+
   checkForUpdate: guard(App.CheckForUpdate),
   setUILocale: guard(App.SetUILocale),
   installUpdate: guard(App.InstallUpdate),
@@ -390,7 +396,7 @@ export function onEvent(name: string, handler: (...data: any[]) => void): () => 
 
 /**
  * 后端报错是「错误码 + 英文」, 这里按错误码换成界面语言的说明并带上码; 没登记的码原样显示。
- * 码与后端的对应 (rust-core/src): 21xx 更新 (update/), 217x 系统集成 (platform/), 22xx 笔记 (notes/), 23xx AI (app/ai*.rs)。
+ * 码与后端的对应 (rust-core/src): 21xx 更新 (update/), 217x 系统集成 (platform/), 2274 / 2276 同步到系统日历与通讯录 (app/system_sync.rs), 22xx 笔记 (notes/), 23xx AI (app/ai*.rs)。
  * 笔记与 AI 曾共用 2202, 没填 API Key 时显示成了笔记冲突, 所以区段要分开。
  */
 const ERROR_MESSAGES: Record<string, () => string> = {
@@ -493,6 +499,8 @@ const ERROR_MESSAGES: Record<string, () => string> = {
   "2226": () => t("这封邮件没有请求已读回执。"),
   "2227": () => t("这个链接的协议不受支持，已拒绝打开。"),
   "2241": () => t("没能用系统程序打开这个文件，请确认本机装有能打开这类文件的程序。"),
+  "2274": () => t("没有日历权限，请在系统设置里允许 CZL Mail 访问日历后再开启。"),
+  "2276": () => t("没有通讯录权限，请在系统设置里允许 CZL Mail 访问通讯录后再开启。"),
   "2280": () => t("这个账号所在的服务器不支持这项功能。"),
   "2400": () => t("这个发件地址还没有选择签名证书，请在设置 → 发件身份与签名中选择。"),
   "2401": () => t("签名证书尚未生效。"),
