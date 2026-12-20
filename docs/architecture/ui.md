@@ -57,7 +57,7 @@
 - 待办模块（`components/todo/`，桌面导航在日历上面，Ctrl+7）：任务存在日历里（Task），左侧清单栏即日历（全部 / 旗标邮件 / 各账号的清单，新建改名删除与日历模块同一个对象，对话框共用 `calendar/calendar-dialog.tsx`）。右侧可切 列表（已过期 / 今天 / 之后 / 没有日期，已完成折叠）与 看板（按 JSCalendar `progress` 分 待处理 / 进行中 / 已完成三列，拖动经 `SetTaskProgress` 写回服务器；failed 归待处理、cancelled 归已完成），选择存 localStorage `czlmail.todo.layout`；编辑栏的「状态」随 `TaskInput.progress` 保存（空时按 completed 推），否则保存一次「进行中」就变回待处理；改清单经 `calendarIds` 整体替换。开了待办旗标时另列旗标邮件（`ListTodoEmails` 读本地缓存、排除回收站与垃圾邮件，`RefreshTodoEmails` 让各账号服务端按 `$flagged` 补查后再读），勾选即 `SetTaskFlag` completed，点开跳邮件模块。
 - 手机底部栏固定 4 个（`BOTTOM_PRIMARY`：邮件、待办、日历、笔记，没开笔记由通讯录补），其余模块与设置收进「更多」下拉，有新版本时红点挂在「更多」上。
 - 月视图按周分行，`layoutWeek` 给全天与跨天日程分配行，画成连续横条；周/日视图顶部全天区复用。
-- 日程与任务编辑都是右侧面板；参加者没改动时 `attendees` 传 null，否则会清掉参加者的回复状态。
+- 日程与任务编辑都是右侧面板；日程里改开始日期 / 时刻时结束跟着移动、时长不变（按日历天数与钟点移，不按毫秒）；参加者没改动时 `attendees` 传 null，否则会清掉参加者的回复状态。
 - 通讯录编辑表单在详情栏（`contacts/contact-editor.tsx`），照片前端缩到 256px JPEG data URI。保存联系人以本机缓存的原卡片为底（`rust-core/src/app/contacts_patch.rs`）：编辑器没改的属性不发；改过的列表条目按原 key 写回，只改用户动过的字段，pref / kind / mediaType / countryCode 等编辑器不管的属性保留。单值属性（姓名、组织、职务等）改过时仍按编辑器写法整体重写。
 - 联系人列表头像即选择按钮（Shift 连选）；详情分「资料」（含近期日程）与「往来邮件」两个标签：`EmailsWith` 按联系人全部邮箱 + 方向分页，与 `ListUnified` 一样每页先让各账号服务端补齐 [offset, offset+limit)，界面必须从第一页依次翻；总数取各账号服务端合计，有账号失败时退回本地数。
 - 系统拖入文件：`lib/file-drop.ts` 统一分发（运行时只允许一个 OnFileDrop 回调），文件模块在前台时上传，否则 .ics 导入。

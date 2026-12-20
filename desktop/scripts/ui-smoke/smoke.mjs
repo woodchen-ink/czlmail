@@ -576,6 +576,23 @@ step("calendar", async () => {
   check(/Team sync/.test(await bodyText()) && /Offsite day/.test(await bodyText()), "events missing");
   await click("新建日程", { exact: false });
   await page.locator('input[placeholder="标题"]').fill("Smoke created event");
+  // 改开始日期与时刻, 结束跟着移动、时长不变。
+  const dates = page.locator('input[data-date-field][placeholder="年-月-日"]:visible');
+  const times = page.locator('input[data-date-field][placeholder="00:00"]:visible');
+  const shownDay = await dates.nth(0).inputValue();
+  await dates.nth(0).fill("2031-04-07");
+  await page.keyboard.press("Tab");
+  check((await dates.nth(1).inputValue()) === "2031-04-07", `end date ${await dates.nth(1).inputValue()} did not follow the start`);
+  await times.nth(0).fill("10:00");
+  await page.keyboard.press("Tab");
+  await times.nth(1).fill("11:30");
+  await page.keyboard.press("Tab");
+  await times.nth(0).fill("23:00");
+  await page.keyboard.press("Tab");
+  check((await dates.nth(1).inputValue()) === "2031-04-08" && (await times.nth(1).inputValue()) === "00:30", `end ${await dates.nth(1).inputValue()} ${await times.nth(1).inputValue()} after moving the start to 23:00`);
+  // 回到月视图里看得见的那天, 后面要核对新日程出现在界面上。
+  await dates.nth(0).fill(shownDay);
+  await page.keyboard.press("Tab");
   await page.locator("button", { hasText: "不重复" }).click();
   await click("每天", { sel: "[role=menuitem],[role=option],[role=menuitemradio]" });
   await click("保存");

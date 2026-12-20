@@ -60,6 +60,7 @@ import {
 import {
   getWeekdays,
   addDays,
+  startOfDay,
   parseLocalDateTime,
   toDateInput,
   toLocalDateTime,
@@ -237,6 +238,25 @@ export function EventPanel({
 
   function update<K extends keyof Form>(key: K, value: Form[K]) {
     setForm((f) => (f ? { ...f, [key]: value } : f));
+  }
+
+  /** 改开始日期 / 时刻时结束跟着移动, 时长不变 (各家日历都这样); 原来结束早于开始或有一头没填时只改开始。 */
+  function updateStart(key: "startDate" | "startTime", value: string) {
+    setForm((f) => {
+      if (!f) return f;
+      const next = { ...f, [key]: value };
+      const at = (date: string, time: string) => parseLocalDateTime(f.allDay ? date : `${date}T${time}`);
+      const oldStart = at(f.startDate, f.startTime);
+      const oldEnd = at(f.endDate, f.endTime);
+      const newStart = at(next.startDate, next.startTime);
+      if ([oldStart, oldEnd, newStart].some((d) => Number.isNaN(d.getTime())) || oldEnd < oldStart) return next;
+      // 按日历上的天数与当天的分钟数移动, 不按毫秒: 跨夏令时切换的那天也保持同样的钟点。
+      const days = Math.round((startOfDay(newStart).getTime() - startOfDay(oldStart).getTime()) / 86400000);
+      const minutes = newStart.getHours() * 60 + newStart.getMinutes() - (oldStart.getHours() * 60 + oldStart.getMinutes());
+      const end = addDays(oldEnd, days);
+      end.setMinutes(end.getMinutes() + minutes);
+      return { ...next, endDate: toDateInput(end), endTime: f.allDay ? f.endTime : toTimeInput(end) };
+    });
   }
 
   async function save(scope: Scope) {
@@ -544,13 +564,13 @@ export function EventPanel({
                   <span className="text-muted-foreground text-sm">{t("开始")}</span>
                   <DateInput
                     value={form.startDate}
-                    onChange={(v) => update("startDate", v)}
+                    onChange={(v) => updateStart("startDate", v)}
                   />
                   {!form.allDay ? (
                     <TimeInput
                       className="w-28"
                       value={form.startTime}
-                      onChange={(v) => update("startTime", v)}
+                      onChange={(v) => updateStart("startTime", v)}
                     />
                   ) : (
                     <span />
