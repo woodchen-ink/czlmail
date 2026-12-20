@@ -77,7 +77,7 @@ import {
 } from "@/lib/api";
 import { fileIcon } from "@/lib/file-icon";
 import { dateTime, fileSize } from "@/lib/format";
-import { DateInput, TimeInput } from "@/components/date-input";
+import { blockOnInvalidField, DateInput, keepDialogOnEscape, TimeInput } from "@/components/date-input";
 import { isSendShortcut, sendAriaKeys, sendShortcutText, useShortcuts } from "@/lib/shortcuts";
 import { editorHtmlToEmail, htmlToText, isHtmlEmpty, sanitizeInline, textToEditorHtml } from "@/lib/html";
 import { allowDraftLeave, hasDraftContent } from "@/lib/draft-transition";
@@ -1155,7 +1155,7 @@ export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourc
       </footer>
 
       <Dialog open={scheduleOpen} onOpenChange={setScheduleOpen}>
-        <DialogContent className="sm:max-w-sm">
+        <DialogContent className="sm:max-w-sm" onEscapeKeyDown={keepDialogOnEscape}>
           <DialogHeader>
             <DialogTitle>{t("定时发送")}</DialogTitle>
           </DialogHeader>
@@ -1169,6 +1169,7 @@ export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourc
             <Button
               disabled={!scheduleAt}
               onClick={() => {
+                if (blockOnInvalidField()) return;
                 setScheduleOpen(false);
                 schedule(new Date(scheduleAt));
               }}

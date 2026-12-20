@@ -68,7 +68,7 @@ import {
 import { main } from "@/wailsjs/go/models";
 import { MEETING_LINK, openMeetingLink } from "@/lib/external";
 import type { EventPrefill } from "@/lib/app-bus";
-import { DateInput, TimeInput } from "@/components/date-input";
+import { blockOnInvalidField, DateInput, TimeInput } from "@/components/date-input";
 
 /** 打开面板的目标：已有事件（可能是重复事件的某一次），或新建时的初始时间。 */
 export type EventTarget =
@@ -240,7 +240,7 @@ export function EventPanel({
   }
 
   async function save(scope: Scope) {
-    if (!form) return;
+    if (!form || blockOnInvalidField()) return;
     const [accountId, calendarId] = form.calendar.split("/");
     const start = form.allDay
       ? parseLocalDateTime(form.startDate)

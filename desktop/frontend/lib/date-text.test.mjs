@@ -42,6 +42,9 @@ test("typed dates are read in the language's order", () => {
   assert.equal(cs("2. 9. 1970"), "1970-09-02");
   assert.equal(cs("02.09.70"), "1970-09-02");
   assert.equal(cs("2.9.30"), "2030-09-02");
+  // A birthday is never in the future.
+  assert.equal(cs("2.9.30", { allowNoYear: true }), "1930-09-02");
+  assert.equal(cs("2.9.26", { allowNoYear: true }), "2026-09-02");
   assert.equal(cs("2.9."), "2026-09-02");
   assert.equal(cs("2.9.", { allowNoYear: true }), "--09-02");
   assert.equal(cs("1970-09-02"), "1970-09-02");

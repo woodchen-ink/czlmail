@@ -45,6 +45,13 @@
 - 加语言 = `<id>.json` + `LOCALE_TABLE` 一行 + `i18n/embedded.rs` 一行（iOS 另在 `czlmail-mobile` 的 Info.plist 声明；现有 zh-CN / en / cs / ru）。`pnpm test:i18n` 查词典与登记，`cargo test -p czlmail-core backend_texts_translated` 查后端原文是否都有译文。
 - 同一个中文词按位置要不同译法时（`已发送` 作文件夹名与作状态）用 `tContext("folder", "已发送")`，词典键 `已发送|folder`，缺省退回 `t()`；上下文是小写 ASCII 单词，`test:i18n` 查键都有对应调用。
 
+## 日期与时间的写法
+
+- 数字日期每种语言只有一种写法，规则在 `lib/date-text.ts`（纯函数，语言由调用方传入，`pnpm test:date-text`）：中文 `1970-09-02` / `09-02`，英文 `09/02/1970`，捷克语 `02.09.1970` / `02.09.`，俄语 `02.09.1970`；日与月固定两位（列表按列对齐），时刻一律 24 小时制。界面里用 `lib/format.ts` 的 `listDate` / `numericDate` / `dateTime` / `contactDate`（联系人日期可以没有年份 `--09-02`）与 `lib/date.ts` 的 `shortDate`，不直接调 `toLocaleString`，也不手拼 ISO 串。
+- 带月份名或星期的标题（日历标题、议程的日期、往来邮件分组、侧面板顶行、会议建议卡片）用 `Intl.DateTimeFormat(dateLocale(), …)`，不改成数字写法。
+- 日期 / 时间输入一律用 `components/date-input.tsx` 的 `DateInput` / `TimeInput`，值的格式与原生输入框相同（`YYYY-MM-DD`、`HH:mm`）。桌面端是按界面语言显示、可以直接打字的输入框（原生输入框跟 WebView 的语言走，不跟设置里选的语言走）；手机端（`isNative()`）仍是原生输入框，用系统的日期 / 时间选择器。
+- 输入的文字读不出日期时字段保持原值并标红：保存函数开头调 `blockOnInvalidField()`，为真就返回，否则会按旧值存下去。弹窗（Radix Dialog）里用到时给 `DialogContent` 挂 `onEscapeKeyDown={keepDialogOnEscape}`，Esc 才是撤销输入而不是关弹窗。
+
 ## 日历 / 待办 / 通讯录 / 文件
 
 - 待办模块（`components/todo/`，桌面导航在日历上面，Ctrl+7）：任务存在日历里（Task），左侧清单栏即日历（全部 / 旗标邮件 / 各账号的清单，新建改名删除与日历模块同一个对象，对话框共用 `calendar/calendar-dialog.tsx`）。右侧可切 列表（已过期 / 今天 / 之后 / 没有日期，已完成折叠）与 看板（按 JSCalendar `progress` 分 待处理 / 进行中 / 已完成三列，拖动经 `SetTaskProgress` 写回服务器；failed 归待处理、cancelled 归已完成），选择存 localStorage `czlmail.todo.layout`；编辑栏的「状态」随 `TaskInput.progress` 保存（空时按 completed 推），否则保存一次「进行中」就变回待处理；改清单经 `calendarIds` 整体替换。开了待办旗标时另列旗标邮件（`ListTodoEmails` 读本地缓存、排除回收站与垃圾邮件，`RefreshTodoEmails` 让各账号服务端按 `$flagged` 补查后再读），勾选即 `SetTaskFlag` completed，点开跳邮件模块。

@@ -121,7 +121,7 @@ export function parseDateText(text: string, locale: string, options: { allowNoYe
   const fields = numbers.length === 3 && numbers[0].length === 4 ? (["year", "month", "day"] as Field[]) : order.filter((f) => numbers.length === 3 || f !== "year");
   const value: Partial<Record<Field, number>> = {};
   fields.forEach((f, i) => (value[f] = +numbers[i]));
-  if (numbers.length === 3 && numbers[fields.indexOf("year")].length === 2) value.year = twoDigitYear(value.year!, today);
+  if (numbers.length === 3 && numbers[fields.indexOf("year")].length === 2) value.year = twoDigitYear(value.year!, today, options.allowNoYear ? 0 : 20);
   if (numbers.length === 3 && numbers[fields.indexOf("year")].length !== 2 && numbers[fields.indexOf("year")].length !== 4) return null;
 
   if (value.year === undefined) {
@@ -130,10 +130,13 @@ export function parseDateText(text: string, locale: string, options: { allowNoYe
   return checked(value.year, value.month!, value.day!);
 }
 
-/** 70 -> 1970, 25 -> 2025: the nearest century that puts the year at most 20 years ahead. */
-function twoDigitYear(yy: number, today: Date): number {
+/**
+ * 70 -> 1970, 25 -> 2025: the century that puts the year at most `ahead` years in the future. Appointments may be
+ * 20 years ahead; birthdays and anniversaries (allowNoYear) are never in the future, so 46 is 1946 there.
+ */
+function twoDigitYear(yy: number, today: Date, ahead: number): number {
   const year = 2000 + yy;
-  return year > today.getFullYear() + 20 ? year - 100 : year;
+  return year > today.getFullYear() + ahead ? year - 100 : year;
 }
 
 function checked(y: number, m: number, d: number): string | null {

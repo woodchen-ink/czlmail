@@ -35,7 +35,7 @@ import { withFeature } from "@/lib/account-features";
 import { htmlToText, sanitizeInline } from "@/lib/html";
 import { isNative } from "@/lib/native-bridge";
 import { main } from "@/wailsjs/go/models";
-import { DateInput } from "@/components/date-input";
+import { blockOnInvalidField, DateInput } from "@/components/date-input";
 
 /* ---------------- 发件身份与签名 ---------------- */
 
@@ -470,7 +470,7 @@ export function VacationSection({ active }: { active: boolean }) {
   }
 
   async function save() {
-    if (!v) return;
+    if (!v || blockOnInvalidField()) return;
     setBusy(true);
     try {
       await api.saveVacation(accountId, main.Vacation.createFrom({ ...v, htmlBody: "" }));

@@ -2,7 +2,6 @@
 
 import { dateLocale, t } from "@/lib/i18n";
 import { useI18n } from "@/components/locale-provider";
-import { numericDate } from "@/lib/format";
 
 import { useEffect, useRef, useState } from "react";
 import { Ellipsis } from "lucide-react";
@@ -167,10 +166,9 @@ export function SidePanel({
   );
 }
 
-/** Today in the panel's top row: weekday and the app's numeric date (Čt 17.12.), short enough to leave room for the window buttons. */
+/** 顶行的今天日期, 用短月份: Windows 上右边要让出窗口按钮, 默认宽度下放不下长月名。 */
 function headerDate(d: Date): string {
-  const weekday = new Intl.DateTimeFormat(dateLocale(), { weekday: "short" }).format(d);
-  return `${weekday} ${numericDate(d, { year: "never" })}`;
+  return new Intl.DateTimeFormat(dateLocale(), { weekday: "short", day: "numeric", month: "short" }).format(d);
 }
 
 /** 面板顶行的「…」菜单: 勾选显示哪些部分 (与模块栏按钮的右键菜单、设置 → 外观里的同一项一致)。 */

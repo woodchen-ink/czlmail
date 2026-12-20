@@ -7,6 +7,12 @@
  * Czech UI showed 09/02/1970 and 12-hour times. These fields show the same numeric form as the rest of the app
  * (lib/date-text.ts), accept what people type in that form, and keep the native value format ("YYYY-MM-DD",
  * "HH:mm") so callers stay unchanged.
+ *
+ * On phones and tablets (the native shells) the fields stay native: the system date and time pickers are made for
+ * touch, and the WebView there follows the system language, which is also what the app follows by default.
+ *
+ * A field holding text that is not a date keeps its old value. Callers call blockOnInvalidField() before saving,
+ * so that old value is not saved behind the user's back.
  */
 
 import { useState } from "react";
@@ -16,10 +22,51 @@ import { useI18n } from "@/components/locale-provider";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { addMonths, getWeekdays, monthGrid, sameDay, startOfMonth, toDateInput } from "@/lib/date";
 import { dateFromValue, dateInputHint, formatDateValue, parseDateText, parseTimeText } from "@/lib/date-text";
 import { dateLocale, t } from "@/lib/i18n";
+import { isNative } from "@/lib/native-bridge";
 import { cn } from "@/lib/utils";
+
+/** Marks a field whose typed text has not been committed yet (see keepDialogOnEscape). */
+const EDITING = "data-date-editing";
+/** Marks every field of this file, for blockOnInvalidField. */
+const FIELD = "data-date-field";
+
+/**
+ * True when a visible date or time field holds text that could not be read; the field gets the focus and shows why.
+ * Call it first in a save handler and return when it is true. Fields of hidden modules do not count.
+ */
+export function blockOnInvalidField(): boolean {
+  const field = Array.from(document.querySelectorAll<HTMLInputElement>(`input[${FIELD}][aria-invalid="true"]`)).find(
+    (el) => el.offsetParent !== null,
+  );
+  if (!field) return false;
+  field.focus();
+  field.select();
+  return true;
+}
+
+/**
+ * For a Radix dialog's onEscapeKeyDown: Escape in a field with uncommitted text only takes the text back.
+ * Radix hears the key before the field does, so the field cannot stop the dialog from closing by itself.
+ */
+export function keepDialogOnEscape(e: KeyboardEvent) {
+  if (document.activeElement?.hasAttribute(EDITING)) e.preventDefault();
+}
+
+/** The message of an unreadable field, shown for as long as the field is invalid. */
+function InvalidHint({ message, children }: { message: string | null; children: React.ReactElement }) {
+  return (
+    <Tooltip open={message !== null}>
+      <TooltipTrigger asChild>{children}</TooltipTrigger>
+      <TooltipContent side="bottom" align="start">
+        {message}
+      </TooltipContent>
+    </Tooltip>
+  );
+}
 
 type FieldProps = Omit<React.ComponentProps<"input">, "value" | "onChange" | "type" | "defaultValue">;
 
@@ -31,7 +78,17 @@ interface DateInputProps extends FieldProps {
   allowNoYear?: boolean;
 }
 
-export function DateInput({ value, onChange, allowNoYear, className, disabled, onBlur, onKeyDown, ...props }: DateInputProps) {
+export function DateInput(props: DateInputProps) {
+  if (isNative()) {
+    const { value, onChange, allowNoYear, ...rest } = props;
+    // A date without a year cannot be shown by the native field; it stays editable as text.
+    const asText = allowNoYear && value.startsWith("--");
+    return <Input {...rest} type={asText ? "text" : "date"} placeholder={asText ? "--MM-DD" : undefined} value={value} onChange={(e) => onChange(e.target.value)} />;
+  }
+  return <LocalDateInput {...props} />;
+}
+
+function LocalDateInput({ value, onChange, allowNoYear, className, disabled, onBlur, onKeyDown, ...props }: DateInputProps) {
   useI18n();
   const locale = dateLocale();
   const [text, setText] = useState<string | null>(null);
@@ -55,13 +112,14 @@ export function DateInput({ value, onChange, allowNoYear, className, disabled, o
 
   return (
     <div className={cn("relative w-full min-w-0", className)}>
+      <InvalidHint message={invalid ? t("日期无效，请按 {0} 输入", hint) : null}>
       <Input
         {...props}
+        {...{ [FIELD]: "", [EDITING]: text !== null ? "" : undefined }}
         disabled={disabled}
         value={text ?? formatDateValue(value, locale)}
         placeholder={hint}
         aria-invalid={invalid || undefined}
-        title={invalid ? t("日期无效，请按 {0} 输入", hint) : props.title}
         className="pr-8 tabular-nums"
         onChange={(e) => {
           setText(e.target.value);
@@ -87,6 +145,7 @@ export function DateInput({ value, onChange, allowNoYear, className, disabled, o
           onKeyDown?.(e);
         }}
       />
+      </InvalidHint>
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
           <button
@@ -210,7 +269,15 @@ interface TimeInputProps extends FieldProps {
 }
 
 /** A 24-hour time field: accepts 9, 930, 9:30 or 9.30; arrow keys move by 15 minutes (with Shift by an hour). */
-export function TimeInput({ value, onChange, className, onBlur, onKeyDown, ...props }: TimeInputProps) {
+export function TimeInput(props: TimeInputProps) {
+  if (isNative()) {
+    const { value, onChange, ...rest } = props;
+    return <Input {...rest} type="time" value={value} onChange={(e) => onChange(e.target.value)} />;
+  }
+  return <LocalTimeInput {...props} />;
+}
+
+function LocalTimeInput({ value, onChange, className, onBlur, onKeyDown, ...props }: TimeInputProps) {
   useI18n();
   const [text, setText] = useState<string | null>(null);
   const [invalid, setInvalid] = useState(false);
@@ -239,13 +306,13 @@ export function TimeInput({ value, onChange, className, onBlur, onKeyDown, ...pr
   }
 
   return (
+    <InvalidHint message={invalid ? t("时间无效，例如 9:30 或 14:00") : null}>
     <Input
       {...props}
+      {...{ [FIELD]: "", [EDITING]: text !== null ? "" : undefined }}
       value={text ?? value}
       placeholder="00:00"
-      inputMode="numeric"
       aria-invalid={invalid || undefined}
-      title={invalid ? t("时间无效，例如 9:30 或 14:00") : props.title}
       className={cn("tabular-nums", className)}
       onChange={(e) => {
         setText(e.target.value);
@@ -271,5 +338,6 @@ export function TimeInput({ value, onChange, className, onBlur, onKeyDown, ...pr
         onKeyDown?.(e);
       }}
     />
+    </InvalidHint>
   );
 }
