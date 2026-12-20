@@ -11,7 +11,7 @@ use crate::gostrings::to_lower;
 use super::{
     SETTING_HIDDEN_RECIPIENTS, Store, StoreError, StoreResult, TRUSTED_SENDERS_BOOK,
     normalize_address,
-    pim_objects::{MyRights, decode_rights, encode_rights},
+    pim_objects::{MyRights, RawObject, decode_rights, encode_rights, raw_objects},
     sql_util::escape_like,
 };
 
@@ -304,6 +304,11 @@ impl Store {
             )
             .map_err(StoreError::query)
         })
+    }
+
+    /// 全部联系人的原文 (含群组卡片)。
+    pub fn all_contact_objects(&self) -> StoreResult<Vec<RawObject>> {
+        self.read(|db| raw_objects(db, "SELECT account_id, id, raw_json FROM contacts", []))
     }
 
     /// 在最近的往来邮件里找地址 (发件人、收件人、抄送), 按出现次数排序。

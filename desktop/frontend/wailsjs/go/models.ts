@@ -1485,6 +1485,22 @@ export namespace main {
 	        this.available = source["available"];
 	    }
 	}
+	export class SystemSyncStatus {
+	    supported: boolean;
+	    calendars: boolean;
+	    contacts: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new SystemSyncStatus(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.supported = source["supported"];
+	        this.calendars = source["calendars"];
+	        this.contacts = source["contacts"];
+	    }
+	}
 	export class TaskInput {
 	    accountId: string;
 	    id: string;

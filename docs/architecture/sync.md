@@ -53,6 +53,15 @@ API 请求经 `core/jmap/limit.rs`（`Client` 内部）：同时在途的不超�
 - 网盘里的同步文件（模板、AI 设置、账户设置、标签、筛选文件夹、签名、附加登录，`core/app/drive_sync*.rs`）一律条件写：`Syncer::catch_up_files` 让网盘缓存追上服务器并取版本号，读缓存合并后经 `Syncer::set_files_if_in_state` 带 `ifInState` 写回（新建文件夹与文件也带）。别的设备在这之间写过网盘时服务器拒绝（2176 `SyncError::FilesChanged`，`alreadyExists` 同样处理），`retry_drive_sync` 整轮重读重合并，最多 3 次。`ifInState` 是整个网盘的版本号，笔记等别的文件变了也会撞上，重试即可。
 - `catch_up_files` 只在缓存真的变了时发 `pim:changed`（网盘变化会触发各同步文件合并，无条件通知会来回触发）。探测确定服务器忽略 `ifInState` 时（`supports_if_in_state`，按账号记住）才退回直接写，探测时断网不写。模板的过期墓碑每轮都清，否则每轮都判成要上传。
 
+## 同步到系统日历 / 通讯录（Android）
+
+- 单向、只读：服务器 → 系统日历 / 系统通讯录，系统应用里看得到、别的应用用得上，不能在那边改。只有 Android 做（应用能在系统里登记自己的账号，数据与用户别的账号分开）；iOS / macOS 没有应用自己的账号，写进去会混进用户的本地或 iCloud 容器，不做。
+- 日历、通讯录各一个开关（`app_settings` 的 `systemSyncCalendars` / `systemSyncContacts`，本机设置、默认关，在设置 → 日历 / 通讯录里），打开时才向用户要对应的系统权限（`SetSystemSync`，没给报 2274 / 2276、开关不动）。
+- 整表对账（`core/app/system_sync.rs`）：内核把应当出现在系统里的全部行交给原生壳（宿主请求 `syncSystemCalendars` / `syncSystemContacts`），原生壳按每行的哈希与系统里已有的比对，只增删改有变化的。内核不记上一次交了什么：退出登录、移除账号、服务器端删除都只是「这次的表里没有它」。只算所属登录还在的账号（与日程提醒同一个口径）。
+- 触发：日历 / 通讯录落库（`pim_stored`）、登录连上、退出或移除登录、回到前台、开关变化；2 秒内的触发合并成一轮，同一种数据同时只跑一轮。开关关着时交 `{"enabled":false}` 让原生壳清一次，之后不再打扰它。
+- 行的换算在内核（`system_sync_events.rs` / `system_sync_contacts.rs`，原生壳只照着写列）：全天事件放 UTC 零点；重复规则转 RRULE（`pim/rrule.rs`），农历等写不成的规则丢掉、该事件只剩第一次；单次覆盖是例外行；任务、提醒（本程序自己弹通知）、联系人照片、群组卡片、只在「信任的发件人」里的卡片不写。改换算方式时把 `MAPPING_VERSION` 加一，已写进系统的行会全部重写。
+- 权限在同步时没了（用户在系统设置里收回）：原生壳报 2274 / 2276，内核把开关关掉。
+
 ## 服务器端删除
 
 平时靠 Email/changes 的 destroyed 删除本地邮件。cannotCalculateChanges（离线过久 state 被回收）时重新引导只拉最新一批，离线期间在别处删掉的邮件不会出现在增量里，所以重新引导后调 `reconcile_emails`（`core/syncer/reconcile.rs`）：分页 Email/query 取服务器全部 id（只取 id），与本地对比删除多余的；id 没取全时不删。另外启动 1 分钟后每账号每 24 小时对账一次（`reconciledAt:<账号>`，`core/app/signin_connect.rs`）。日历/通讯录/网盘的重新引导是整表替换，没有这个问题。

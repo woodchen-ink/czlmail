@@ -65,6 +65,8 @@ impl App {
             // 系统里登记的日程提醒 (移动端) 跟着清掉: 退出后不该再替这个账号弹通知。
             self.plan_reminders_soon(true);
         }
+        // 退出的登录的日程与联系人从系统日历 / 通讯录里撤掉。
+        self.system_sync_soon(None);
         tracing::info!(sign_in = id, others, "signed out");
         if !clear {
             self.emit(EVENT_ACCOUNTS_CHANGED, Vec::new());
@@ -185,6 +187,7 @@ impl App {
             errors.push(err);
         }
         self.forget_own_addresses();
+        self.system_sync_soon(None);
         tracing::info!(sign_in = id, "sign-in removed");
         match errors.into_iter().next() {
             Some(err) => Err(err),

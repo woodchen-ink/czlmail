@@ -18,6 +18,7 @@ import net.czl.mail.core.HostHandler;
 import net.czl.mail.core.LocalWebViewClient;
 import net.czl.mail.core.Notifications;
 import net.czl.mail.core.SyncService;
+import net.czl.mail.core.SystemSync;
 
 /**
  * 主窗口: 在 Capacitor 的基础上启动内核、注册内核插件、接管 /czl-* 本地路径与返回键,
@@ -34,6 +35,8 @@ public class MainActivity extends BridgeActivity {
         registerForActivityResult(new ActivityResultContracts.OpenMultipleDocuments(), uris -> HostHandler.onPicked(this, uris));
     private final ActivityResultLauncher<String> askNotifications =
         registerForActivityResult(new ActivityResultContracts.RequestPermission(), granted -> {});
+    private final ActivityResultLauncher<String[]> askSystemSync =
+        registerForActivityResult(new ActivityResultContracts.RequestMultiplePermissions(), granted -> SystemSync.onPermissionResult(this));
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
@@ -106,5 +109,10 @@ public class MainActivity extends BridgeActivity {
     public void pickDocuments(boolean multiple, String[] mimeTypes) {
         if (multiple) pickMany.launch(mimeTypes);
         else pickOne.launch(mimeTypes);
+    }
+
+    /** 弹系统的权限对话框 (同步到系统日历 / 通讯录), 结果经 SystemSync.onPermissionResult 交回内核。 */
+    public void requestSystemPermissions(String[] permissions) {
+        askSystemSync.launch(permissions);
     }
 }

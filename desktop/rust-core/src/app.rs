@@ -124,6 +124,9 @@ mod spell_api;
 mod state;
 mod sync_events;
 mod system;
+mod system_sync;
+mod system_sync_contacts;
+mod system_sync_events;
 mod tasks;
 mod templates;
 mod tray;
@@ -227,6 +230,8 @@ pub struct App {
     pub(crate) push: push_relay::PushState,
     /// 移动端原生壳的宿主请求通道, 见 `mobile`。
     pub(crate) mobile: mobile::Mobile,
+    /// 同步到系统日历 / 通讯录的调度, 见 `system_sync`。
+    pub(crate) system_sync: system_sync::SystemSync,
     /// 领域之间的接线 (提醒循环、正文预取), 见 `wiring`。
     pub(crate) wiring: wiring::Wiring,
 }
@@ -257,6 +262,7 @@ impl App {
             integration_state: integration::IntegrationState::default(),
             push: push_relay::PushState::default(),
             mobile: mobile::Mobile::default(),
+            system_sync: system_sync::SystemSync::default(),
             wiring: wiring::Wiring::default(),
             hooks: hooks::Hooks::new(this.clone()),
         });
@@ -346,6 +352,9 @@ impl App {
         if let Some(result) = calendar::dispatch(self, method, args).await {
             return Some(result);
         }
+        if let Some(result) = system_sync::dispatch(self, method, args).await {
+            return Some(result);
+        }
         None
     }
 
@@ -427,6 +436,7 @@ fn local_method(name: &str) -> Option<LocalMethod> {
         .or_else(|| spell_api::method(name))
         .or_else(|| purge_api::method(name))
         .or_else(|| calendar::method(name))
+        .or_else(|| system_sync::method(name))
 }
 
 /// 已经接入的全部方法名 (测试列出 Go 方法的覆盖情况用)。
@@ -454,4 +464,5 @@ pub(crate) fn implemented(name: &str) -> bool {
         || drive_sync::ASYNC_METHODS.contains(&name)
         || signin_sync::ASYNC_METHODS.contains(&name)
         || calendar::ASYNC_METHODS.contains(&name)
+        || system_sync::ASYNC_METHODS.contains(&name)
 }

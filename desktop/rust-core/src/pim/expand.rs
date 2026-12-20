@@ -175,6 +175,37 @@ impl Event {
         out.sort();
         Ok(out)
     }
+
+    /// 重复事件的覆盖项: 逐个给出该次的原始开始与覆盖后的样子 (`None` 表示这一次被排除), 按原始开始排序。
+    /// 本地时间按 `loc` 解读, 供需要的时区与 [`Event::loc`] 不同的调用方 (系统日历把全天事件放在 UTC)。
+    /// 键读不懂的覆盖项略过。
+    pub fn overrides_in(&self, loc: &TimeZone) -> Vec<(ZonedDateTime, Option<Occurrence>)> {
+        let dur = self.duration_value();
+        let mut out = Vec::with_capacity(self.recurrence_overrides.len());
+        for (key, patch) in &self.recurrence_overrides {
+            let Ok(original) = parse_local_in(key, loc) else {
+                continue;
+            };
+            let mut occ = Occurrence {
+                event_id: self.id.clone(),
+                recurrence_id: key.clone(),
+                title: self.title.clone(),
+                location: self.location(),
+                start: original.clone(),
+                end: add(&original, dur),
+                all_day: self.show_without_time,
+                calendar_ids: self.calendar_id_list(),
+                recurring: true,
+                status: self.status.clone(),
+                alerts: Vec::new(),
+                use_default_alerts: self.use_default_alerts,
+            };
+            let kept = apply_override(&mut occ, patch, loc);
+            out.push((original, kept.then_some(occ)));
+        }
+        out.sort_by(|a, b| a.0.cmp(&b.0));
+        out
+    }
 }
 
 /// 应用单次覆盖, 返回 `false` 表示该次被排除。

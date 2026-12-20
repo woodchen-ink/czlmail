@@ -235,7 +235,7 @@ export function SettingsShell({ active, onSignedOut }: { active: boolean; onSign
   const contentRef = useRef<HTMLDivElement>(null);
   const labels = new Map(groups.flatMap((g) => g.items.map((i) => [i.id, i.label] as const)));
   // 索引只有一百来项, 每次输入重新匹配即可, 换界面语言时结果也跟着变。
-  const hits = query.trim() ? searchSettings(query, new Set(labels.keys()), isNative()) : null;
+  const hits = query.trim() ? searchSettings(query, new Set(labels.keys()), isNative(), nativePlatform() === "android") : null;
   const openHit = (hit: SettingsHit) => {
     setSection(hit.section);
     // 再选同一项也要重新定位, 所以每次换一个新对象。

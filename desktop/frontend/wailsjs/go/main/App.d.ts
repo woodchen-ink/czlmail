@@ -157,6 +157,8 @@ export function GetSessionStatus():Promise<main.SessionStatus>;
 
 export function GetSettings():Promise<main.AppSettings>;
 
+export function GetSystemSync():Promise<main.SystemSyncStatus>;
+
 export function GetSignInSync():Promise<main.SignInSyncStatus>;
 
 export function GetSmartFolders():Promise<Array<main.SmartFolder>>;
@@ -430,6 +432,8 @@ export function SetTaskCompleted(arg1:string,arg2:string,arg3:boolean):Promise<v
 export function SetTaskFlag(arg1:string,arg2:Array<string>,arg3:string):Promise<void>;
 
 export function SetTaskProgress(arg1:string,arg2:string,arg3:string):Promise<void>;
+
+export function SetSystemSync(arg1:string,arg2:boolean):Promise<main.SystemSyncStatus>;
 
 export function SetUILocale(arg1:string):Promise<void>;
 

@@ -302,6 +302,10 @@ export function GetSettings() {
   return window['go']['main']['App']['GetSettings']();
 }
 
+export function GetSystemSync() {
+  return window['go']['main']['App']['GetSystemSync']();
+}
+
 export function GetSignInSync() {
   return window['go']['main']['App']['GetSignInSync']();
 }
@@ -848,6 +852,10 @@ export function SetTaskFlag(arg1, arg2, arg3) {
 
 export function SetTaskProgress(arg1, arg2, arg3) {
   return window['go']['main']['App']['SetTaskProgress'](arg1, arg2, arg3);
+}
+
+export function SetSystemSync(arg1, arg2) {
+  return window['go']['main']['App']['SetSystemSync'](arg1, arg2);
 }
 
 export function SetUILocale(arg1) {

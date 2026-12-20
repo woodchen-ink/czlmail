@@ -12,6 +12,9 @@
 //! | `pushSignIns` | `{"signIns":[前缀…]}` | 无 | iOS |
 //! | `uiLocale` | `{"locale","newMail","noSubject","more"}` | 无 | iOS |
 //! | `installPackage` | `{"path"}` | 无 | Android |
+//! | `systemSyncPermission` | `{"kind":"calendars"\|"contacts"}` | 无 (没授权时报错) | Android |
+//! | `syncSystemCalendars` | `{"enabled","calendars":[…],"events":[…]}` | 无 | Android |
+//! | `syncSystemContacts` | `{"enabled","contacts":[…]}` | 无 | Android |
 //!
 //! 文件选择、保存目录、通知、凭据、打开文件、授权页这些宿主能力由装载方直接实现内核的 trait
 //! ([`crate::shell::DesktopHost`] 等), 不经这里。
@@ -94,13 +97,23 @@ impl App {
             .map(|(native, os)| (Arc::clone(native), *os))
     }
 
+    /// Android 原生壳的宿主请求通道; 别的平台 (含 iOS) 没有。
+    pub(super) fn android_host(&self) -> Option<Arc<dyn NativeHost>> {
+        match self.native_host() {
+            Some((native, MobileOs::Android)) => Some(native),
+            _ => None,
+        }
+    }
+
     /// 程序回到前台 (Go `CzlResume`): 续期推送订阅 (程序挂起期间计时器不走, 服务端订阅会过期)、
-    /// 笔记立刻同步一轮 (挂起期间的定时对账与退避重试都没有走)、重新登记日程提醒 (系统那边的可能被清掉了)。
+    /// 笔记立刻同步一轮 (挂起期间的定时对账与退避重试都没有走)、重新登记日程提醒 (系统那边的可能被清掉了)、
+    /// 系统日历 / 通讯录重新对一遍 (用户可能在系统设置里删了账号或收回了权限)。
     /// 要在 tokio 运行时里调用。
     pub fn resume(&self) {
         self.wake_push();
         self.wake_notes(true);
         self.plan_reminders_soon(true);
+        self.system_sync_soon(None);
     }
 
     /// 把界面语言与推送要用的几句译文交给 iOS 原生壳存进 App Group (Go `host_ios.go` 的 `reportUILocale`):

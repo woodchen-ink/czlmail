@@ -166,6 +166,7 @@ impl App {
         }
         // 这个登录的日历现在能提醒了 (重新登录、新加的登录)。
         self.plan_reminders_soon(false);
+        self.system_sync_soon(None);
     }
 
     /// 某账号的邮件落库了: 后台预取最近邮件的正文 (Go `OnChanged` 里的 `prefetchRecent`)。
@@ -227,6 +228,12 @@ impl App {
         }
         if type_name.is_empty() || type_name == "Calendar" || type_name == "CalendarEvent" {
             self.plan_reminders_soon(false);
+        }
+        // 开了同步到系统日历 / 通讯录时 (Android) 跟着更新。
+        if let Some(kind) = super::system_sync::Kind::of_type(type_name) {
+            self.system_sync_soon(Some(kind));
+        } else if type_name.is_empty() {
+            self.system_sync_soon(None);
         }
         // 模板与 AI/MCP 设置存在个人网盘里; 网盘有变化 (含首次同步) 时合并一次。
         if drive {

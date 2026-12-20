@@ -120,7 +120,8 @@ impl App {
     }
 
     /// 要提醒的账号: 所属登录已配置、没退出、没被移除的账号, 含离线的登录 (按缓存提醒)。
-    fn reminder_accounts(&self, store: &Store) -> Vec<String> {
+    /// 同步到系统日历 / 通讯录的也是这些账号 (`system_sync`)。
+    pub(super) fn reminder_accounts(&self, store: &Store) -> Vec<String> {
         let Ok(accounts) = store.accounts() else {
             return Vec::new();
         };

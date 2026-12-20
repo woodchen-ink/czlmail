@@ -15,6 +15,7 @@ mod error;
 mod event;
 mod expand;
 mod recurrence;
+mod rrule;
 
 pub use alert::{Alert, parse_alerts};
 pub use contact::{Card, ContactEmail, ContactPhone, parse_card};
@@ -23,3 +24,4 @@ pub use duration::{format_duration, parse_duration};
 pub use error::PimError;
 pub use event::{Event, NDay, RecurrenceRule, parse_event};
 pub use expand::Occurrence;
+pub use rrule::to_rrule;
