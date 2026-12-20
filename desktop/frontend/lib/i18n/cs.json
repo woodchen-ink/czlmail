@@ -1713,5 +1713,10 @@
   "同步到系统通讯录": "Synchronizovat do systémových kontaktů",
   "把全部账号的联系人写进系统通讯录，可用于来电显示和别的应用。系统通讯录里只能查看，修改请在 CZL Mail 里进行。": "Zapíše kontakty ze všech účtů do systémových kontaktů, pro identifikaci volajícího a jiné aplikace. Tam jsou jen pro čtení – změny provádějte v CZL Mail.",
   "没有日历权限，请在系统设置里允许 CZL Mail 访问日历后再开启。": "Přístup ke kalendáři nebyl povolen. Povolte CZL Mail přístup ke kalendáři v nastavení systému a pak volbu zapněte znovu.",
-  "没有通讯录权限，请在系统设置里允许 CZL Mail 访问通讯录后再开启。": "Přístup ke kontaktům nebyl povolen. Povolte CZL Mail přístup ke kontaktům v nastavení systému a pak volbu zapněte znovu."
+  "没有通讯录权限，请在系统设置里允许 CZL Mail 访问通讯录后再开启。": "Přístup ke kontaktům nebyl povolen. Povolte CZL Mail přístup ke kontaktům v nastavení systému a pak volbu zapněte znovu.",
+  "选择日期": "Vybrat datum",
+  "上一年": "Předchozí rok",
+  "下一年": "Další rok",
+  "日期无效，请按 {0} 输入": "Neplatné datum, zadejte ve tvaru {0}",
+  "时间无效，例如 9:30 或 14:00": "Neplatný čas, např. 9:30 nebo 14:00"
 }

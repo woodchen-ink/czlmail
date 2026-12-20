@@ -16,6 +16,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { api, errorMessage, type Account, type AddressBook, type ContactForm, type ContactSummary } from "@/lib/api";
 import { main } from "@/wailsjs/go/models";
+import { blockOnInvalidField, DateInput } from "@/components/date-input";
 
 export function bookLabel(b: AddressBook): string {
   return b.name === "Trusted Senders" ? t("信任的发件人") : b.name;
@@ -149,7 +150,7 @@ export function ContactEditor({ initial, books, accounts, candidates, allKeyword
   }
 
   async function save() {
-    if (busy) return;
+    if (busy || blockOnInvalidField()) return;
     const hasName = isGroup || f.kind === "org" ? (isGroup ? f.displayName : f.organization).trim() : [f.given, f.surname, f.nickname].some((s) => s.trim());
     const hasEmail = (f.emails ?? []).some((e) => e.value.trim());
     if (!hasName && !hasEmail) {
@@ -409,11 +410,10 @@ export function ContactEditor({ initial, books, accounts, candidates, allKeyword
                   {(f.anniversaries ?? []).map((d, i) => (
                     <Row key={i} onRemove={() => removeItem("anniversaries", i)}>
                       <Choice value={d.kind} options={getDateKinds()} onChange={(v) => setItem("anniversaries", i, { kind: v })} />
-                      <Input
-                        type={d.date.startsWith("--") ? "text" : "date"}
+                      <DateInput
+                        allowNoYear
                         value={d.date}
-                        onChange={(e) => setItem("anniversaries", i, { date: e.target.value })}
-                        placeholder="--MM-DD"
+                        onChange={(v) => setItem("anniversaries", i, { date: v })}
                       />
                     </Row>
                   ))}

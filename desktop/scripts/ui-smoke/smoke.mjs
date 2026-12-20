@@ -604,6 +604,40 @@ step("todo", async () => {
   await click("列表");
 });
 
+step("date-fields", async () => {
+  // 日期 / 时间输入框 (components/date-input.tsx): 按界面语言显示与读入, 读不出来时不让保存。
+  await nav("待办");
+  await page.getByText("Book flights").first().click();
+  const date = page.locator('input[data-date-field][placeholder="年-月-日"]:visible');
+  const time = page.locator('input[data-date-field][placeholder="00:00"]:visible');
+  await until("due date field", () => date.count());
+  await date.fill("2031/3/5");
+  await page.keyboard.press("Tab");
+  check((await date.inputValue()) === "2031-03-05", `date shown as ${await date.inputValue()}`);
+  await time.fill("930");
+  await page.keyboard.press("Tab");
+  check((await time.inputValue()) === "09:30", `time shown as ${await time.inputValue()}`);
+  // 月历: 打开后选中的那天是刚输入的日期。
+  await click("选择日期");
+  await until("picker on the typed month", async () => /2031年3月/.test(await bodyText()));
+  await page.screenshot({ path: path.join(OUT, "date-picker.png") });
+  await page.keyboard.press("Escape");
+  // 读不出的日期: 字段标红并给出提示, 保存被拦下, 服务器上没有变化。
+  await date.fill("2031-13-45");
+  await click("保存");
+  await until("invalid date marked", async () => (await date.getAttribute("aria-invalid")) === "true" && /日期无效/.test(await bodyText()));
+  await page.screenshot({ path: path.join(OUT, "date-invalid.png") });
+  await sleep(600);
+  check(!(await serverList("a1", "CalendarEvent")).find((e) => e.id === "task2")?.due?.startsWith("2031"), "saved with an unreadable date in the field");
+  await date.fill("2031-03-06");
+  await click("保存");
+  const due = await until("due on server", async () => {
+    const d = (await serverList("a1", "CalendarEvent")).find((e) => e.id === "task2")?.due;
+    return d?.startsWith("2031") && d;
+  });
+  check(due === "2031-03-06T09:30:00", `due ${due}`);
+});
+
 step("contacts", async () => {
   await nav("通讯录");
   await page.getByText("Alice Example").first().click();

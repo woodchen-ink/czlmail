@@ -17,6 +17,7 @@ import {
   type SizePreset,
 } from "@/lib/search-scope";
 import { cn } from "@/lib/utils";
+import { DateInput } from "@/components/date-input";
 
 /** 搜索范围在「搜索范围」下拉里的名字。 */
 export function searchScopeLabel(kind: SearchScopeKind): string {
@@ -159,21 +160,19 @@ export function SearchFilterPanel({
         )}
         {filters.date === "custom" && (
           <div className="col-start-2 grid grid-cols-2 gap-2">
-            <Input
-              type="date"
+            <DateInput
               aria-label={t("开始日期")}
               title={t("开始日期")}
               value={filters.after}
-              onChange={(e) => onChange({ after: e.target.value })}
-              className="h-8 text-sm"
+              onChange={(v) => onChange({ after: v })}
+              className="text-sm"
             />
-            <Input
-              type="date"
+            <DateInput
               aria-label={t("结束日期")}
               title={t("结束日期")}
               value={filters.before}
-              onChange={(e) => onChange({ before: e.target.value })}
-              className="h-8 text-sm"
+              onChange={(v) => onChange({ before: v })}
+              className="text-sm"
             />
           </div>
         )}

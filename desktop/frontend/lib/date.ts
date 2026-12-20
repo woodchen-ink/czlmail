@@ -5,6 +5,7 @@
  */
 
 import { dateLocale, t } from "@/lib/i18n";
+import { formatNumericDate } from "@/lib/date-text";
 
 export const getWeekdays = () => ([t("周一"), t("周二"), t("周三"), t("周四"), t("周五"), t("周六"), t("周日")]);
 
@@ -89,6 +90,7 @@ export function dayTitle(d: Date): string {
   return new Intl.DateTimeFormat(dateLocale(), { month: "long", day: "numeric", weekday: "short" }).format(d);
 }
 
+/** Day and month without the year, in the same numeric form as the message list (02.09., 09/02, 09-02). */
 export function shortDate(d: Date): string {
-  return new Intl.DateTimeFormat(dateLocale(), { month: "numeric", day: "numeric" }).format(d);
+  return formatNumericDate(d, dateLocale(), false);
 }

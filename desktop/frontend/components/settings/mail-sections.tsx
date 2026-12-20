@@ -1,5 +1,6 @@
 "use client";
 
+import { dateTime, numericDate } from "@/lib/format";
 import { dateLocale, t, tContext } from "@/lib/i18n";
 import { useI18n } from "@/components/locale-provider";
 
@@ -34,6 +35,7 @@ import { withFeature } from "@/lib/account-features";
 import { htmlToText, sanitizeInline } from "@/lib/html";
 import { isNative } from "@/lib/native-bridge";
 import { main } from "@/wailsjs/go/models";
+import { blockOnInvalidField, DateInput } from "@/components/date-input";
 
 /* ---------------- 发件身份与签名 ---------------- */
 
@@ -252,7 +254,7 @@ function certFits(c: SigningCertificate, email: string) {
 }
 
 function certDate(v: unknown) {
-  return new Date(String(v)).toLocaleDateString(dateLocale());
+  return numericDate(String(v));
 }
 
 function SmimeSummary({ identity, certs, choice }: { identity: Identity; certs: SigningCertificate[]; choice?: main.SmimeChoice }) {
@@ -468,7 +470,7 @@ export function VacationSection({ active }: { active: boolean }) {
   }
 
   async function save() {
-    if (!v) return;
+    if (!v || blockOnInvalidField()) return;
     setBusy(true);
     try {
       await api.saveVacation(accountId, main.Vacation.createFrom({ ...v, htmlBody: "" }));
@@ -501,11 +503,11 @@ export function VacationSection({ active }: { active: boolean }) {
           <div className="grid grid-cols-2 gap-3">
             <div className="flex flex-col gap-1.5">
               <Label>{t("开始日期（可选）")}</Label>
-              <Input type="date" value={isoToDate(v.fromDate)} onChange={(e) => update("fromDate", dateToIso(e.target.value, false))} />
+              <DateInput value={isoToDate(v.fromDate)} onChange={(d) => update("fromDate", dateToIso(d, false))} />
             </div>
             <div className="flex flex-col gap-1.5">
               <Label>{t("结束日期（可选）")}</Label>
-              <Input type="date" value={isoToDate(v.toDate)} onChange={(e) => update("toDate", dateToIso(e.target.value, true))} />
+              <DateInput value={isoToDate(v.toDate)} onChange={(d) => update("toDate", dateToIso(d, true))} />
             </div>
           </div>
           <div className="flex flex-col gap-1.5">
@@ -691,7 +693,7 @@ export function ScheduledSection({ active }: { active: boolean }) {
             <div key={it.submissionId} className={cn("flex items-center gap-3 px-4 py-2.5", i > 0 && "border-border border-t")}>
               <CalendarClock className="text-muted-foreground size-4 shrink-0" />
               <span className="min-w-0 flex-1 truncate text-sm">{it.subject || t("(无主题)")}</span>
-              <span className="text-muted-foreground text-xs tabular-nums">{new Date(it.sendAt).toLocaleString(dateLocale())}</span>
+              <span className="text-muted-foreground text-xs tabular-nums">{dateTime(it.sendAt)}</span>
               <Button variant="ghost" size="sm" onClick={() => cancel(it)}>
                 <X className="size-4" />
                 {t("取消发送")}</Button>

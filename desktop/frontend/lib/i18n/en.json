@@ -1713,5 +1713,10 @@
   "同步到系统通讯录": "Sync to system contacts",
   "把全部账号的联系人写进系统通讯录，可用于来电显示和别的应用。系统通讯录里只能查看，修改请在 CZL Mail 里进行。": "Writes contacts from all accounts to the system contacts, for caller ID and other apps. They are read-only there — make changes in CZL Mail.",
   "没有日历权限，请在系统设置里允许 CZL Mail 访问日历后再开启。": "Calendar access was not granted. Allow CZL Mail to access your calendar in system settings, then turn this on again.",
-  "没有通讯录权限，请在系统设置里允许 CZL Mail 访问通讯录后再开启。": "Contacts access was not granted. Allow CZL Mail to access your contacts in system settings, then turn this on again."
+  "没有通讯录权限，请在系统设置里允许 CZL Mail 访问通讯录后再开启。": "Contacts access was not granted. Allow CZL Mail to access your contacts in system settings, then turn this on again.",
+  "选择日期": "Choose a date",
+  "上一年": "Previous year",
+  "下一年": "Next year",
+  "日期无效，请按 {0} 输入": "Not a valid date, type it as {0}",
+  "时间无效，例如 9:30 或 14:00": "Not a valid time, e.g. 9:30 or 14:00"
 }

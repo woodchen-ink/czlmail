@@ -1,4 +1,5 @@
 import { dateLocale } from "@/lib/i18n";
+import { compactDots, formatNumericDate, formatPartialDate, formatTimeOfDay } from "@/lib/date-text";
 
 import type { Address } from "@/lib/api";
 
@@ -8,7 +9,7 @@ import type { Address } from "@/lib/api";
  * 今天只显示时刻，今年省去年份，更早的补上年份。日期与时刻都用固定位数，
  * 列表里上下行的时间能按列对齐。
  *
- * 日期的写法跟界面语言走: 中文是 11-20, 捷克语是 20.11., 英语是 11/20。
+ * 日期的写法跟界面语言走 (lib/date-text.ts): 中文是 11-20, 捷克语是 20.11., 英语是 11/20。
  * 时刻各语言一律 24 小时制。
  */
 export function listDate(value: string | Date): string {
@@ -16,46 +17,46 @@ export function listDate(value: string | Date): string {
   if (!d) return "";
 
   const now = new Date();
-  const pad = (n: number) => String(n).padStart(2, "0");
-  const time = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  const time = formatTimeOfDay(d);
   const sameDay =
     d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
 
   if (sameDay) return time;
-  const sameYear = d.getFullYear() === now.getFullYear();
-  const locale = dateLocale();
-  // 中文沿用连字符的写法; Intl 给出的是 11/20。
-  if (locale.startsWith("zh")) {
-    const date = `${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-    return sameYear ? `${date} ${time}` : `${d.getFullYear()}-${date} ${time}`;
-  }
-  const date = listDateFormat(locale, sameYear).format(d);
-  // 捷克语的规范写法是 20. 11., 但窄列里通行不带空格的 20.11. (Outlook 等也这样写)。
-  return `${date.replace(/\.\s+(?=\d)/g, ".")} ${time}`;
+  return `${formatNumericDate(d, dateLocale(), d.getFullYear() !== now.getFullYear())} ${time}`;
 }
 
-// 列表每行都要格式化一次, 格式化器按 语言 + 是否带年份 复用, 不逐行新建。
-const listDateFormats = new Map<string, Intl.DateTimeFormat>();
+/**
+ * The numeric date in the UI language (02.09.1970, 09/02/1970, 1970-09-02), the same form as in the message list.
+ * `year: "auto"` leaves the year out for dates in the current year.
+ */
+export function numericDate(value: string | Date, options: { year?: "always" | "auto" | "never" } = {}): string {
+  const d = toDate(value);
+  if (!d) return "";
+  return formatNumericDate(d, dateLocale(), withYear(d, options.year ?? "always"));
+}
 
-function listDateFormat(locale: string, sameYear: boolean): Intl.DateTimeFormat {
-  const key = `${locale}|${sameYear}`;
-  let format = listDateFormats.get(key);
-  if (!format) {
-    format = new Intl.DateTimeFormat(locale, {
-      year: sameYear ? undefined : "numeric",
-      month: "2-digit",
-      day: "2-digit",
-    });
-    listDateFormats.set(key, format);
-  }
-  return format;
+/** Numeric date and 24-hour time; by default without the year for dates in the current year. */
+export function dateTime(value: string | Date, options: { year?: "always" | "auto" } = {}): string {
+  const d = toDate(value);
+  if (!d) return "";
+  return `${formatNumericDate(d, dateLocale(), withYear(d, options.year ?? "auto"))} ${formatTimeOfDay(d)}`;
+}
+
+/** A contact's birthday or anniversary, which may have no year ("--09-02"). */
+export function contactDate(value: string): string {
+  return formatPartialDate(value, dateLocale());
+}
+
+function withYear(d: Date, year: "always" | "auto" | "never"): boolean {
+  if (year === "never") return false;
+  return year === "always" || d.getFullYear() !== new Date().getFullYear();
 }
 
 /** 阅读窗格的完整时间。 */
 export function fullDate(value: string | Date): string {
   const d = toDate(value);
   if (!d) return "";
-  return new Intl.DateTimeFormat(dateLocale(), {
+  return compactDots(new Intl.DateTimeFormat(dateLocale(), {
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
@@ -63,14 +64,14 @@ export function fullDate(value: string | Date): string {
     minute: "2-digit",
     weekday: "short",
     hour12: false,
-  }).format(d);
+  }).format(d));
 }
 
 /** 邮件详情里的时间：精确到秒并带时区，比对发送与接收时间用。 */
 export function detailDate(value: string | Date): string {
   const d = toDate(value);
   if (!d) return "";
-  return new Intl.DateTimeFormat(dateLocale(), {
+  return compactDots(new Intl.DateTimeFormat(dateLocale(), {
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
@@ -80,7 +81,7 @@ export function detailDate(value: string | Date): string {
     second: "2-digit",
     hour12: false,
     timeZoneName: "shortOffset",
-  }).format(d);
+  }).format(d));
 }
 
 /**

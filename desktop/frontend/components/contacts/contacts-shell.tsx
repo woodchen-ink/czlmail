@@ -1,5 +1,6 @@
 "use client";
 
+import { contactDate } from "@/lib/format";
 import { dateLocale, t } from "@/lib/i18n";
 import { useI18n } from "@/components/locale-provider";
 
@@ -1046,7 +1047,7 @@ function ContactDetailPane({
               )}
               {detail.anniversaries?.map((d, i) => (
                 <InfoRow key={`d${i}`} icon={d.kind === "birth" ? Cake : CalendarDays} label={getDateLabel()[d.kind] || d.kind || t("纪念日")}>
-                  {d.date.replace(/^--/, "")}
+                  {contactDate(d.date)}
                 </InfoRow>
               ))}
               {detail.addresses?.map((a, i) => (
