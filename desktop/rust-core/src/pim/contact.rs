@@ -6,7 +6,10 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
-use super::PimError;
+use super::{
+    PimError,
+    contact_name::{NameParts, NameStyle, full_is_automatic},
+};
 use crate::gojson::null_default;
 
 /// 联系人。映射一律按键排序 (Go 版取值前先对键排序)。
@@ -54,6 +57,22 @@ struct NameComponent {
     kind: String,
     #[serde(default, deserialize_with = "null_default")]
     value: String,
+}
+
+impl CardName {
+    fn parts(&self) -> NameParts {
+        let mut p = NameParts::default();
+        for c in &self.components {
+            p.push(&c.kind, &c.value);
+        }
+        p
+    }
+
+    /// 全名是否只是组件换了个顺序 (不算用户自己起的显示名), 见 [`full_is_automatic`]。
+    fn full_is_automatic(&self) -> bool {
+        let values: Vec<&str> = self.components.iter().map(|c| c.value.as_str()).collect();
+        full_is_automatic(&self.full, &values)
+    }
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -106,26 +125,25 @@ pub fn parse_card(raw: &str) -> Result<Card, PimError> {
 }
 
 impl Card {
-    /// 按 全名 → 姓名组件 → 昵称 → 组织 → 邮箱 的顺序取第一个非空值。
+    /// 按 全名 → 姓名组件 → 昵称 → 组织 → 邮箱 的顺序取第一个非空值, 姓名的先后按设置 (见 [`NameStyle`])。
     pub fn display_name(&self) -> String {
+        self.display_name_as(NameStyle::current())
+    }
+
+    /// 同 [`Card::display_name`], 按给定的姓名先后。
+    ///
+    /// 全名只是把组件换了个顺序 (常见于从 Exchange、手机导入的 "姓 名" 或 "姓, 名") 时不算自定义的显示名,
+    /// 按设置重新组合; 与组件不一样的全名 (如 "Míša Nováková") 是用户自己起的显示名, 原样显示。
+    pub fn display_name_as(&self, style: NameStyle) -> String {
         if let Some(name) = &self.name {
             let full = name.full.trim();
+            let parts = name.parts();
+            let composed = parts.compose(style.surname_first);
+            if !composed.is_empty() && (full.is_empty() || name.full_is_automatic()) {
+                return composed;
+            }
             if !full.is_empty() {
                 return full.to_owned();
-            }
-            let mut given = Vec::new();
-            let mut surname = Vec::new();
-            for p in &name.components {
-                match p.kind.as_str() {
-                    "given" | "given2" => given.push(p.value.as_str()),
-                    "surname" | "surname2" => surname.push(p.value.as_str()),
-                    _ => {}
-                }
-            }
-            let joined = join_name(&surname, &given);
-            let joined = joined.trim();
-            if !joined.is_empty() {
-                return joined.to_owned();
             }
         }
         if let Some(nick) = first_name(&self.nicknames) {
@@ -186,7 +204,22 @@ impl Card {
 
     /// 列表排序用, 统一小写。
     pub fn sort_name(&self) -> String {
-        crate::gostrings::to_lower(&self.display_name())
+        self.sort_name_as(NameStyle::current())
+    }
+
+    /// 同 [`Card::sort_name`]: 有名或姓时按设置的先后 (不含称谓), 否则按显示名。
+    pub fn sort_name_as(&self, style: NameStyle) -> String {
+        let key = self
+            .name
+            .as_ref()
+            .map(|n| n.parts().sort_key(style.sort_by_surname))
+            .unwrap_or_default();
+        let key = if key.is_empty() {
+            self.display_name_as(style)
+        } else {
+            key
+        };
+        crate::gostrings::to_lower(&key)
     }
 
     /// 所属通讯录 id, 已排序。
@@ -206,18 +239,7 @@ fn first_name(m: &BTreeMap<String, Named>) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// 中文名姓在前且不加空格, 西文名名在前以空格分隔。
-fn join_name(surname: &[&str], given: &[&str]) -> String {
-    let all: String = surname.iter().chain(given).copied().collect();
-    if is_cjk(&all) {
-        return all;
-    }
-    format!("{} {}", given.join(" "), surname.join(" "))
-        .trim()
-        .to_owned()
-}
-
-fn is_cjk(s: &str) -> bool {
+pub(super) fn is_cjk(s: &str) -> bool {
     s.chars().any(|r| u32::from(r) >= 0x2E80)
 }
 
@@ -271,6 +293,43 @@ mod tests {
         let c = parse_card(r#"{"emails":{"e":{"address":" a@example.com "}}}"#).unwrap();
         assert_eq!(c.display_name(), "a@example.com");
         assert_eq!(c.sort_name(), "a@example.com");
+    }
+
+    /// 全名只是组件换了顺序时按设置组合, 用户自己起的显示名原样显示; 排序键按设置取姓或名。
+    #[test]
+    fn display_name_follows_style() {
+        let given_first = NameStyle::default();
+        let surname_first = NameStyle {
+            surname_first: true,
+            sort_by_surname: true,
+        };
+        let c = parse_card(
+            r#"{"name":{"full":"Hernady Michaela","components":[{"kind":"given","value":"Michaela"},{"kind":"surname","value":"Hernady"}]}}"#,
+        )
+        .unwrap();
+        assert_eq!(c.display_name_as(given_first), "Michaela Hernady");
+        assert_eq!(c.display_name_as(surname_first), "Hernady Michaela");
+        assert_eq!(c.sort_name_as(given_first), "michaela hernady");
+        assert_eq!(c.sort_name_as(surname_first), "hernady michaela");
+
+        let c = parse_card(
+            r#"{"name":{"full":"Míša Hernady","components":[{"kind":"title","value":"Ing."},{"kind":"given","value":"Michaela"},{"kind":"surname","value":"Hernady"}]}}"#,
+        )
+        .unwrap();
+        assert_eq!(c.display_name_as(surname_first), "Míša Hernady");
+        assert_eq!(c.sort_name_as(surname_first), "hernady michaela");
+
+        let c = parse_card(
+            r#"{"name":{"full":"Ing. Jana Nováková","components":[{"kind":"title","value":"Ing."},{"kind":"given","value":"Jana"},{"kind":"surname","value":"Nováková"}]}}"#,
+        )
+        .unwrap();
+        assert_eq!(c.display_name_as(given_first), "Ing. Jana Nováková");
+        assert_eq!(c.display_name_as(surname_first), "Ing. Nováková Jana");
+        assert_eq!(c.sort_name_as(given_first), "jana nováková");
+
+        let c = parse_card(r#"{"kind":"org","name":{"full":"ACME s.r.o."}}"#).unwrap();
+        assert_eq!(c.display_name_as(surname_first), "ACME s.r.o.");
+        assert_eq!(c.sort_name_as(surname_first), "acme s.r.o.");
     }
 
     #[test]

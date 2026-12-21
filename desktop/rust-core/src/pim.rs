@@ -9,6 +9,7 @@
 
 mod alert;
 mod contact;
+mod contact_name;
 pub mod datetime;
 mod duration;
 mod error;
@@ -19,6 +20,7 @@ mod rrule;
 
 pub use alert::{Alert, parse_alerts};
 pub use contact::{Card, ContactEmail, ContactPhone, parse_card};
+pub use contact_name::{NameParts, NameStyle, full_is_automatic};
 pub use datetime::{LOCAL_DATE_TIME, format_local, parse_local_in};
 pub use duration::{format_duration, parse_duration};
 pub use error::PimError;

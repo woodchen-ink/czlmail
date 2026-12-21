@@ -14,6 +14,7 @@ import {
   Check,
   FolderInput,
   Globe,
+  Languages,
   Loader2,
   Mail,
   MapPin,
@@ -29,6 +30,7 @@ import {
   Upload,
   UserPlus,
   UserRound,
+  Users,
   UsersRound,
   X,
 } from "lucide-react";
@@ -84,6 +86,8 @@ import { primaryPersonal, supports, withFeature } from "@/lib/account-features";
 import { send } from "@/lib/app-bus";
 import { hm, shortDate } from "@/lib/date";
 import { localUrl } from "@/lib/native-bridge";
+import { relationLabel } from "@/lib/contact-names";
+import { languageName } from "@/lib/spellcheck";
 
 /** 当前范围: 全部 / 某通讯录 / 某类别。 */
 type Scope =
@@ -941,6 +945,11 @@ function ContactDetailPane({
               </h1>
               {subtitle && <p className="text-muted-foreground truncate text-sm">{subtitle}</p>}
               {detail.nickname && <p className="text-muted-foreground truncate text-sm">{t("昵称：{0}", detail.nickname)}</p>}
+              {(detail.phoneticSurname || detail.phoneticGiven) && (
+                <p className="text-muted-foreground truncate text-sm">
+                  {t("读音：{0}", [detail.phoneticSurname, detail.phoneticGiven].filter(Boolean).join(" "))}
+                </p>
+              )}
               <p className="text-muted-foreground truncate text-xs">
                 {accountName} · {book ? bookLabel(book) : ""}
               </p>
@@ -1062,6 +1071,25 @@ function ContactDetailPane({
                   <span className="select-text">{s.uri}</span>
                 </InfoRow>
               ))}
+              {detail.related?.map((r, i) => {
+                const person = r.contactId ? all.find((c) => c.accountId === accountId && c.id === r.contactId) : undefined;
+                return (
+                  <InfoRow key={`r${i}`} icon={Users} label={r.relation ? relationLabel(r.relation) : t("相关的人")}>
+                    {person ? (
+                      <button type="button" className="text-accent truncate text-left hover:underline" onClick={() => onOpen(person.accountId, person.id)}>
+                        {person.displayName}
+                      </button>
+                    ) : (
+                      <span className="select-text">{r.value}</span>
+                    )}
+                  </InfoRow>
+                );
+              })}
+              {(detail.languages ?? []).length > 0 && (
+                <InfoRow icon={Languages} label={t("首选语言")}>
+                  {detail.languages.map((l) => languageName(l.language)).join(", ")}
+                </InfoRow>
+              )}
               {detail.personalInfo?.map((p, i) => (
                 <InfoRow key={`i${i}`} icon={UserRound} label={getInfoLabel()[p.kind] || t("个人信息")}>
                   {p.value}
@@ -1167,18 +1195,19 @@ function isTrustedOnly(c: ContactSummary, books: AddressBook[]): boolean {
 function groupByInitial(list: ContactSummary[]): [string, ContactSummary[]][] {
   const map = new Map<string, ContactSummary[]>();
   for (const c of list) {
-    const name = (c.displayName || c.email || "").trim();
+    // The letter follows the sort key, so "Surname First" sorting groups by surname.
+    const name = (c.sortName || c.displayName || c.email || "").trim();
     const first = name.charAt(0);
     let k = "#";
-    if (/[a-z]/i.test(first)) k = first.toUpperCase();
+    if (/\p{Script=Latin}/u.test(first)) k = first.toLocaleUpperCase(dateLocale());
     else if (/[一-鿿]/.test(first)) k = first;
     map.set(k, [...(map.get(k) ?? []), c]);
   }
   return [...map.entries()].sort(([a], [b]) => {
     if (a === "#") return 1;
     if (b === "#") return -1;
-    const la = /[A-Z]/.test(a);
-    const lb = /[A-Z]/.test(b);
+    const la = /\p{Script=Latin}/u.test(a);
+    const lb = /\p{Script=Latin}/u.test(b);
     if (la !== lb) return la ? 1 : -1;
     return a.localeCompare(b, dateLocale());
   });

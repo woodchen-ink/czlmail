@@ -71,6 +71,8 @@ pub struct ContactSummary {
     pub kind: String,
     pub keywords: Option<Vec<String>>,
     pub has_photo: bool,
+    /// 排序键 (小写), 列表按它分组, 与 ORDER BY sort_name 一致。
+    pub sort_name: String,
 }
 
 /// 收件人补全的候选。
@@ -217,7 +219,7 @@ impl Store {
     ) -> StoreResult<Vec<ContactSummary>> {
         let mut sql = String::from(
             "SELECT account_id, id, address_book_ids, display_name, organization, emails_json, phones_json,
-                    kind, keywords_json, has_photo
+                    kind, keywords_json, has_photo, sort_name
              FROM contacts c WHERE 1 = 1",
         );
         let mut args = Vec::new();
@@ -262,7 +264,7 @@ impl Store {
             let mut stmt = db
                 .prepare(
                     "SELECT account_id, id, address_book_ids, display_name, organization, emails_json, phones_json,
-                            kind, keywords_json, has_photo
+                            kind, keywords_json, has_photo, sort_name
                      FROM contacts c
                      WHERE EXISTS (SELECT 1 FROM json_each(c.emails_json) e
                                    WHERE LOWER(TRIM(json_extract(e.value, '$.email'))) = ?1)
@@ -484,6 +486,7 @@ fn contact_summary(row: &rusqlite::Row<'_>) -> rusqlite::Result<ContactSummary> 
         kind: row.get(7)?,
         keywords: serde_json::from_str(&keywords).ok().flatten(),
         has_photo: row.get::<_, i64>(9)? != 0,
+        sort_name: row.get::<_, Option<String>>(10)?.unwrap_or_default(),
     })
 }
 

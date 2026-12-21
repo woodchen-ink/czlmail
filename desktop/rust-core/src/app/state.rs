@@ -263,6 +263,8 @@ impl App {
             }
             Err(err) => tracing::error!(error = %err, "open store"),
         }
+        // 同步写进来的联系人显示名按设置的姓名先后, 要在同步开始前设定。
+        self.apply_contact_name_style();
         self.ready.mark();
         // 界面加载完之前的通知与托盘文字也用上次的界面语言。
         if self.restore_ui_locale() {

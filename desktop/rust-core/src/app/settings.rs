@@ -10,6 +10,7 @@ use crate::{
     AppResult,
     gojson::null_default,
     gostrings,
+    pim::NameStyle,
     store::{SETTING_SENDER_AVATARS, SETTING_TRUST_ADDRESS_BOOK, StoreError, set_bool_setting},
 };
 
@@ -31,6 +32,10 @@ const SETTING_DEFAULT_IDENTITIES: &str = "defaultIdentities";
 const SETTING_MARK_READ: &str = "markRead";
 /// 发件地址(小写) → SmimeChoice 的 JSON。
 const SETTING_SMIME: &str = "smimeSigning";
+/// 联系人姓名的显示先后: given (名 姓, 默认) / surname (姓 名)。
+const SETTING_CONTACT_NAME_ORDER: &str = "contactNameOrder";
+/// 联系人列表的排序: given (按名, 默认) / surname (按姓)。
+const SETTING_CONTACT_SORT_ORDER: &str = "contactSortOrder";
 
 pub(super) fn method(name: &str) -> Option<LocalMethod> {
     Some(match name {
@@ -118,6 +123,10 @@ pub(super) struct AppSettings {
     unified_excluded_accounts: Option<Vec<String>>,
     /// 发件地址(小写) → S/MIME 签名证书与是否默认签名。
     smime_signing: Option<BTreeMap<String, SmimeChoice>>,
+    /// 联系人姓名的显示先后: given (名 姓) / surname (姓 名)。旧前端不认识, 发来 nil 时不改。
+    contact_name_order: Option<String>,
+    /// 联系人列表按名 (given) 还是按姓 (surname) 排序。
+    contact_sort_order: Option<String>,
 }
 
 /// 布尔设置的键与默认值。
@@ -225,7 +234,40 @@ fn get_settings(a: &App) -> AppResult<AppSettings> {
     s.unified_excluded_accounts = a.account_list_setting_raw(SETTING_UNIFIED_EXCLUDED);
     let raw = store.string_setting(SETTING_SMIME).unwrap_or_default();
     s.smime_signing = smime_settings(&raw);
+    let style = contact_name_style(&store);
+    s.contact_name_order = Some(name_order(style.surname_first));
+    s.contact_sort_order = Some(name_order(style.sort_by_surname));
     Ok(s)
+}
+
+/// 本机已存的联系人按当前的姓名先后重算显示名与排序键 (检索文字随显示名一起更新); 返回涉及的账号。
+fn refresh_contact_names(store: &crate::store::Store) -> AppResult<Vec<String>> {
+    let mut by_account: BTreeMap<String, Vec<crate::store::ContactRow>> = BTreeMap::new();
+    for o in store.all_contact_objects()? {
+        if let Some(row) = crate::syncer::contact_row_from(&o.raw) {
+            by_account.entry(o.account_id).or_default().push(row);
+        }
+    }
+    store.write(|tx| {
+        for (account_id, rows) in &by_account {
+            crate::store::upsert_contacts(tx, account_id, rows)?;
+        }
+        Ok(())
+    })?;
+    Ok(by_account.into_keys().collect())
+}
+
+fn name_order(surname: bool) -> String {
+    if surname { "surname" } else { "given" }.to_owned()
+}
+
+/// 存着的联系人姓名先后; 没存过或读不出时名在前、按名排序。
+fn contact_name_style(store: &crate::store::Store) -> NameStyle {
+    let surname = |key| store.string_setting(key).is_ok_and(|v| v == "surname");
+    NameStyle {
+        surname_first: surname(SETTING_CONTACT_NAME_ORDER),
+        sort_by_surname: surname(SETTING_CONTACT_SORT_ORDER),
+    }
 }
 
 fn smime_settings(raw: &str) -> Option<BTreeMap<String, SmimeChoice>> {
@@ -269,6 +311,19 @@ fn save_settings(a: &App, mut s: AppSettings) -> AppResult<()> {
         let raw = crate::gojson::to_string(&normalize_smime(smime)).unwrap_or_default();
         store.set_string_setting(SETTING_SMIME, &raw)?;
     }
+    for (key, order) in [
+        (SETTING_CONTACT_NAME_ORDER, &s.contact_name_order),
+        (SETTING_CONTACT_SORT_ORDER, &s.contact_sort_order),
+    ] {
+        if let Some(order) = order {
+            let order = if order == "surname" {
+                "surname"
+            } else {
+                "given"
+            };
+            store.set_string_setting(key, order)?;
+        }
+    }
     for (key, list) in [
         (SETTING_MUTED_ACCOUNTS, s.muted_mail_accounts),
         (SETTING_UNIFIED_EXCLUDED, s.unified_excluded_accounts),
@@ -276,6 +331,7 @@ fn save_settings(a: &App, mut s: AppSettings) -> AppResult<()> {
         let raw = crate::gojson::to_string(&list.unwrap_or_default()).unwrap_or_default();
         store.set_string_setting(key, &raw)?;
     }
+    a.apply_contact_name_style();
     a.refresh_unread_soon();
     a.emit(EVENT_SETTINGS_CHANGED, Vec::new());
     a.settings_saved();
@@ -283,6 +339,28 @@ fn save_settings(a: &App, mut s: AppSettings) -> AppResult<()> {
 }
 
 impl App {
+    /// 按存着的设置设定联系人姓名的先后 (启动时与改设置后); 与原来不同时重算本机已存的显示名与排序键,
+    /// 并让通讯录界面重读。
+    pub(super) fn apply_contact_name_style(&self) {
+        let Ok(store) = self.store() else {
+            return;
+        };
+        if !contact_name_style(&store).apply() {
+            return;
+        }
+        match refresh_contact_names(&store) {
+            Ok(accounts) => {
+                for account_id in accounts {
+                    self.emit(
+                        super::sync_events::EVENT_PIM_CHANGED,
+                        vec![serde_json::json!({"accountId": account_id, "type": "ContactCard"})],
+                    );
+                }
+            }
+            Err(err) => tracing::warn!(error = %err, "refresh contact names"),
+        }
+    }
+
     /// 读一个「账号 id 列表」类设置, 读不到或格式不对时是空列表。
     pub(super) fn account_list_setting(&self, key: &str) -> Vec<String> {
         self.account_list_setting_raw(key).unwrap_or_default()
@@ -435,7 +513,7 @@ mod tests {
                 "meetingSuggestions": true, "conversationView": true, "listDateGroups": false, "signatureSeparator": true, "readReceiptDefault": false,
                 "warnEmptySubject": true, "warnMissingAttachment": true, "defaultIdentities": {},
                 "defaultComposeAccount": "", "mutedMailAccounts": [], "unifiedExcludedAccounts": [],
-                "smimeSigning": {},
+                "smimeSigning": {}, "contactNameOrder": "given", "contactSortOrder": "given",
             })
         );
 

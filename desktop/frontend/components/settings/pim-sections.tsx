@@ -9,7 +9,8 @@ import { toast } from "sonner";
 
 import { calendarColor } from "@/components/calendar/calendar-utils";
 import { bookLabel } from "@/components/contacts/contact-editor";
-import { AccountPicker, Card, Row, SectionTitle, useAccounts } from "@/components/settings/ui";
+import { AccountPicker, Card, Divider, Row, SectionTitle, useAccounts, useSettings } from "@/components/settings/ui";
+import { OptionSelect } from "@/components/option-select";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -172,6 +173,7 @@ export function AddressBooksSection({ active }: { active: boolean }) {
   useI18n();
   const systemSync = useSystemSync(active, "contacts");
   const { accounts, accountId, setAccountId } = useAccounts(active, "contacts");
+  const { settings, save } = useSettings(active);
   const [books, setBooks] = useState<AddressBook[] | null>(null);
   const [edit, setEdit] = useState<Edit | null>(null);
   const [del, setDel] = useState<AddressBook | null>(null);
@@ -234,6 +236,31 @@ export function AddressBooksSection({ active }: { active: boolean }) {
             );
           })
         )}
+      </Card>
+      <Card>
+        <Row title={t("姓名顺序")} desc={t("联系人列表、详情与写信时的收件人建议里姓名的先后。联系人自己设了显示的姓名时不受影响。")}>
+          <OptionSelect
+            value={settings?.contactNameOrder || "given"}
+            disabled={!settings}
+            onChange={(v) => save({ contactNameOrder: v })}
+            options={[
+              ["given", t("名 姓")],
+              ["surname", t("姓 名")],
+            ]}
+          />
+        </Row>
+        <Divider />
+        <Row title={t("联系人排序")} desc={t("联系人列表按名还是按姓排序")}>
+          <OptionSelect
+            value={settings?.contactSortOrder || "given"}
+            disabled={!settings}
+            onChange={(v) => save({ contactSortOrder: v })}
+            options={[
+              ["given", t("按名")],
+              ["surname", t("按姓")],
+            ]}
+          />
+        </Row>
       </Card>
       {systemSync.shown && (
         <Card>

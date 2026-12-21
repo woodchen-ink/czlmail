@@ -3,7 +3,7 @@
 import { t } from "@/lib/i18n";
 import { useI18n } from "@/components/locale-provider";
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Camera, ChevronDown, Loader2, Plus, Search, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 
@@ -17,6 +17,8 @@ import { cn } from "@/lib/utils";
 import { api, errorMessage, type Account, type AddressBook, type ContactForm, type ContactSummary } from "@/lib/api";
 import { main } from "@/wailsjs/go/models";
 import { blockOnInvalidField, DateInput } from "@/components/date-input";
+import { CONTACT_LANGUAGES, composeName, getRelationKinds } from "@/lib/contact-names";
+import { languageName } from "@/lib/spellcheck";
 
 export function bookLabel(b: AddressBook): string {
   return b.name === "Trusted Senders" ? t("信任的发件人") : b.name;
@@ -35,6 +37,9 @@ export function emptyContact(kind: "individual" | "org" | "group", accountId: st
     surname: "",
     suffix: "",
     nickname: "",
+    fullName: "",
+    phoneticGiven: "",
+    phoneticSurname: "",
     organization: "",
     department: "",
     jobTitle: "",
@@ -45,6 +50,8 @@ export function emptyContact(kind: "individual" | "org" | "group", accountId: st
     onlineServices: [],
     anniversaries: [],
     personalInfo: [],
+    related: [],
+    languages: [],
     keywords: [],
     notes: "",
     photo: "",
@@ -110,7 +117,7 @@ export function ContactEditor({ initial, books, accounts, candidates, allKeyword
   const writable = books.filter((b) => (!b.myRights || b.myRights.mayWrite) && (isNew || b.accountId === initial.accountId));
 
   const set = <K extends keyof ContactForm>(key: K, value: ContactForm[K]) => setF((prev) => main.ContactForm.createFrom({ ...prev, [key]: value }));
-  function setItem<K extends "emails" | "phones" | "addresses" | "onlineServices" | "anniversaries" | "personalInfo">(
+  function setItem<K extends "emails" | "phones" | "addresses" | "onlineServices" | "anniversaries" | "personalInfo" | "related" | "languages">(
     key: K,
     index: number,
     patch: Partial<ContactForm[K][number]>,
@@ -119,12 +126,40 @@ export function ContactEditor({ initial, books, accounts, candidates, allKeyword
     list[index] = { ...(list[index] as object), ...patch };
     set(key, list as ContactForm[K]);
   }
-  function addItem<K extends "emails" | "phones" | "addresses" | "onlineServices" | "anniversaries" | "personalInfo">(key: K, item: ContactForm[K][number]) {
+  function addItem<K extends "emails" | "phones" | "addresses" | "onlineServices" | "anniversaries" | "personalInfo" | "related" | "languages">(key: K, item: ContactForm[K][number]) {
     set(key, [...((f[key] as unknown[]) ?? []), item] as ContactForm[K]);
   }
-  function removeItem<K extends "emails" | "phones" | "addresses" | "onlineServices" | "anniversaries" | "personalInfo">(key: K, index: number) {
+  function removeItem<K extends "emails" | "phones" | "addresses" | "onlineServices" | "anniversaries" | "personalInfo" | "related" | "languages">(key: K, index: number) {
     set(key, ((f[key] as unknown[]) ?? []).filter((_, i) => i !== index) as ContactForm[K]);
   }
+
+  // 「显示的姓名」留空时的样子, 按设置里的姓名顺序。
+  const [surnameFirst, setSurnameFirst] = useState(false);
+  useEffect(() => {
+    api
+      .getSettings()
+      .then((s) => setSurnameFirst(s.contactNameOrder === "surname"))
+      .catch(() => {});
+  }, []);
+  const autoName = composeName(f, surnameFirst);
+
+  // 相关的人可以从同账号的联系人里选, 也可以只写名字。
+  const people = useMemo(
+    () => candidates.filter((c) => c.accountId === f.accountId && c.kind !== "group" && c.id !== f.id && c.displayName),
+    [candidates, f.accountId, f.id],
+  );
+  const personName = (r: { value: string; contactId?: string }) =>
+    (r.contactId && people.find((c) => c.id === r.contactId)?.displayName) || r.value;
+  const languageOptions = useMemo(() => {
+    const codes = [...CONTACT_LANGUAGES];
+    for (const l of f.languages ?? []) if (l.language && !codes.includes(l.language)) codes.push(l.language);
+    return codes.map((c) => [c, languageName(c)] as const);
+  }, [f.languages]);
+  const relationOptions = useMemo(() => {
+    const kinds = getRelationKinds();
+    for (const r of f.related ?? []) if (r.relation && !kinds.some(([k]) => k === r.relation)) kinds.push([r.relation, r.relation]);
+    return kinds;
+  }, [f.related]);
 
   const members = useMemo(() => {
     const ids = new Set(f.memberIds ?? []);
@@ -171,6 +206,8 @@ export function ContactEditor({ initial, books, accounts, candidates, allKeyword
         onlineServices: (f.onlineServices ?? []).filter((s) => s.uri.trim()),
         anniversaries: (f.anniversaries ?? []).filter((d) => d.date.trim()),
         personalInfo: (f.personalInfo ?? []).filter((i) => i.value.trim()),
+        related: (f.related ?? []).filter((r) => r.value.trim()),
+        languages: (f.languages ?? []).filter((l) => l.language.trim()),
       });
       const id = await api.saveContact(clean);
       toast.success(isNew ? t("已创建") : t("已保存"));
@@ -335,7 +372,25 @@ export function ContactEditor({ initial, books, accounts, candidates, allKeyword
                   <Text label={t("后缀")} value={f.suffix} onChange={(v) => set("suffix", v)} placeholder={t("如 Jr.")} />
                   <Text label={t("中间名")} value={f.middle} onChange={(v) => set("middle", v)} />
                   <Text label={t("昵称")} value={f.nickname} onChange={(v) => set("nickname", v)} />
+                  <div className="col-span-2 flex flex-col gap-1.5">
+                    <Text
+                      label={t("显示的姓名")}
+                      value={f.fullName}
+                      onChange={(v) => set("fullName", v)}
+                      placeholder={autoName ? t("自动：{0}", autoName) : undefined}
+                    />
+                    <p className="text-muted-foreground text-xs">{t("留空时按「设置 → 通讯录」里的姓名顺序组合。")}</p>
+                  </div>
                 </div>
+              )}
+
+              {f.kind !== "org" && (
+                <Collapsible title={t("姓名读音")} defaultOpen={!!(f.phoneticGiven || f.phoneticSurname)}>
+                  <div className="grid grid-cols-2 gap-3">
+                    <Text label={t("姓（读音）")} value={f.phoneticSurname} onChange={(v) => set("phoneticSurname", v)} />
+                    <Text label={t("名（读音）")} value={f.phoneticGiven} onChange={(v) => set("phoneticGiven", v)} />
+                  </div>
+                </Collapsible>
               )}
 
               <ListSection label={t("邮箱")} onAdd={() => addItem("emails", { value: "", context: "", feature: "", label: "" })}>
@@ -414,6 +469,54 @@ export function ContactEditor({ initial, books, accounts, candidates, allKeyword
                         allowNoYear
                         value={d.date}
                         onChange={(v) => setItem("anniversaries", i, { date: v })}
+                      />
+                    </Row>
+                  ))}
+                </ListSection>
+              </Collapsible>
+
+              {f.kind !== "org" && (
+                <Collapsible title={t("相关的人")} defaultOpen={(f.related ?? []).length > 0}>
+                  <ListSection onAdd={() => addItem("related", { value: "", relation: "spouse" })}>
+                    {(f.related ?? []).map((r, i) => (
+                      <Row key={i} onRemove={() => removeItem("related", i)}>
+                        <OptionSelect
+                          value={r.relation}
+                          options={relationOptions}
+                          onChange={(v) => setItem("related", i, { relation: v })}
+                          className="w-36 shrink-0"
+                        />
+                        <Input
+                          value={personName(r)}
+                          list="contact-people"
+                          placeholder={t("姓名或联系人")}
+                          onChange={(e) => {
+                            const text = e.target.value;
+                            const match = people.find((c) => c.displayName === text);
+                            setItem("related", i, { value: text, contactId: match?.id ?? "" });
+                          }}
+                        />
+                      </Row>
+                    ))}
+                  </ListSection>
+                  <datalist id="contact-people">
+                    {people.map((c) => (
+                      <option key={c.id} value={c.displayName} />
+                    ))}
+                  </datalist>
+                </Collapsible>
+              )}
+
+              <Collapsible title={t("首选语言")} defaultOpen={(f.languages ?? []).length > 0}>
+                <ListSection onAdd={() => addItem("languages", { language: "" })}>
+                  {(f.languages ?? []).map((l, i) => (
+                    <Row key={i} onRemove={() => removeItem("languages", i)}>
+                      <OptionSelect
+                        value={l.language}
+                        options={languageOptions}
+                        onChange={(v) => setItem("languages", i, { language: v })}
+                        placeholder={t("请选择")}
+                        className="w-full"
                       />
                     </Row>
                   ))}

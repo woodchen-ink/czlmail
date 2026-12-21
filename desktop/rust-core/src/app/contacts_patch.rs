@@ -12,10 +12,10 @@ use regex::Regex;
 use serde_json::{Map, Value, json};
 
 use super::contacts_form::{
-    ContactAddress, ContactDate, ContactField, ContactForm, ContactInfo, ContactService,
-    contact_form_from, items,
+    ContactAddress, ContactDate, ContactField, ContactForm, ContactInfo, ContactLanguage,
+    ContactService, contact_form_from, items,
 };
-use crate::{AppError, AppResult};
+use crate::{AppError, AppResult, pim::NameParts};
 
 /// Go 正则的 `\s` 只是 ASCII 空白, `\d` 只是 ASCII 数字。
 static EMAIL_PATTERN: LazyLock<Option<Regex>> =
@@ -26,6 +26,8 @@ static DATE_PATTERN: LazyLock<Option<Regex>> =
 /// 保存联系人时服务器上的原卡片 (取自本机缓存)。
 pub(super) struct ContactOrig {
     form: ContactForm,
+    /// 原卡片的 name (组件以外的 sortAs、phoneticSystem 等要保留)。
+    name: Map<String, Value>,
     /// 属性名 → 条目 key → 条目。
     entries: BTreeMap<String, BTreeMap<String, Map<String, Value>>>,
 }
@@ -43,6 +45,8 @@ impl ContactOrig {
             "links",
             "anniversaries",
             "personalInfo",
+            "relatedTo",
+            "preferredLanguages",
         ] {
             if let Some(v) = top.get(name)
                 && let Ok(Some(m)) = serde_json::from_value::<
@@ -52,8 +56,14 @@ impl ContactOrig {
                 entries.insert(name.to_owned(), m);
             }
         }
+        let name = top
+            .get("name")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
         Some(Self {
             form: contact_form_from(raw),
+            name,
             entries,
         })
     }
@@ -106,6 +116,17 @@ impl ContactOrig {
         o.filter(|_| !key.is_empty())
             .and_then(|o| {
                 items(&o.form.anniversaries)
+                    .iter()
+                    .find(|v| v.key == key)
+                    .cloned()
+            })
+            .unwrap_or_default()
+    }
+
+    fn language(o: Option<&Self>, key: &str) -> ContactLanguage {
+        o.filter(|_| !key.is_empty())
+            .and_then(|o| {
+                items(&o.form.languages)
                     .iter()
                     .find(|v| v.key == key)
                     .cloned()
@@ -233,18 +254,25 @@ pub(super) fn contact_props(
     }
 
     let mut comps = Vec::new();
+    let mut phonetic = String::new();
     if kind != "org" {
-        for (k, v) in [
-            ("title", &f.prefix),
-            ("given", &f.given),
-            ("given2", &f.middle),
-            ("surname", &f.surname),
-            ("generation", &f.suffix),
+        for (k, v, ph) in [
+            ("title", &f.prefix, ""),
+            ("given", &f.given, f.phonetic_given.trim()),
+            ("given2", &f.middle, ""),
+            ("surname", &f.surname, f.phonetic_surname.trim()),
+            ("generation", &f.suffix, ""),
         ] {
             let v = v.trim();
-            if !v.is_empty() {
-                comps.push(json!({"kind": k, "value": v}));
+            if v.is_empty() {
+                continue;
             }
+            let mut c = json!({"kind": k, "value": v});
+            if !ph.is_empty() {
+                c["phonetic"] = json!(ph);
+                phonetic.push_str(ph);
+            }
+            comps.push(c);
         }
     }
     if kind == "org" && org.is_empty() {
@@ -259,7 +287,7 @@ pub(super) fn contact_props(
     } else {
         props.insert(
             "name".into(),
-            json!({"components": comps, "isOrdered": true, "full": full_name(f)}),
+            Value::Object(name_prop(f, o, comps, &phonetic)),
         );
     }
 
@@ -481,6 +509,20 @@ pub(super) fn contact_props(
     }
     props.insert("personalInfo".into(), info.value());
 
+    props.insert("relatedTo".into(), related_prop(f, o));
+
+    let mut langs = ContactOrig::list(o, "preferredLanguages", "lang");
+    for (i, l) in items(&f.languages).iter().enumerate() {
+        let v = l.language.trim();
+        if v.is_empty() {
+            continue;
+        }
+        let was = ContactOrig::language(o, &l.key);
+        let (entry, fresh) = langs.entry(&l.key, i);
+        put(entry, fresh, v != was.language, "language", json!(v));
+    }
+    props.insert("preferredLanguages".into(), langs.value());
+
     let keywords: Map<String, Value> = items(&f.keywords)
         .iter()
         .map(|k| k.trim())
@@ -530,21 +572,95 @@ pub(super) fn drop_unchanged(
     });
 }
 
-/// 显示用的全名: 中文姓名姓在前且不加空格, 其余按 名 中间名 姓 用空格连接。
+/// 写进 name.full 的全名: 自己起的显示名原样写; 没有时按 名 中间名 姓 组合 (vCard 的 FN 由它生成,
+/// 别的客户端多半直接显示它), 中文姓名姓在前且不加空格。
 fn full_name(f: &ContactForm) -> String {
-    let parts = |order: [&String; 5]| -> Vec<String> {
-        order
-            .iter()
-            .map(|v| v.trim())
-            .filter(|v| !v.is_empty())
-            .map(str::to_owned)
-            .collect()
-    };
-    let joined = parts([&f.prefix, &f.surname, &f.middle, &f.given, &f.suffix]).concat();
-    if joined.chars().any(|r| u32::from(r) >= 0x2E80) {
-        return joined;
+    let custom = f.full_name.trim();
+    if !custom.is_empty() {
+        return custom.to_owned();
     }
-    parts([&f.prefix, &f.given, &f.middle, &f.surname, &f.suffix]).join(" ")
+    NameParts {
+        prefix: f.prefix.trim().to_owned(),
+        given: f.given.trim().to_owned(),
+        middle: f.middle.trim().to_owned(),
+        surname: f.surname.trim().to_owned(),
+        suffix: f.suffix.trim().to_owned(),
+    }
+    .compose(false)
+}
+
+/// 个人姓名的 name 属性。以原卡片的 name 为底, 换掉组件与全名: 读音的书写系统 (phoneticSystem /
+/// phoneticScript) 保留; 名或姓改了时去掉 sortAs, 免得别的客户端按旧名字排序。
+fn name_prop(
+    f: &ContactForm,
+    o: Option<&ContactOrig>,
+    comps: Vec<Value>,
+    phonetic: &str,
+) -> Map<String, Value> {
+    let mut name = o.map(|o| o.name.clone()).unwrap_or_default();
+    for k in ["components", "isOrdered", "defaultSeparator", "full"] {
+        name.remove(k);
+    }
+    if let Some(o) = o
+        && (o.form.given.trim() != f.given.trim() || o.form.surname.trim() != f.surname.trim())
+    {
+        name.remove("sortAs");
+    }
+    if phonetic.is_empty() {
+        name.remove("phoneticScript");
+        name.remove("phoneticSystem");
+    } else if !name.contains_key("phoneticScript") && !name.contains_key("phoneticSystem") {
+        // RFC 9553: 组件带 phonetic 时 phoneticSystem 与 phoneticScript 至少要有一个。
+        name.insert("phoneticScript".into(), json!(phonetic_script(phonetic)));
+    }
+    name.insert("components".into(), Value::Array(comps));
+    name.insert("isOrdered".into(), Value::Bool(true));
+    name.insert("full".into(), json!(full_name(f)));
+    name
+}
+
+/// 读音所用文字的 ISO 15924 代码: 假名 Hrkt、韩文 Hang、西里尔 Cyrl, 其余 (拼音、拉丁转写) Latn。
+fn phonetic_script(s: &str) -> &'static str {
+    let any = |lo: u32, hi: u32| s.chars().any(|c| (lo..=hi).contains(&u32::from(c)));
+    if any(0x3040, 0x30FF) || any(0x31F0, 0x31FF) || any(0xFF66, 0xFF9F) {
+        "Hrkt"
+    } else if any(0xAC00, 0xD7AF) || any(0x1100, 0x11FF) || any(0x3130, 0x318F) {
+        "Hang"
+    } else if any(0x0400, 0x04FF) {
+        "Cyrl"
+    } else {
+        "Latn"
+    }
+}
+
+/// relatedTo: 键是对方的 uid 或名字。键没变时以原条目为底 (保留编辑器只显示一个的其它关系种类),
+/// 只有关系种类改了才重写 relation。
+fn related_prop(f: &ContactForm, o: Option<&ContactOrig>) -> Value {
+    let orig = o.and_then(|o| o.entries.get("relatedTo"));
+    let mut out = Map::new();
+    for r in items(&f.related) {
+        let target = r.value.trim();
+        if target.is_empty() || out.contains_key(target) {
+            continue;
+        }
+        let kept = (r.key == target)
+            .then(|| orig.and_then(|m| m.get(target)))
+            .flatten();
+        let was = o
+            .and_then(|o| items(&o.form.related).iter().find(|v| v.key == target))
+            .map(|v| v.relation.as_str());
+        let mut entry = kept.cloned().unwrap_or_default();
+        if kept.is_none() || was != Some(r.relation.as_str()) {
+            if r.relation.trim().is_empty() {
+                entry.remove("relation");
+            } else {
+                let kinds = Map::from_iter([(r.relation.trim().to_owned(), Value::Bool(true))]);
+                entry.insert("relation".into(), Value::Object(kinds));
+            }
+        }
+        out.insert(target.to_owned(), Value::Object(entry));
+    }
+    null_if_empty(out)
 }
 
 /// 照片的 media 条目, 媒体类型取自 data URI。
@@ -590,7 +706,7 @@ fn now_rfc3339() -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{super::contacts_form::ContactRelation, *};
 
     /// 带编辑器不管的属性: pref、多个 context / feature、links 的 kind 与 mediaType、
     /// 地址的 countryCode 与细分分量、第二个组织。
@@ -719,6 +835,100 @@ mod tests {
             let name = s["service"].as_str().unwrap_or_default();
             assert!(!name.is_empty() && name != "网站", "{s}");
         }
+    }
+
+    /// Exchange 导入的 "姓 名" 全名: 没改姓名就不发 name; 起了显示名、填了读音时写进 name,
+    /// 原 name 里编辑器不管的部分 (phoneticSystem) 保留, 改了名或姓时去掉 sortAs。
+    #[test]
+    fn test_contact_patch_display_name_and_phonetic() {
+        const RAW: &str = r#"{"id":"c1","uid":"u1","kind":"individual",
+            "name":{"full":"Hernady Michaela","sortAs":{"surname":"Hernady"},"phoneticSystem":"ipa",
+                "components":[{"kind":"given","value":"Michaela"},{"kind":"surname","value":"Hernady"}]},
+            "relatedTo":{"Jan":{"relation":{"friend":true,"x-boss":true},"note":"keep"}},
+            "preferredLanguages":{"l1":{"language":"cs","pref":1}}}"#;
+        let o = ContactOrig::new(RAW).unwrap();
+        let patch = |edit: &dyn Fn(&mut ContactForm)| {
+            let mut f = contact_form_from(RAW);
+            edit(&mut f);
+            let mut props = contact_props(&f, Some(&o)).unwrap();
+            drop_unchanged(&mut props, &f, Some(&o));
+            props
+        };
+
+        let props = patch(&|f| {
+            f.phones = Some(vec![ContactField {
+                value: "+420 1".into(),
+                ..ContactField::default()
+            }])
+        });
+        assert!(!props.contains_key("name"), "{props:?}");
+        assert!(!props.contains_key("relatedTo"), "{props:?}");
+        assert!(!props.contains_key("preferredLanguages"), "{props:?}");
+
+        let props = patch(&|f| f.full_name = "Míša Hernady".into());
+        assert_eq!(props["name"]["full"], json!("Míša Hernady"));
+        assert_eq!(props["name"]["sortAs"]["surname"], json!("Hernady"));
+        assert!(
+            props["name"].get("phoneticSystem").is_none(),
+            "no phonetic left"
+        );
+
+        let props = patch(&|f| {
+            f.phonetic_given = "ミカエラ".into();
+            f.given = "Míša".into();
+        });
+        let name = &props["name"];
+        assert_eq!(name["full"], json!("Míša Hernady"));
+        assert_eq!(name["components"][0]["phonetic"], json!("ミカエラ"));
+        assert_eq!(name["phoneticSystem"], json!("ipa"));
+        assert!(name.get("phoneticScript").is_none());
+        assert!(name.get("sortAs").is_none());
+
+        let props = patch(&|f| {
+            let r = f.related.as_mut().unwrap();
+            r.push(ContactRelation {
+                value: "urn:uuid:u9".into(),
+                relation: "spouse".into(),
+                ..ContactRelation::default()
+            });
+            f.languages.as_mut().unwrap().push(ContactLanguage {
+                language: "en".into(),
+                ..ContactLanguage::default()
+            });
+        });
+        let related = entries_of(&props["relatedTo"]);
+        assert_eq!(related["Jan"]["relation"]["x-boss"], json!(true));
+        assert_eq!(related["Jan"]["note"], json!("keep"));
+        assert_eq!(
+            related["urn:uuid:u9"],
+            json!({"relation": {"spouse": true}})
+        );
+        let langs = entries_of(&props["preferredLanguages"]);
+        assert_eq!(langs["l1"], json!({"language": "cs", "pref": 1}));
+        assert_eq!(langs.len(), 2);
+
+        let props = patch(&|f| f.related.as_mut().unwrap()[0].relation = "colleague".into());
+        assert_eq!(
+            entries_of(&props["relatedTo"])["Jan"],
+            json!({"relation": {"colleague": true}, "note": "keep"})
+        );
+    }
+
+    #[test]
+    fn phonetic_scripts() {
+        let f = ContactForm {
+            given: "三".into(),
+            surname: "张".into(),
+            phonetic_given: "sān".into(),
+            phonetic_surname: "zhāng".into(),
+            ..ContactForm::default()
+        };
+        let props = contact_props(&f, None).unwrap();
+        assert_eq!(props["name"]["phoneticScript"], json!("Latn"));
+        assert_eq!(props["name"]["components"][1]["phonetic"], json!("zhāng"));
+        assert_eq!(phonetic_script("みかえら"), "Hrkt");
+        assert_eq!(phonetic_script("미카엘라"), "Hang");
+        assert_eq!(phonetic_script("Микаэла"), "Cyrl");
     }
 
     #[test]
