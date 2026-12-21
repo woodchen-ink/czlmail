@@ -71,6 +71,8 @@ pub struct ContactSummary {
     pub kind: String,
     pub keywords: Option<Vec<String>>,
     pub has_photo: bool,
+    /// 排序键 (小写), 列表按它分组, 与 ORDER BY sort_name 一致。
+    pub sort_name: String,
 }
 
 /// 收件人补全的候选。
@@ -147,13 +149,6 @@ pub fn upsert_contacts(
         let phones = gojson::to_string(&c.phones).map_err(StoreError::Encode)?;
         let keywords = gojson::to_string(&c.keywords).map_err(StoreError::Encode)?;
 
-        let search: Vec<&str> = [c.display_name.as_str(), c.organization.as_str()]
-            .into_iter()
-            .chain(c.emails.iter().map(|e| e.email.as_str()))
-            .chain(c.phones.iter().map(String::as_str))
-            .chain(c.keywords.iter().map(String::as_str))
-            .collect();
-
         stmt.execute(params![
             account_id,
             c.id,
@@ -167,13 +162,33 @@ pub fn upsert_contacts(
             c.organization,
             c.raw,
             c.updated_at,
-            to_lower(&search.join(" ")),
+            search_text(c),
             keywords,
             i64::from(c.has_photo),
         ])
         .map_err(StoreError::query)?;
     }
     Ok(())
+}
+
+/// 联系人的检索文字 (小写): 显示名、组织、邮箱、电话与类别。
+fn search_text(c: &ContactRow) -> String {
+    let parts: Vec<&str> = [c.display_name.as_str(), c.organization.as_str()]
+        .into_iter()
+        .chain(c.emails.iter().map(|e| e.email.as_str()))
+        .chain(c.phones.iter().map(String::as_str))
+        .chain(c.keywords.iter().map(String::as_str))
+        .collect();
+    to_lower(&parts.join(" "))
+}
+
+/// [`Store::recompute_contact_names`] 里一行要改成的样子。
+struct Renamed {
+    account_id: String,
+    id: String,
+    display_name: String,
+    sort_name: String,
+    search_text: String,
 }
 
 impl Store {
@@ -217,7 +232,7 @@ impl Store {
     ) -> StoreResult<Vec<ContactSummary>> {
         let mut sql = String::from(
             "SELECT account_id, id, address_book_ids, display_name, organization, emails_json, phones_json,
-                    kind, keywords_json, has_photo
+                    kind, keywords_json, has_photo, sort_name
              FROM contacts c WHERE 1 = 1",
         );
         let mut args = Vec::new();
@@ -262,7 +277,7 @@ impl Store {
             let mut stmt = db
                 .prepare(
                     "SELECT account_id, id, address_book_ids, display_name, organization, emails_json, phones_json,
-                            kind, keywords_json, has_photo
+                            kind, keywords_json, has_photo, sort_name
                      FROM contacts c
                      WHERE EXISTS (SELECT 1 FROM json_each(c.emails_json) e
                                    WHERE LOWER(TRIM(json_extract(e.value, '$.email'))) = ?1)
@@ -303,6 +318,67 @@ impl Store {
                 |row| row.get(0),
             )
             .map_err(StoreError::query)
+        })
+    }
+
+    /// 按 `row_from` (原文 → 落库形态) 重算全部联系人的显示名与排序键, 检索文字跟着更新; 返回有变化的账号 (已排序)。
+    ///
+    /// 只改这三列, 且只改算出来不一样的行。读与写在同一个写事务里, 原文逐行读、不整批留在内存 (原文带照片):
+    /// 同步写入的行排在它前面或后面, 不会被这里用旧原文盖掉。
+    pub fn recompute_contact_names(
+        &self,
+        row_from: impl Fn(&str) -> Option<ContactRow>,
+    ) -> StoreResult<Vec<String>> {
+        self.write(|tx| {
+            let mut renamed = Vec::new();
+            {
+                let mut stmt = tx
+                    .prepare(
+                        "SELECT account_id, id, raw_json, display_name, sort_name FROM contacts",
+                    )
+                    .map_err(StoreError::query)?;
+                let mut rows = stmt.query([]).map_err(StoreError::query)?;
+                while let Some(row) = rows.next().map_err(StoreError::query)? {
+                    let raw: String = row.get(2).map_err(StoreError::query)?;
+                    let Some(c) = row_from(&raw) else {
+                        continue;
+                    };
+                    let display: Option<String> = row.get(3).map_err(StoreError::query)?;
+                    let sort: Option<String> = row.get(4).map_err(StoreError::query)?;
+                    if display.as_deref() == Some(c.display_name.as_str())
+                        && sort.as_deref() == Some(c.sort_name.as_str())
+                    {
+                        continue;
+                    }
+                    renamed.push(Renamed {
+                        account_id: row.get(0).map_err(StoreError::query)?,
+                        id: row.get(1).map_err(StoreError::query)?,
+                        search_text: search_text(&c),
+                        display_name: c.display_name,
+                        sort_name: c.sort_name,
+                    });
+                }
+            }
+            let mut stmt = tx
+                .prepare(
+                    "UPDATE contacts SET display_name = ?, sort_name = ?, search_text = ?
+                     WHERE account_id = ? AND id = ?",
+                )
+                .map_err(StoreError::query)?;
+            for r in &renamed {
+                stmt.execute(params![
+                    r.display_name,
+                    r.sort_name,
+                    r.search_text,
+                    r.account_id,
+                    r.id
+                ])
+                .map_err(StoreError::query)?;
+            }
+            let mut accounts: Vec<String> = renamed.into_iter().map(|r| r.account_id).collect();
+            accounts.sort();
+            accounts.dedup();
+            Ok(accounts)
         })
     }
 
@@ -484,6 +560,7 @@ fn contact_summary(row: &rusqlite::Row<'_>) -> rusqlite::Result<ContactSummary> 
         kind: row.get(7)?,
         keywords: serde_json::from_str(&keywords).ok().flatten(),
         has_photo: row.get::<_, i64>(9)? != 0,
+        sort_name: row.get::<_, Option<String>>(10)?.unwrap_or_default(),
     })
 }
 
@@ -573,6 +650,46 @@ mod tests {
         let json = serde_json::to_value(&all[0]).unwrap();
         assert_eq!(json["addressBookIds"][0], "b1");
         assert_eq!(json["hasPhoto"], false);
+    }
+
+    /// 重算显示名: 只动算出来不一样的行, 检索文字跟着换, 原文与别的列不碰。
+    #[test]
+    fn recompute_contact_names_updates_changed_rows_only() {
+        let (store, _dir) = testing::open();
+        store
+            .write(|tx| {
+                upsert_contacts(
+                    tx,
+                    "a",
+                    &[contact("c1", "Nováková Jana", "jana@example.com", "b1")],
+                )?;
+                upsert_contacts(tx, "b", &[contact("c2", "Bob", "bob@example.com", "b1")])
+            })
+            .unwrap();
+        let rename = |raw: &str| {
+            assert_eq!(raw, "{}");
+            Some(ContactRow {
+                display_name: "Jana Nováková".to_owned(),
+                sort_name: "jana nováková".to_owned(),
+                emails: vec![ContactEmailRow {
+                    email: "jana@example.com".to_owned(),
+                    label: String::new(),
+                }],
+                ..ContactRow::default()
+            })
+        };
+        // c2 也会被改名 (闭包不看原文), 所以两个账号都有变化。
+        assert_eq!(store.recompute_contact_names(rename).unwrap(), ["a", "b"]);
+        let got = store.contacts("a", "", "", 10).unwrap();
+        assert_eq!(got[0].display_name, "Jana Nováková");
+        assert_eq!(got[0].sort_name, "jana nováková");
+        assert_eq!(got[0].email, "jana@example.com");
+        assert_eq!(store.contacts("", "", "jana nov", 10).unwrap().len(), 2);
+        assert_eq!(store.contact_uids("a").unwrap()["c1"], "uid-c1");
+        // 再算一遍没有变化; 解析不了的行原样留着。
+        assert!(store.recompute_contact_names(rename).unwrap().is_empty());
+        assert!(store.recompute_contact_names(|_| None).unwrap().is_empty());
+        assert_eq!(store.contacts("", "", "", 10).unwrap().len(), 2);
     }
 
     // 往来邮件与收件人补全都用 LIKE ... ESCAPE '\'; 转义符丢了时 SQLite 直接报错,

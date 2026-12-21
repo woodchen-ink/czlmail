@@ -6,7 +6,10 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
 
-use crate::{gojson::null_default, pim::parse_card};
+use crate::{
+    gojson::null_default,
+    pim::{full_is_automatic, parse_card},
+};
 
 /// 早期版本把 links 转成在线服务时写进 service 的固定中文名; 读到时按网站处理。
 pub(super) const LEGACY_LINK_SERVICE: &str = "网站";
@@ -82,6 +85,32 @@ pub(super) struct ContactInfo {
     pub(super) level: String,
 }
 
+/// 相关的人 (JSContact relatedTo)。服务器以对方的 uid 或一段文字为键。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub(super) struct ContactRelation {
+    /// 原卡片里的键, 新加的条目为空; 键没变时保存沿用原条目 (保留编辑器不管的关系种类)。
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub(super) key: String,
+    /// 对方的名字 (文字), 或指向通讯录里联系人的 uid。
+    pub(super) value: String,
+    /// 关系种类: spouse / child / parent / sibling / friend / colleague ... (RFC 9553 的 relation), 空为未注明。
+    pub(super) relation: String,
+    /// value 是同账号某个联系人的 uid 时, 那个联系人的 id (界面据此显示其名字); 保存时由 id 换回 uid。
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub(super) contact_id: String,
+}
+
+/// 偏好的语言 (JSContact preferredLanguages)。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub(super) struct ContactLanguage {
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub(super) key: String,
+    /// 语言标签 (BCP 47), 如 cs、en-GB。
+    pub(super) language: String,
+}
+
 /// 联系人的完整可编辑形态, 读写共用。列表在 Go 里是 nil 切片时给界面 null。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -99,6 +128,12 @@ pub(super) struct ContactForm {
     pub(super) surname: String,
     pub(super) suffix: String,
     pub(super) nickname: String,
+    /// 自己起的显示名 (name.full); 空表示按姓名自动组合 (先后见设置)。
+    /// 全名只是姓名换了个顺序 (Exchange 导入的 "姓 名") 时读成空。
+    pub(super) full_name: String,
+    /// 名与姓的读音 (name 组件的 phonetic), 如中文的拼音、日文的假名。
+    pub(super) phonetic_given: String,
+    pub(super) phonetic_surname: String,
 
     pub(super) organization: String,
     pub(super) department: String,
@@ -111,6 +146,8 @@ pub(super) struct ContactForm {
     pub(super) online_services: Option<Vec<ContactService>>,
     pub(super) anniversaries: Option<Vec<ContactDate>>,
     pub(super) personal_info: Option<Vec<ContactInfo>>,
+    pub(super) related: Option<Vec<ContactRelation>>,
+    pub(super) languages: Option<Vec<ContactLanguage>>,
     pub(super) keywords: Option<Vec<String>>,
     pub(super) notes: String,
 
@@ -157,6 +194,8 @@ struct Component {
     kind: String,
     #[serde(deserialize_with = "null_default")]
     value: String,
+    #[serde(deserialize_with = "null_default")]
+    phonetic: String,
 }
 
 #[derive(Default, Deserialize)]
@@ -271,6 +310,20 @@ struct Info {
 
 #[derive(Default, Deserialize)]
 #[serde(default)]
+struct Relation {
+    #[serde(deserialize_with = "null_default")]
+    relation: BTreeMap<String, bool>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct LanguagePref {
+    #[serde(deserialize_with = "null_default")]
+    language: String,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
 struct Note {
     #[serde(deserialize_with = "null_default")]
     note: String,
@@ -325,10 +378,16 @@ pub(super) fn contact_form_from(raw: &str) -> ContactForm {
         for p in &name.components {
             match p.kind.as_str() {
                 "title" | "prefix" => f.prefix.clone_from(&p.value),
-                "given" => f.given.clone_from(&p.value),
+                "given" => {
+                    f.given.clone_from(&p.value);
+                    f.phonetic_given.clone_from(&p.phonetic);
+                }
                 "given2" | "additional" | "middle" => f.middle.clone_from(&p.value),
                 "surname" | "surname2" => {
                     f.surname = format!("{} {}", f.surname, p.value).trim().to_owned();
+                    f.phonetic_surname = format!("{} {}", f.phonetic_surname, p.phonetic)
+                        .trim()
+                        .to_owned();
                 }
                 "generation" | "suffix" | "credential" => f.suffix.clone_from(&p.value),
                 _ => {}
@@ -337,6 +396,11 @@ pub(super) fn contact_form_from(raw: &str) -> ContactForm {
         // 只有全名没有分量 (常见于从其它客户端导入的卡片) 时, 把全名放进"名", 保存时不丢名字。
         if f.given.is_empty() && f.surname.is_empty() && !name.full.is_empty() && f.kind != "org" {
             f.given = name.full;
+        } else if f.kind == "individual" {
+            let values: Vec<&str> = name.components.iter().map(|c| c.value.as_str()).collect();
+            if !full_is_automatic(&name.full, &values) {
+                f.full_name = name.full.trim().to_owned();
+            }
         }
     }
     if let Some(n) = entries::<Named>(&top, "nicknames")
@@ -474,6 +538,31 @@ pub(super) fn contact_form_from(raw: &str) -> ContactForm {
             );
         }
     }
+    for (k, r) in entries::<Relation>(&top, "relatedTo") {
+        if k.trim().is_empty() {
+            continue;
+        }
+        push(
+            &mut f.related,
+            ContactRelation {
+                value: k.clone(),
+                key: k,
+                relation: first_relation(&r.relation),
+                ..ContactRelation::default()
+            },
+        );
+    }
+    for (k, l) in entries::<LanguagePref>(&top, "preferredLanguages") {
+        if !l.language.trim().is_empty() {
+            push(
+                &mut f.languages,
+                ContactLanguage {
+                    key: k,
+                    language: l.language.trim().to_owned(),
+                },
+            );
+        }
+    }
     for (k, on) in field::<BTreeMap<String, bool>>(&top, "keywords") {
         if on {
             push(&mut f.keywords, k);
@@ -506,6 +595,33 @@ pub(super) fn contact_form_from(raw: &str) -> ContactForm {
 fn first_context(m: &BTreeMap<String, bool>) -> String {
     first_of(m, &["work", "private"])
 }
+
+/// 编辑器只给一个关系种类: 常见的优先, 都不是时取第一个 (保留服务器上的写法)。
+fn first_relation(m: &BTreeMap<String, bool>) -> String {
+    let known = first_of(m, RELATIONS);
+    if !known.is_empty() {
+        return known;
+    }
+    m.iter()
+        .find(|(_, on)| **on)
+        .map(|(k, _)| k.clone())
+        .unwrap_or_default()
+}
+
+/// 编辑器列出的关系种类 (RFC 9553 relation 的一部分), 先后即界面里的顺序。
+pub(super) const RELATIONS: &[&str] = &[
+    "spouse",
+    "sweetheart",
+    "child",
+    "parent",
+    "sibling",
+    "kin",
+    "friend",
+    "colleague",
+    "co-worker",
+    "agent",
+    "emergency",
+];
 
 fn first_feature(m: &BTreeMap<String, bool>) -> String {
     first_of(
@@ -655,6 +771,51 @@ mod tests {
         assert_eq!(v["emails"], json!(null));
         assert!(v.get("members").is_none());
         assert_eq!(v["phones"][0]["key"], json!("p"));
+    }
+
+    /// 全名只是姓名换了顺序时不算自定义的显示名; 读音、相关的人与偏好语言都读出来。
+    #[test]
+    fn form_reads_display_name_and_extras() {
+        let raw = json!({
+            "id": "c1",
+            "name": {"full": "Hernady Michaela", "phoneticScript": "Latn", "components": [
+                {"kind": "given", "value": "Michaela", "phonetic": "mi-cha-e-la"},
+                {"kind": "surname", "value": "Hernady", "phonetic": "her-na-dy"}]},
+            "relatedTo": {"urn:uuid:u2": {"relation": {"spouse": true}},
+                "Jan Novák": {"relation": {"x-boss": true, "friend": true}}, " ": {}},
+            "preferredLanguages": {"l1": {"language": "cs", "pref": 1}, "l2": {"language": " "}}
+        })
+        .to_string();
+        let f = contact_form_from(&raw);
+        assert_eq!(f.full_name, "");
+        assert_eq!(
+            (f.phonetic_given.as_str(), f.phonetic_surname.as_str()),
+            ("mi-cha-e-la", "her-na-dy")
+        );
+        let related: Vec<(&str, &str)> = items(&f.related)
+            .iter()
+            .map(|r| (r.value.as_str(), r.relation.as_str()))
+            .collect();
+        assert_eq!(
+            related,
+            [("Jan Novák", "friend"), ("urn:uuid:u2", "spouse")]
+        );
+        assert_eq!(items(&f.related)[0].key, "Jan Novák");
+        let langs: Vec<&str> = items(&f.languages)
+            .iter()
+            .map(|l| l.language.as_str())
+            .collect();
+        assert_eq!(langs, ["cs"]);
+
+        let custom = contact_form_from(
+            r#"{"name":{"full":"Míša Hernady","components":[{"kind":"given","value":"Michaela"},{"kind":"surname","value":"Hernady"}]}}"#,
+        );
+        assert_eq!(custom.full_name, "Míša Hernady");
+        let only_full = contact_form_from(r#"{"name":{"full":"Jana"}}"#);
+        assert_eq!(
+            (only_full.given.as_str(), only_full.full_name.as_str()),
+            ("Jana", "")
+        );
     }
 
     #[test]

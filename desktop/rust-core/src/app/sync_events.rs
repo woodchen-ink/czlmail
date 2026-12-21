@@ -20,7 +20,7 @@ const EVENT_SYNC_STATUS: &str = "mail:sync-status";
 /// 到达新邮件, 负载为摘要列表。
 const EVENT_NEW_MAIL: &str = "mail:new";
 /// 日历 / 通讯录 / 文件有变动, 负载为 `{accountId, type}`, type 为空表示该账号全部类型都可能变了。
-const EVENT_PIM_CHANGED: &str = "pim:changed";
+pub(super) const EVENT_PIM_CHANGED: &str = "pim:changed";
 /// 会话里的账号增减或改名, 无负载; 界面据此重读账号列表。
 pub(super) const EVENT_ACCOUNTS_CHANGED: &str = "session:accounts-changed";
 

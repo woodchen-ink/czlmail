@@ -127,6 +127,8 @@ export namespace main {
 	    mutedMailAccounts: string[];
 	    unifiedExcludedAccounts: string[];
 	    smimeSigning: Record<string, SmimeChoice>;
+	    contactNameOrder: string;
+	    contactSortOrder: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new AppSettings(source);
@@ -153,6 +155,8 @@ export namespace main {
 	        this.mutedMailAccounts = source["mutedMailAccounts"];
 	        this.unifiedExcludedAccounts = source["unifiedExcludedAccounts"];
 	        this.smimeSigning = this.convertValues(source["smimeSigning"], SmimeChoice, true);
+	        this.contactNameOrder = source["contactNameOrder"];
+	        this.contactSortOrder = source["contactSortOrder"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -409,6 +413,38 @@ export namespace main {
 	        this.level = source["level"];
 	    }
 	}
+	export class ContactLanguage {
+	    key?: string;
+	    language: string;
+
+	    static createFrom(source: any = {}) {
+	        return new ContactLanguage(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.key = source["key"];
+	        this.language = source["language"];
+	    }
+	}
+	export class ContactRelation {
+	    key?: string;
+	    value: string;
+	    relation: string;
+	    contactId?: string;
+
+	    static createFrom(source: any = {}) {
+	        return new ContactRelation(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.key = source["key"];
+	        this.value = source["value"];
+	        this.relation = source["relation"];
+	        this.contactId = source["contactId"];
+	    }
+	}
 	export class ContactService {
 	    key?: string;
 	    service: string;
@@ -441,6 +477,9 @@ export namespace main {
 	    surname: string;
 	    suffix: string;
 	    nickname: string;
+	    fullName: string;
+	    phoneticGiven: string;
+	    phoneticSurname: string;
 	    organization: string;
 	    department: string;
 	    jobTitle: string;
@@ -451,6 +490,8 @@ export namespace main {
 	    onlineServices: ContactService[];
 	    anniversaries: ContactDate[];
 	    personalInfo: ContactInfo[];
+	    related: ContactRelation[];
+	    languages: ContactLanguage[];
 	    keywords: string[];
 	    notes: string;
 	    photo: string;
@@ -477,6 +518,9 @@ export namespace main {
 	        this.surname = source["surname"];
 	        this.suffix = source["suffix"];
 	        this.nickname = source["nickname"];
+	        this.fullName = source["fullName"];
+	        this.phoneticGiven = source["phoneticGiven"];
+	        this.phoneticSurname = source["phoneticSurname"];
 	        this.organization = source["organization"];
 	        this.department = source["department"];
 	        this.jobTitle = source["jobTitle"];
@@ -487,6 +531,8 @@ export namespace main {
 	        this.onlineServices = this.convertValues(source["onlineServices"], ContactService);
 	        this.anniversaries = this.convertValues(source["anniversaries"], ContactDate);
 	        this.personalInfo = this.convertValues(source["personalInfo"], ContactInfo);
+	        this.related = this.convertValues(source["related"], ContactRelation);
+	        this.languages = this.convertValues(source["languages"], ContactLanguage);
 	        this.keywords = source["keywords"];
 	        this.notes = source["notes"];
 	        this.photo = source["photo"];
@@ -2321,6 +2367,7 @@ export namespace store {
 	    kind: string;
 	    keywords: string[];
 	    hasPhoto: boolean;
+	    sortName: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new ContactSummary(source);
@@ -2338,6 +2385,7 @@ export namespace store {
 	        this.kind = source["kind"];
 	        this.keywords = source["keywords"];
 	        this.hasPhoto = source["hasPhoto"];
+	        this.sortName = source["sortName"];
 	    }
 	}
 	export class Unsubscribe {

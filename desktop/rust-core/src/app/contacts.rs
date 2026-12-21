@@ -114,6 +114,17 @@ impl App {
                 ))
             })
             .await?;
+        // 相关的人指向通讯录里的联系人 (以 uid 为键) 时告诉界面是哪一个, 界面显示其名字。
+        if let Some(related) = f.related.as_mut() {
+            for r in related {
+                if let Some((id, _)) = uids
+                    .iter()
+                    .find(|(_, uid)| !uid.is_empty() && **uid == r.value)
+                {
+                    r.contact_id.clone_from(id);
+                }
+            }
+        }
         if !f.members.is_empty() {
             let want: HashSet<&String> = f.members.iter().collect();
             let mut ids: Vec<String> = uids
@@ -146,6 +157,7 @@ impl App {
         if f.kind == "group" {
             self.resolve_members(&mut f).await?;
         }
+        self.resolve_related(&mut f).await;
         // 修改时以本机缓存里的原卡片为底, 编辑器不认识的属性与条目 key 不丢; 读不到就整体重写。
         let orig = if f.id.is_empty() {
             None
@@ -207,6 +219,24 @@ impl App {
         )
         .await?;
         Ok(f.id)
+    }
+
+    /// 相关的人选的是通讯录里的联系人时, 以对方的 uid 为键 (与群组成员的引用方式相同);
+    /// 对方没有 uid 或已不在时退回界面给的名字。
+    async fn resolve_related(&self, f: &mut ContactForm) {
+        if !f.related.iter().flatten().any(|r| !r.contact_id.is_empty()) {
+            return;
+        }
+        let acc = f.account_id.clone();
+        let uids = self
+            .with_store(move |st| Ok(st.contact_uids(&acc).unwrap_or_default()))
+            .await
+            .unwrap_or_default();
+        for r in f.related.iter_mut().flatten() {
+            if let Some(uid) = uids.get(&r.contact_id).filter(|u| !u.is_empty()) {
+                r.value.clone_from(uid);
+            }
+        }
     }
 
     /// 把成员 id 换成 uid; 缺 uid 的旧联系人先补上。
