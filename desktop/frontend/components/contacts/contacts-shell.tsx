@@ -12,6 +12,7 @@ import {
   CalendarDays,
   Cake,
   Check,
+  ChevronDown,
   FolderInput,
   Globe,
   Languages,
@@ -86,7 +87,7 @@ import { primaryPersonal, supports, withFeature } from "@/lib/account-features";
 import { send } from "@/lib/app-bus";
 import { hm, shortDate } from "@/lib/date";
 import { localUrl } from "@/lib/native-bridge";
-import { relationLabel } from "@/lib/contact-names";
+import { extraLabel, relationLabel } from "@/lib/contact-names";
 import { languageName } from "@/lib/spellcheck";
 
 /** 当前范围: 全部 / 某通讯录 / 某类别。 */
@@ -1126,6 +1127,8 @@ function ContactDetailPane({
               )}
             </section>
           )}
+
+          {(detail.extras ?? []).length > 0 && <MoreDetails key={`${accountId}/${detail.id}`} extras={detail.extras ?? []} />}
         </div>
       </TabsContent>
 
@@ -1174,6 +1177,36 @@ function InfoRow({
         <div className="min-w-0 truncate">{children}</div>
       </div>
     </div>
+  );
+}
+
+/** 卡片上编辑器不管的属性，只读，默认收起。 */
+function MoreDetails({ extras }: { extras: NonNullable<ContactForm["extras"]> }) {
+  useI18n();
+  const [open, setOpen] = useState(false);
+  return (
+    <section className="border-border flex flex-col gap-3 border-t pt-5">
+      <button
+        type="button"
+        onClick={() => setOpen(!open)}
+        aria-expanded={open}
+        className="text-muted-foreground hover:text-foreground flex items-center gap-1 self-start text-left text-xs font-medium"
+      >
+        <ChevronDown className={cn("size-3.5 transition-transform", !open && "-rotate-90")} />
+        {t("更多信息")}
+        <span className="tabular-nums">({extras.length})</span>
+      </button>
+      {open && (
+        <dl className="grid gap-4 sm:grid-cols-2">
+          {extras.map((x, i) => (
+            <div key={i} className="min-w-0 text-sm">
+              <dt className="text-muted-foreground text-xs">{x.detail ? `${extraLabel(x.name)} · ${x.detail}` : extraLabel(x.name)}</dt>
+              <dd className="break-words whitespace-pre-wrap select-text">{x.value}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+    </section>
   );
 }
 

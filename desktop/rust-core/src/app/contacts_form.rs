@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
 
+use super::contacts_extra::{ContactExtra, contact_extras};
 use crate::{
     gojson::null_default,
     pim::{full_is_automatic, parse_card},
@@ -164,6 +165,10 @@ pub(super) struct ContactForm {
 
     pub(super) display_name: String,
     pub(super) read_only: bool,
+
+    /// 卡片上编辑器不管的属性, 只读 (详情页的「更多信息」); 界面发回来的不看。
+    #[serde(skip_deserializing)]
+    pub(super) extras: Option<Vec<ContactExtra>>,
 }
 
 /// 列表字段的只读视图 (Go 里 nil 与空切片一样遍历)。
@@ -589,6 +594,10 @@ pub(super) fn contact_form_from(raw: &str) -> ContactForm {
         .filter(|(_, on)| *on)
         .map(|(uid, _)| uid)
         .collect();
+    let extras = contact_extras(&top);
+    if !extras.is_empty() {
+        f.extras = Some(extras);
+    }
     f
 }
 
