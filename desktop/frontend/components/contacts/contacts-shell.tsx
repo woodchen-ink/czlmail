@@ -1191,15 +1191,27 @@ function isTrustedOnly(c: ContactSummary, books: AddressBook[]): boolean {
   return ids.length > 0 && ids.every((id) => books.find((b) => b.accountId === c.accountId && b.id === id)?.name === TRUSTED);
 }
 
+/**
+ * 拉丁字母所在的组。带变音符的字母在当前界面语言里只是基本字母的变体时并进基本字母
+ * (中文、英文界面下 É 归 E)，是独立字母时自成一组 (捷克语的 Č、Ř、Š、Ž)。
+ */
+function latinGroup(first: string, base: Intl.Collator, locale: string): string {
+  const upper = first.toLocaleUpperCase(locale).charAt(0);
+  const plain = upper.normalize("NFD").charAt(0);
+  return plain !== upper && /[A-Z]/.test(plain) && base.compare(upper, plain) === 0 ? plain : upper;
+}
+
 /** 按首字分组：拉丁字母按大写字母，中文按首字，其余归到 #。 */
 function groupByInitial(list: ContactSummary[]): [string, ContactSummary[]][] {
   const map = new Map<string, ContactSummary[]>();
+  const locale = dateLocale();
+  const base = new Intl.Collator(locale, { sensitivity: "base" });
   for (const c of list) {
-    // The letter follows the sort key, so "Surname First" sorting groups by surname.
+    // 首字取排序键的: 按姓排序时就按姓分组。
     const name = (c.sortName || c.displayName || c.email || "").trim();
     const first = name.charAt(0);
     let k = "#";
-    if (/\p{Script=Latin}/u.test(first)) k = first.toLocaleUpperCase(dateLocale());
+    if (/\p{Script=Latin}/u.test(first)) k = latinGroup(first, base, locale);
     else if (/[一-鿿]/.test(first)) k = first;
     map.set(k, [...(map.get(k) ?? []), c]);
   }
@@ -1209,6 +1221,6 @@ function groupByInitial(list: ContactSummary[]): [string, ContactSummary[]][] {
     const la = /\p{Script=Latin}/u.test(a);
     const lb = /\p{Script=Latin}/u.test(b);
     if (la !== lb) return la ? 1 : -1;
-    return a.localeCompare(b, dateLocale());
+    return a.localeCompare(b, locale);
   });
 }

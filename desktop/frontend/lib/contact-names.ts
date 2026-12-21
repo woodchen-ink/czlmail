@@ -9,7 +9,18 @@ export interface NameParts {
   suffix?: string;
 }
 
-const isCjk = (s: string) => [...s].some((c) => (c.codePointAt(0) ?? 0) >= 0x2e80);
+/** 含中日韩文字 (汉字、假名、谚文); 表情符号等别的高位字符不算。与内核 pim/contact.rs 的 is_cjk 同一组区间。 */
+const isCjk = (s: string) =>
+  [...s].some((c) => {
+    const p = c.codePointAt(0) ?? 0;
+    return (
+      (p >= 0x2e80 && p <= 0x9fff) ||
+      (p >= 0xac00 && p <= 0xd7af) ||
+      (p >= 0xf900 && p <= 0xfaff) ||
+      (p >= 0xff66 && p <= 0xff9f) ||
+      (p >= 0x20000 && p <= 0x323af)
+    );
+  });
 
 /**
  * 按设置组合显示的姓名, 与内核 (pim/contact_name.rs 的 NameParts::compose) 一致:

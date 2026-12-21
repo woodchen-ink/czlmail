@@ -120,9 +120,14 @@ impl NameParts {
     }
 
     /// 排序键: 不含称谓与后缀, 按名或按姓开头; 没有名也没有姓时为空。
+    /// 中文姓名与显示时一样姓在前且不加空格, 不随设置: 按名排的话 "张三" 会排到 "三" 下面。
     pub fn sort_key(&self, by_surname: bool) -> String {
         if !self.has_name() {
             return String::new();
+        }
+        let cjk = [&self.surname, &self.middle, &self.given];
+        if cjk.iter().any(|v| super::contact::is_cjk(v)) {
+            return join(cjk, "");
         }
         if by_surname {
             join([&self.surname, &self.given, &self.middle], " ")
@@ -201,6 +206,13 @@ mod tests {
         assert_eq!(p.sort_key(true), "Nováková Jana Marie");
         assert_eq!(p.sort_key(false), "Jana Marie Nováková");
         assert_eq!(parts("三", "张").compose(false), "张三");
+        // 中文姓名的排序键也是姓在前, 按名排序时不变。
+        assert_eq!(parts("三", "张").sort_key(false), "张三");
+        assert_eq!(parts("三", "张").sort_key(true), "张三");
+        assert_eq!(parts("길동", "홍").compose(false), "홍길동");
+        // 表情符号不算中日韩文字。
+        assert_eq!(parts("Tom🎉", "Lee").compose(false), "Tom🎉 Lee");
+        assert_eq!(parts("Tom🎉", "Lee").sort_key(true), "Lee Tom🎉");
         assert_eq!(parts("", "").compose(true), "");
         assert_eq!(parts("", "").sort_key(true), "");
     }

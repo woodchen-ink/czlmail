@@ -36,6 +36,11 @@ const SETTING_SMIME: &str = "smimeSigning";
 const SETTING_CONTACT_NAME_ORDER: &str = "contactNameOrder";
 /// 联系人列表的排序: given (按名, 默认) / surname (按姓)。
 const SETTING_CONTACT_SORT_ORDER: &str = "contactSortOrder";
+/// 本机缓存里联系人的显示名与排序键是按什么算的: `<规则版本>:<显示先后>:<排序>`, 如 `1:given:surname`。
+/// 与当前设置对不上 (含没记过) 时重算, 见 `App::apply_contact_name_style`。只描述本机缓存, 不同步。
+const SETTING_CONTACT_NAMES_AS: &str = "contactNamesAs";
+/// 显示名 / 排序键算法的版本; 改了算法 (`pim/contact_name.rs`) 就加一, 已有的缓存在下次启动时重算。
+const CONTACT_NAME_RULES: u32 = 1;
 
 pub(super) fn method(name: &str) -> Option<LocalMethod> {
     Some(match name {
@@ -240,25 +245,17 @@ fn get_settings(a: &App) -> AppResult<AppSettings> {
     Ok(s)
 }
 
-/// 本机已存的联系人按当前的姓名先后重算显示名与排序键 (检索文字随显示名一起更新); 返回涉及的账号。
-fn refresh_contact_names(store: &crate::store::Store) -> AppResult<Vec<String>> {
-    let mut by_account: BTreeMap<String, Vec<crate::store::ContactRow>> = BTreeMap::new();
-    for o in store.all_contact_objects()? {
-        if let Some(row) = crate::syncer::contact_row_from(&o.raw) {
-            by_account.entry(o.account_id).or_default().push(row);
-        }
-    }
-    store.write(|tx| {
-        for (account_id, rows) in &by_account {
-            crate::store::upsert_contacts(tx, account_id, rows)?;
-        }
-        Ok(())
-    })?;
-    Ok(by_account.into_keys().collect())
-}
-
 fn name_order(surname: bool) -> String {
     if surname { "surname" } else { "given" }.to_owned()
+}
+
+/// 缓存里的显示名按 `style` 算过时 [`SETTING_CONTACT_NAMES_AS`] 该有的值。
+fn contact_names_marker(style: NameStyle) -> String {
+    format!(
+        "{CONTACT_NAME_RULES}:{}:{}",
+        name_order(style.surname_first),
+        name_order(style.sort_by_surname)
+    )
 }
 
 /// 存着的联系人姓名先后; 没存过或读不出时名在前、按名排序。
@@ -339,26 +336,44 @@ fn save_settings(a: &App, mut s: AppSettings) -> AppResult<()> {
 }
 
 impl App {
-    /// 按存着的设置设定联系人姓名的先后 (启动时与改设置后); 与原来不同时重算本机已存的显示名与排序键,
-    /// 并让通讯录界面重读。
+    /// 按存着的设置设定联系人姓名的先后 (启动时与改设置后)。本机缓存里的显示名与排序键不是按它算的
+    /// (改了设置, 或是升级前的版本写的) 时重算一遍, 并让通讯录界面与系统通讯录跟着更新。
+    ///
+    /// 算没算过看 [`SETTING_CONTACT_NAMES_AS`], 不看进程里原来的值: 进程每次启动都从默认值开始,
+    /// 那样选了 "姓 名" 的每次启动都要重算, 用默认值的升级后又永远不算。
     pub(super) fn apply_contact_name_style(&self) {
         let Ok(store) = self.store() else {
             return;
         };
-        if !contact_name_style(&store).apply() {
+        let style = contact_name_style(&store);
+        style.apply();
+        let marker = contact_names_marker(style);
+        if store
+            .string_setting(SETTING_CONTACT_NAMES_AS)
+            .is_ok_and(|v| v == marker)
+        {
             return;
         }
-        match refresh_contact_names(&store) {
-            Ok(accounts) => {
-                for account_id in accounts {
-                    self.emit(
-                        super::sync_events::EVENT_PIM_CHANGED,
-                        vec![serde_json::json!({"accountId": account_id, "type": "ContactCard"})],
-                    );
-                }
+        let accounts = match store.recompute_contact_names(crate::syncer::contact_row_from) {
+            Ok(accounts) => accounts,
+            Err(err) => {
+                tracing::warn!(error = %err, "recompute contact names");
+                return;
             }
-            Err(err) => tracing::warn!(error = %err, "refresh contact names"),
+        };
+        if let Err(err) = store.set_string_setting(SETTING_CONTACT_NAMES_AS, &marker) {
+            tracing::warn!(error = %err, "save contact names marker");
         }
+        if accounts.is_empty() {
+            return;
+        }
+        for account_id in accounts {
+            self.emit(
+                super::sync_events::EVENT_PIM_CHANGED,
+                vec![serde_json::json!({"accountId": account_id, "type": "ContactCard"})],
+            );
+        }
+        self.system_sync_soon(Some(super::system_sync::Kind::Contacts));
     }
 
     /// 读一个「账号 id 列表」类设置, 读不到或格式不对时是空列表。
@@ -500,6 +515,47 @@ mod tests {
 
     use super::*;
     use crate::app::{LocaleCatalog, testing::TestApp};
+
+    /// 升级前的版本写的缓存 (显示名直接取全名, 没有 contactNamesAs 标记) 按现在的规则重算一次;
+    /// 标记对得上时不再动。
+    #[tokio::test]
+    async fn stale_contact_names_are_recomputed_once() {
+        let t = TestApp::new();
+        let store = t.app.store().unwrap();
+        t.app.apply_contact_name_style();
+        let marker = store.string_setting(SETTING_CONTACT_NAMES_AS).unwrap();
+        assert_eq!(marker, "1:given:given");
+
+        let raw = r#"{"id":"c1","name":{"full":"Nováková Jana","components":[
+            {"kind":"given","value":"Jana"},{"kind":"surname","value":"Nováková"}]}}"#;
+        let mut row = crate::syncer::contact_row_from(raw).unwrap();
+        row.display_name = "Nováková Jana".to_owned();
+        row.sort_name = "nováková jana".to_owned();
+        store
+            .write(|tx| crate::store::upsert_contacts(tx, "a", &[row]))
+            .unwrap();
+        let names = || {
+            let c = store.contacts("a", "", "", 10).unwrap().remove(0);
+            (c.display_name, c.sort_name)
+        };
+
+        t.app.apply_contact_name_style();
+        assert_eq!(names().0, "Nováková Jana");
+
+        store
+            .set_string_setting(SETTING_CONTACT_NAMES_AS, "")
+            .unwrap();
+        t.app.apply_contact_name_style();
+        assert_eq!(
+            names(),
+            ("Jana Nováková".to_owned(), "jana nováková".to_owned())
+        );
+        assert_eq!(
+            store.string_setting(SETTING_CONTACT_NAMES_AS).unwrap(),
+            marker
+        );
+        assert_eq!(store.contacts("", "", "jana nov", 10).unwrap().len(), 1);
+    }
 
     #[tokio::test]
     async fn settings_defaults_and_round_trip() {

@@ -239,8 +239,15 @@ fn first_name(m: &BTreeMap<String, Named>) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// 含中日韩文字 (汉字、假名、谚文)。只认这几段: 表情符号与别的高位字符不算, 否则 "Tom🎉 Lee" 会被当成中文姓名,
+/// 拼成姓在前且不加空格的 "LeeTom🎉"。界面里 `lib/contact-names.ts` 的 `isCjk` 与此一致。
 pub(super) fn is_cjk(s: &str) -> bool {
-    s.chars().any(|r| u32::from(r) >= 0x2E80)
+    s.chars().any(|r| {
+        matches!(
+            u32::from(r),
+            0x2E80..=0x9FFF | 0xAC00..=0xD7AF | 0xF900..=0xFAFF | 0xFF66..=0xFF9F | 0x20000..=0x323AF
+        )
+    })
 }
 
 fn pref_rank(pref: i64, contexts: &BTreeMap<String, bool>) -> i64 {
