@@ -54,6 +54,7 @@ mod compose_identities;
 mod compose_testing;
 mod compose_transfer;
 mod contacts;
+mod contacts_extra;
 mod contacts_form;
 mod contacts_patch;
 mod drive_sync;

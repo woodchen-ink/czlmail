@@ -395,6 +395,22 @@ export namespace main {
 	        this.label = source["label"];
 	    }
 	}
+	export class ContactExtra {
+	    name: string;
+	    detail: string;
+	    value: string;
+
+	    static createFrom(source: any = {}) {
+	        return new ContactExtra(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.detail = source["detail"];
+	        this.value = source["value"];
+	    }
+	}
 	export class ContactInfo {
 	    key?: string;
 	    kind: string;
@@ -500,6 +516,7 @@ export namespace main {
 	    memberIds: string[];
 	    displayName: string;
 	    readOnly: boolean;
+	    extras?: ContactExtra[];
 	
 	    static createFrom(source: any = {}) {
 	        return new ContactForm(source);
@@ -541,6 +558,7 @@ export namespace main {
 	        this.memberIds = source["memberIds"];
 	        this.displayName = source["displayName"];
 	        this.readOnly = source["readOnly"];
+	        this.extras = this.convertValues(source["extras"], ContactExtra);
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {

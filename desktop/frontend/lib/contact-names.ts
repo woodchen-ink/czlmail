@@ -58,3 +58,25 @@ export function relationLabel(kind: string): string {
 
 /** 首选语言的候选 (BCP 47), 界面上按当前语言显示名称。卡片上别的语言另外补进列表。 */
 export const CONTACT_LANGUAGES = ["cs", "sk", "en", "de", "pl", "hu", "fr", "it", "es", "pt", "nl", "ru", "uk", "zh", "ja", "ko"];
+
+/** 「更多信息」里属性的名称 (内核 contacts_extra.rs 给的属性名); 不认识的 (别的客户端或服务器自己的属性) 原样显示。 */
+export function extraLabel(name: string): string {
+  const labels: Record<string, string> = {
+    "name.sortAs": t("排序用的姓名"),
+    nicknames: t("其它昵称"),
+    notes: t("其它备注"),
+    organizations: t("其它组织"),
+    titles: t("其它职位"),
+    media: t("其它媒体"),
+    calendars: t("日历地址"),
+    schedulingAddresses: t("日程邀请地址"),
+    cryptoKeys: t("加密密钥"),
+    directories: t("目录服务"),
+    language: t("卡片语言"),
+    localizations: t("其它语言的写法"),
+    "speakToAs.grammaticalGender": t("语法性别"),
+    "speakToAs.pronouns": t("代词"),
+    vCardProps: t("vCard 属性"),
+  };
+  return labels[name] ?? name;
+}

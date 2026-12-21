@@ -1748,5 +1748,21 @@
   "联系人排序": "Sort contacts",
   "联系人列表按名还是按姓排序": "Sort the contact list by first or last name",
   "按名": "By first name",
-  "按姓": "By last name"
+  "按姓": "By last name",
+  "更多信息": "More details",
+  "排序用的姓名": "Sort-as name",
+  "其它昵称": "Other nicknames",
+  "其它备注": "Other notes",
+  "其它组织": "Other organizations",
+  "其它职位": "Other titles",
+  "其它媒体": "Other media",
+  "日历地址": "Calendar addresses",
+  "日程邀请地址": "Scheduling addresses",
+  "加密密钥": "Encryption keys",
+  "目录服务": "Directories",
+  "卡片语言": "Card language",
+  "其它语言的写法": "Other-language versions",
+  "语法性别": "Grammatical gender",
+  "代词": "Pronouns",
+  "vCard 属性": "vCard property"
 }
