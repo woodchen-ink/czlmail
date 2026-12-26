@@ -50,7 +50,7 @@
 
 - 夹在正文之间的内嵌媒体（`core/syncer/body.rs` 的 `inline_media_html`）：RFC 8621 把 multipart/mixed 里内联的图片、音频、视频只放进 `textBody` / `htmlBody`、不放进 `attachments`（iPhone 发照片就是这样，多半没有 Content-ID）。画得出的图片按部件顺序拼进 HTML（没有 Content-ID 的用 `czl-part-<partId>@local`），存为 inline 附件；HEIC、TIFF、音频、视频作为普通附件列在附件栏。旧缓存缺这类图片时（`core/store/query.rs` 的 `missing_inline_media`，看 multipart/mixed 这类容器里直接放着的图片与整封只有一张图片的邮件）读出来算正文未取、重新拉一次；**`FetchBody` 返回的一律报 `bodyFetched`**，否则服务器结果对不上时界面一直重拉、回复也不动。
 - 附件与文件的类型图标共用 `lib/file-icon.ts`（先看扩展名，认不出再看 MIME）：只有 PDF、文档、表格、演示、图片上色，用 `globals.css` 的 `--file-*`（取自 `--event-*`），其余靠图标形状区分。
-- 阅读工具条的文字按工具条自己的宽度逐个收起（`lib/use-toolbar-labels.ts`，`collapse` 序号小的先收）：在 ResizeObserver 回调里直接改 `data-collapsed`，不走 state；这些按钮只过渡颜色，`transition-all` 会让量到的宽度是旧的。
+- 阅读工具条的文字按工具条自己的宽度逐个收起（`lib/use-toolbar-labels.ts`，`collapse` 序号小的先收）：在 ResizeObserver 回调里直接改 `data-collapsed`，不走 state；这些按钮只过渡颜色，`transition-all` 会让量到的宽度是旧的。只剩图标还放不下时，按 `email-toolbar.tsx` 的 `OVERFLOW` 顺序把按钮藏进「更多」菜单（`data-overflowed`，菜单打开时读一次），不出横向滚动条；回复、删除与「更多」一直在。新增按钮要同时给菜单项。
 - 应用内预览只剩图片与纯文本；PDF 交给系统程序（WebView2 的 PDF 查看器加载不了应用自己提供的本地资源）。
 - 附件栏在正文上方，整块可点：落地到附件目录后用系统程序打开（Windows 走 ShellExecute，不经 cmd，`core/platform/open.rs`）；文件名由后端按邮件缓存决定，不接受前端传入；可执行类扩展名（`dangerous_ext`，`core/app/attachment_local.rs`）只在文件夹中选中不运行；写入 Zone.Identifier。
 - 阅读栏正文上方只留一行操作：左侧 AI 翻译/总结，右侧信任图标（悬停说明已加载远程内容）与「退订」按钮；退订信息由 `useListHeaders` 取一次，同时交给 `EmailBanners`（只剩日历邀请与回执请求这类需要处理的横幅）。
