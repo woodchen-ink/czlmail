@@ -47,7 +47,7 @@ export function MessageZoomControl({ zoom, onStep }: { zoom: number; onStep: (st
         disabled={zoom <= ZOOM_STEPS[0]} onClick={() => onStep(-1)}>
         <Minus className="size-3.5" />
       </Button>
-      <button type="button" className="hover:bg-accent h-full min-w-11 px-1 text-xs tabular-nums"
+      <button type="button" className="hover:bg-muted h-full min-w-11 px-1 text-xs tabular-nums"
         title={t("恢复原始大小")} onClick={() => onStep(0)}>
         {Math.round(zoom * 100)} %
       </button>

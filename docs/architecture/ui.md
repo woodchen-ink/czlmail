@@ -5,8 +5,11 @@
 ## 通用
 
 - 颜色全走 `globals.css` token；文件夹类别色 `--folder-*`、亮色正文纸面 `--paper`。
-- 主题：跟随系统 / 亮 / 暗，存 localStorage，`<head>` 内联脚本首帧前挂 `dark` class；亮色中性色对齐 czl-skill 规范色板（`globals.css` 顶部注释）：`--muted` 承担 hover / 按下 / 展开态，取近黑 7% 透明度，hover 一律 `hover:bg-muted`；`--accent` 是蓝色强调（未读点、拖放目标、链接），不是 hover；弱档字色 `--foreground-subtle`。
-- 选中态：列表选中行与侧栏 / 导航当前项用 `lib/selection.ts` 的 `SELECTED_ROW`（只换 `--brand-soft` 底）/ `SELECTED_NAV`（再加 `--brand-strong` 字与图标），hover 是中性半透明 `bg-muted`，两者不共用一块灰。
+- 主题：跟随系统 / 亮 / 暗，存 localStorage，`<head>` 内联脚本首帧前挂 `dark` class；亮色中性色对齐 czl-skill 规范色板（`globals.css` 顶部注释）：`--muted` 承担 hover / 按下 / 展开态，取近黑 7% 透明度，hover 用 `hover:bg-muted`（有 `bg-card` 的卡片除外，见下）；`--accent` 是蓝色强调（未读点、拖放目标、链接），不是 hover；弱档字色 `--foreground-subtle`。
+- 浅底（同色 10%～20%、选中底）上的标签小字用 strong 档：`--accent-strong` / `--destructive-strong` / `--success-strong` / `--warning-strong` / `--brand-strong`，明暗两套在浅底上都 ≥ 4.5:1；本色档只给图标、色点、边框与底色。成功 / 警告的本色 `--success` / `--warning` 取自 `--event-*`，浅底写 `bg-success/10` 这类透明度，不用 Tailwind 的 emerald / amber 色板类。
+- 焦点光圈：`--ring` 与品牌同色相，不带透明度，对各级表面与选中底 ≥ 3:1，一律 2px（`focus-visible:ring-2 focus-visible:ring-ring`）；destructive 变体用不透明的 `ring-destructive`。`aria-invalid` 的错误外圈只在没有焦点时画（`aria-invalid:not-focus-visible:ring-*`），有焦点时是红边框加焦点光圈：Tailwind 里 aria 变体排在 focus-visible 之后，不加限定会盖掉焦点光圈。
+- 可点击卡片悬停只换底色，不改边框、不加深阴影、不上浮：有 `bg-card` 的用 `hover:bg-card-hover`（`--muted` 叠在卡片上的实色），没有自己底色的用 `hover:bg-muted`。`--muted` 是半透明色，直接盖在 `bg-card` 上会换掉白底、透出页面底。
+- 选中态：列表选中行与侧栏 / 导航当前项用 `lib/selection.ts` 的 `SELECTED_ROW`（只换 `--brand-soft` 底）/ `SELECTED_NAV`（再加 `--brand-strong` 字与图标），hover 是中性半透明 `bg-muted`，两者不共用一块灰；选中项悬停保持浅底，两个常量里 `hover:` 与 `dark:hover:` 都写了（ghost 按钮另有 `dark:hover:bg-muted/50`）。看板里正在编辑的任务卡同样用 `SELECTED_ROW`。
 - 没有真实头像时首字母底色按地址哈希取 `--avatar-1..6`（`lib/avatar-color.ts`，色相取自 `--event-*`，亮色浅底深字、暗色深底亮字）。
 - 吉祥物 Mu（`components/mascot/`，帧数据取自 czl-skill）只在收件箱为空时出现；柔和进出场是 `<html>` 上常挂的 `motion-soft`（`app/layout.tsx`）。
 - 日历颜色：服务器给了就用（用户数据），否则取 `--event-1..6` token。

@@ -280,17 +280,18 @@ export function AppShell({ onSignedOut }: { onSignedOut: () => void }) {
 
   return (
     <div className="relative flex h-full flex-col md:flex-row">
-      {/* 整条模块栏的空白处都能拖动窗口。macOS 的红绿灯 (x 7–61、y 6–22, TitleBarHidden 实测) 落在栏顶:
-          栏加宽到 68px (两侧各留 7px) 并把 Logo 挪到 44px 以下, 与各栏顶行的下缘对齐。 */}
+      {/* 整条模块栏的空白处都能拖动窗口。Windows 与浏览器里栏顶是 Logo。
+          macOS 桌面端 (html.mac.desktop) 不放 Logo, 红绿灯 (x 7–61, 中线 24px, 见 src-tauri/src/window.rs) 占着栏顶这一行:
+          栏加宽到 68px (两侧各留 7px), 按钮从 48px 以下开始; 全屏时红绿灯消失, 让位取消, 按钮顶到最上面。 */}
       <nav
         ref={rail}
-        className="titlebar border-border bg-sidebar hidden w-14 shrink-0 flex-col items-center gap-1 border-r py-3 md:flex [.mac_&]:w-17 [.mac_&]:pt-11"
+        className="titlebar border-border bg-sidebar hidden w-14 shrink-0 flex-col items-center gap-1 border-r py-3 md:flex [.mac.desktop_&]:w-17 [.mac.desktop_&]:pt-12 [.mac.desktop.fullscreen_&]:w-14 [.mac.desktop.fullscreen_&]:pt-1"
         aria-label={t("模块")}
       >
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src="/logo.svg" alt="CZL Mail" className="mb-3 size-8 dark:hidden" />
+        <img src="/logo.svg" alt="CZL Mail" className="mb-3 size-8 dark:hidden [.mac.desktop_&]:hidden" />
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src="/logo-white.svg" alt="CZL Mail" className="mb-3 hidden size-8 dark:block" />
+        <img src="/logo-white.svg" alt="CZL Mail" className="mb-3 hidden size-8 dark:block [.mac.desktop_&]:hidden" />
         {nav.map((item) => (
           <RailButton
             key={item.id}
@@ -621,7 +622,11 @@ function BottomNav({
               <DropdownMenuItem
                 key={item.id}
                 onSelect={() => onSelect(item.id)}
-                className={cn("gap-3 py-2.5", module === item.id && SELECTED_NAV)}
+                className={cn(
+                  "gap-3 py-2.5",
+                  // 菜单项的高亮走 focus, 当前模块高亮时保持选中底。
+                  module === item.id && cn(SELECTED_NAV, "focus:bg-brand-soft focus:text-brand-strong not-data-[variant=destructive]:focus:**:text-brand-strong"),
+                )}
               >
                 <Icon className="size-4" />
                 <span className="flex-1">{item.label}</span>

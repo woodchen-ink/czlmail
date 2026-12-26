@@ -22,16 +22,16 @@ export function isSignaturePart(a: Attachment): boolean {
 type Tone = "good" | "warn" | "bad" | "neutral";
 
 const TONE_CLASS: Record<Tone, string> = {
-  good: "text-emerald-600 border-emerald-600/40 bg-emerald-600/10 dark:text-emerald-400 dark:border-emerald-400/40 dark:bg-emerald-400/10",
-  warn: "text-amber-600 border-amber-600/40 bg-amber-600/10 dark:text-amber-400 dark:border-amber-400/40 dark:bg-amber-400/10",
-  bad: "text-destructive border-destructive/40 bg-destructive/10",
+  good: "text-success-strong border-success/40 bg-success/10",
+  warn: "text-warning-strong border-warning/40 bg-warning/10",
+  bad: "text-destructive-strong border-destructive/40 bg-destructive/10",
   neutral: "text-muted-foreground border-border bg-muted",
 };
 
 const TITLE_CLASS: Record<Tone, string> = {
-  good: "text-emerald-600 dark:text-emerald-400",
-  warn: "text-amber-600 dark:text-amber-400",
-  bad: "text-destructive",
+  good: "text-success-strong",
+  warn: "text-warning-strong",
+  bad: "text-destructive-strong",
   neutral: "text-muted-foreground",
 };
 

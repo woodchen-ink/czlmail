@@ -19,7 +19,7 @@ export function UpstreamBadge({ info, className }: { info: upstream.Info | undef
     <span
       className={cn(
         "shrink-0 text-[11px] tabular-nums",
-        label.problem ? "text-destructive" : "text-muted-foreground",
+        label.problem ? "text-destructive-strong" : "text-muted-foreground",
         className,
       )}
     >

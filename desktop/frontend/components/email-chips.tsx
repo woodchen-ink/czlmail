@@ -35,7 +35,7 @@ export function OtpChip({ code, size = "sm" }: { code: string; size?: "sm" | "md
       title={t("复制验证码")}
       aria-label={t("复制验证码")}
       className={cn(
-        "border-border bg-card hover:border-accent inline-flex shrink-0 items-center gap-1 rounded-md border font-mono tabular-nums transition-colors",
+        "border-border bg-card hover:bg-card-hover inline-flex shrink-0 items-center gap-1 rounded-md border font-mono tabular-nums transition-colors",
         size === "md" ? "h-7 px-2 text-sm" : "h-5 px-1.5 text-[11px]",
       )}
     >

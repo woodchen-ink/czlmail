@@ -19,7 +19,7 @@ export function TaskMeta({ task, now, className }: { task: TaskItem; now: Date; 
       {task.recurring && <Repeat className="text-muted-foreground size-3.5 shrink-0" aria-label={t("重复")} />}
       {task.priority > 0 && task.priority <= 4 && <Flag className="text-destructive size-3.5 shrink-0" aria-label={t("高")} />}
       {due && (
-        <span className={cn("flex items-center gap-1 text-xs tabular-nums", overdue ? "text-destructive" : "text-muted-foreground")}>
+        <span className={cn("flex items-center gap-1 text-xs tabular-nums", overdue ? "text-destructive-strong" : "text-muted-foreground")}>
           <CalendarClock className="size-3.5" />
           {shortDate(due)}
           {!task.dueAllDay && ` ${hm(due)}`}

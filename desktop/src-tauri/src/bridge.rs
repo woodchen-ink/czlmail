@@ -114,6 +114,8 @@ pub(crate) enum WindowAction {
     Minimise,
     ToggleMaximise,
     IsMaximised,
+    /// macOS 全屏时红绿灯消失, 界面据此取消左上角的让位。
+    IsFullscreen,
     /// 在 `--wails-draggable: drag` 的区域按住鼠标拖动 (boot.js 判断)。
     StartDrag,
 }
@@ -132,6 +134,7 @@ pub(crate) fn czl_window(window: WebviewWindow, action: WindowAction) -> Result<
             .map(|()| !maximized)
         }),
         WindowAction::IsMaximised => window.is_maximized(),
+        WindowAction::IsFullscreen => window.is_fullscreen(),
         WindowAction::StartDrag => window.start_dragging().map(|()| false),
     };
     result.map_err(|err| {

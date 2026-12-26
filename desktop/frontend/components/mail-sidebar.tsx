@@ -425,7 +425,7 @@ export function MailSidebar({
           <Pencil className="size-4" />
           {t("编辑筛选文件夹…")}
         </ContextMenuItem>
-        <ContextMenuItem onSelect={() => void deleteSmart(f)} className="text-destructive focus:text-destructive">
+        <ContextMenuItem variant="destructive" onSelect={() => void deleteSmart(f)}>
           <Trash2 className="size-4" />
           {t("删除筛选文件夹")}
         </ContextMenuItem>

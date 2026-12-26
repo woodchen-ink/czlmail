@@ -29,9 +29,11 @@ export const metadata: Metadata = {
 
 // iPad 的 navigator.platform 也是 MacIntel, 要排除原生壳 (native 类由 nativeBootScript 先挂上)。
 // win 只在桌面壳里打 (窗口无边框, 见 desktop/src-tauri/src/window.rs): 浏览器直开 next dev 时有系统窗口按钮。
+// desktop 是桌面壳标记, 不分系统; 与 mac 一起出现时左上角不放 Logo、给红绿灯让位 (app-shell.tsx), 浏览器与平板照旧。
 const platformBootScript = `(function(){var c=document.documentElement.classList;if(c.contains("native"))return;
+var d=!!(window.runtime||window.WailsInvoke);if(d)c.add("desktop");
 if(/Mac/.test(navigator.platform))c.add("mac");
-else if(/Win/.test(navigator.platform)&&(window.runtime||window.WailsInvoke))c.add("win");})();`;
+else if(/Win/.test(navigator.platform)&&d)c.add("win");})();`;
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (

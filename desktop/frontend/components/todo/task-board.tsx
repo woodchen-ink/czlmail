@@ -11,6 +11,7 @@ import { ListDot, TaskMeta } from "@/components/todo/task-meta";
 import { BOARD_COLUMNS, boardColumnOf, groupByColumn, type BoardColumn } from "@/components/todo/todo-model";
 import { Checkbox } from "@/components/ui/checkbox";
 import type { TaskItem } from "@/lib/api";
+import { SELECTED_ROW } from "@/lib/selection";
 import { cn } from "@/lib/utils";
 
 /** 「已完成」一列先列这么多, 其余点「显示全部」; 完成的任务只增不减, 全列出来拖慢整个看板。 */
@@ -74,7 +75,7 @@ export function TaskBoard({
             }}
             className={cn(
               "bg-muted/40 flex min-h-0 w-72 min-w-52 flex-1 snap-start flex-col rounded-lg max-md:w-[85%] max-md:flex-none",
-              over === column && "bg-muted ring-ring/40 ring-1",
+              over === column && "bg-muted ring-ring ring-1",
             )}
           >
             <h3 className="text-muted-foreground flex shrink-0 items-center gap-1.5 px-3 pt-2.5 pb-1.5 text-xs font-medium">
@@ -151,8 +152,8 @@ function TaskCard({
       onDragEnd={onDragEnd}
       onClick={() => onOpen(task)}
       className={cn(
-        "bg-card border-border hover:border-ring/50 flex cursor-default flex-col gap-1.5 rounded-md border px-2.5 py-2 shadow-xs transition-colors",
-        selected && "border-ring",
+        "bg-card border-border hover:bg-card-hover flex cursor-default flex-col gap-1.5 rounded-md border px-2.5 py-2 shadow-xs transition-colors",
+        selected && SELECTED_ROW,
         dragging && "opacity-50",
       )}
     >

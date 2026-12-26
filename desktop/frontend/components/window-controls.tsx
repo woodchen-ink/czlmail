@@ -8,7 +8,7 @@ import { t } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { WINDOW_CLOSE_EVENT } from "@/lib/popout";
 import { CloseWindow } from "@/wailsjs/go/main/App";
-import { WindowIsMaximised, WindowMinimise, WindowToggleMaximise } from "@/wailsjs/runtime/runtime";
+import { WindowIsFullscreen, WindowIsMaximised, WindowMinimise, WindowToggleMaximise } from "@/wailsjs/runtime/runtime";
 
 const noSubscribe = () => () => {};
 
@@ -23,7 +23,7 @@ type CaptionRow = { height: number; border: boolean };
  * - 双击各栏顶行 (.titlebar) 的空白处最大化 / 还原, 同系统标题栏;
  * - Windows 上在右上角画最小化、最大化 / 还原、关闭, 并给贴着窗口右缘的顶行打上 data-caption-end 让出宽度。
  *   哪个顶行贴着右缘随模块、编辑面板开合、窗口宽窄而变, 按实际位置算, 不靠各模块自己登记。
- * macOS 用原生红绿灯 (左侧模块栏顶上留了位置), 这里只处理双击。
+ * macOS 用原生红绿灯 (左侧模块栏顶上留了位置), 这里只处理双击, 并在全屏时给 <html> 挂 fullscreen 取消让位。
  */
 export function WindowControls() {
   useI18n();
@@ -43,6 +43,29 @@ export function WindowControls() {
     };
     window.addEventListener("dblclick", onDoubleClick);
     return () => window.removeEventListener("dblclick", onDoubleClick);
+  }, []);
+
+  useEffect(() => {
+    const root = document.documentElement.classList;
+    if (!root.contains("desktop") || !root.contains("mac")) return;
+    let settle = 0;
+    const sync = () => {
+      WindowIsFullscreen()
+        .then((full) => root.toggle("fullscreen", full))
+        .catch(() => {});
+    };
+    // 进出全屏有动画, 最后一次 resize 时状态可能还没变, 停下后再问一次。
+    const onResize = () => {
+      sync();
+      window.clearTimeout(settle);
+      settle = window.setTimeout(sync, 800);
+    };
+    onResize();
+    window.addEventListener("resize", onResize);
+    return () => {
+      window.clearTimeout(settle);
+      window.removeEventListener("resize", onResize);
+    };
   }, []);
 
   // 点窗口按钮不算点在弹窗 / 菜单外面: Radix 在 document 上听 pointerdown 判断「点了外面」并关掉弹窗,

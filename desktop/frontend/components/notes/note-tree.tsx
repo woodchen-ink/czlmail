@@ -70,7 +70,7 @@ export function NoteTree(props: TreeProps) {
     <ContextMenu><ContextMenuTrigger asChild disabled={props.disabled}>
       <div aria-label={t("笔记根目录")} onDragOver={(event) => drag.over(event, "", [])} onDragLeave={drag.leave} onDrop={(event) => drag.drop(event, "", [])}
         className={cn("min-h-16 flex-1 rounded-md", target === "" && "bg-accent ring-ring ring-2 ring-inset")}>
-        {entry && <p className="text-muted-foreground px-2 py-4 text-center text-sm">{t("拖到此处移至根目录")}</p>}
+        {entry && <p className={cn("px-2 py-4 text-center text-sm", target === "" ? "text-accent-foreground" : "text-muted-foreground")}>{t("拖到此处移至根目录")}</p>}
       </div>
     </ContextMenuTrigger><ContextMenuContent><ContextMenuGroup>
       <ContextMenuItem onSelect={() => props.onRootAction("note")}>{t("新建笔记")}</ContextMenuItem>
@@ -110,7 +110,7 @@ function NoteTreeBranch({ vaultId, parentId, ancestors, tick, selectedId, disabl
         onDragLeave={drag.leave}
         onDrop={(event) => { if (entry.directory) { if (canDropNote(drag.entry, vaultId, entry.id, [...ancestors, entry.id], !!disabled)) expand(entry, true); drag.drop(event, entry.id, [...ancestors, entry.id]); } else { event.preventDefault(); event.stopPropagation(); drag.end(); } }}
         onClick={() => { if (entry.directory) { expand(entry, !expanded.has(entry.id)); onFolder(entry); } else onOpen(entry); }}
-        className={cn("text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-ring flex min-h-9 w-full items-center gap-2 rounded-md px-1.5 py-1.5 text-left text-sm focus-visible:ring-2 focus-visible:outline-none", selectedId === entry.id && cn(SELECTED_NAV, "font-medium"), drag.target === entry.id && "bg-accent ring-ring ring-2 ring-inset")}>
+        className={cn("text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-ring flex min-h-9 w-full items-center gap-2 rounded-md px-1.5 py-1.5 text-left text-sm focus-visible:ring-2 focus-visible:outline-none", selectedId === entry.id && cn(SELECTED_NAV, "font-medium"), drag.target === entry.id && "bg-accent text-accent-foreground hover:bg-accent hover:text-accent-foreground dark:hover:bg-accent [&_svg]:text-accent-foreground ring-ring ring-2 ring-inset")}>
         {entry.directory
           ? expanded.has(entry.id) ? <ChevronDown aria-hidden className="size-4 shrink-0 opacity-60" /> : <ChevronRight aria-hidden className="size-4 shrink-0 opacity-60" />
           : <span className="size-4 shrink-0" aria-hidden />}

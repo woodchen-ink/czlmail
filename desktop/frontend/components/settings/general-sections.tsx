@@ -278,7 +278,7 @@ export function IntegrationSection({ active }: { active: boolean }) {
 
 function StatusDot({ on }: { on: boolean }) {
   useI18n();
-  return <span className={on ? "text-chart-3 text-xs font-medium" : "text-muted-foreground text-xs"}>{on ? t("已设置") : t("未设置")}</span>;
+  return <span className={on ? "text-success-strong text-xs font-medium" : "text-muted-foreground text-xs"}>{on ? t("已设置") : t("未设置")}</span>;
 }
 
 export function ReadingSection({ active }: { active: boolean }) {

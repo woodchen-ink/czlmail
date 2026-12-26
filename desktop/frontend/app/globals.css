@@ -24,6 +24,13 @@
   --color-brand-to: var(--brand-to);
   --color-brand-soft: var(--brand-soft);
   --color-brand-strong: var(--brand-strong);
+  --color-accent-strong: var(--accent-strong);
+  --color-destructive-strong: var(--destructive-strong);
+  --color-success: var(--success);
+  --color-success-strong: var(--success-strong);
+  --color-warning: var(--warning);
+  --color-warning-strong: var(--warning-strong);
+  --color-card-hover: var(--card-hover);
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-foreground-subtle: var(--foreground-subtle);
@@ -85,6 +92,8 @@
   /* 弱档字色: 时间戳、计数、账号小标签这类不用于阅读的文字。 */
   --foreground-subtle: #7A7A7A;
   --card: #FFFFFF;
+  /* 可点击卡片的悬停底: --muted 叠在卡片上的实色。--muted 半透明, 直接 hover:bg-muted 会换掉白底、透出下面的页面底。 */
+  --card-hover: #EEEEEE;
   --card-foreground: #0A0A0A;
   --popover: #FFFFFF;
   --popover-foreground: #0A0A0A;
@@ -99,9 +108,18 @@
   --accent: #4B669A;
   --accent-foreground: #F6F7F8;
   --destructive: #9D6877;
+  /* strong 档: 浅底 (同色 10% ~ 20%、选中底) 上的小字与标签用, 对比度 ≥ 4.5:1; 本色档只给图标、色点、边框与大块底色。
+     成功 / 警告的本色取自 --event-*, 浅底写 bg-success/10 这类透明度。 */
+  --accent-strong: #3A5284;
+  --destructive-strong: #7A4354;
+  --success: var(--event-2);
+  --success-strong: #2B6442;
+  --warning: var(--event-3);
+  --warning-strong: #785114;
   --border: #E2E4E8;
   --input: #E2E4E8;
-  --ring: #4B669A;
+  /* 焦点光圈: 不透明, 对各级表面与选中底 ≥ 3:1; 全站 2px。 */
+  --ring: #1683B8;
   /* chart-1/2 为中性层级, 3=成功 4=喜爱 5=高亮底 (仅作背景标记, 禁止当文字色) */
   --chart-1: #4B669A;
   --chart-2: #687280;
@@ -112,7 +130,7 @@
   --brand-from: #1D2088;
   --brand-to: #2EA7E0;
   /* 选中态 (列表选中行、侧栏 / 导航当前项): 品牌浅底 + 品牌深字, 与中性的 hover 底分开。 */
-  --brand-soft: #DCEFFA;
+  --brand-soft: #CFE8F7;
   --brand-strong: #09669A;
   /* 亮色邮件正文的纸面色。两个主题下都是白色: 多数邮件按白底设计。 */
   --paper: #FFFFFF;
@@ -172,13 +190,14 @@
   --sidebar-accent: rgb(10 10 10 / 0.07);
   --sidebar-accent-foreground: #0A0A0A;
   --sidebar-border: #E2E4E8;
-  --sidebar-ring: #4B669A;
+  --sidebar-ring: #1683B8;
 }
 
 .dark {
   --background: #10141C;
   --foreground: #EEF3F8;
   --card: #171C25;
+  --card-hover: #253042;
   --card-foreground: #EEF3F8;
   --popover: #171C25;
   --popover-foreground: #EEF3F8;
@@ -193,9 +212,13 @@
   --accent: #7B90BF;
   --accent-foreground: #10141C;
   --destructive: #C08998;
+  --accent-strong: #A9BAE0;
+  --destructive-strong: #E3BAC5;
+  --success-strong: #A9D6B9;
+  --warning-strong: #E6C793;
   --border: #253042;
   --input: #253042;
-  --ring: #7B90BF;
+  --ring: #4FB8E8;
   --chart-1: #7B90BF;
   --chart-2: #95A0AE;
   --chart-3: #7E9FA1;
@@ -203,8 +226,8 @@
   --chart-5: #2B3B57;
   --brand-from: #1D2088;
   --brand-to: #2EA7E0;
-  --brand-soft: #16354A;
-  --brand-strong: #8CD0F2;
+  --brand-soft: #12344A;
+  --brand-strong: #6CC4EE;
   --paper: #FFFFFF;
   --unread: #D9534A;
   --unread-foreground: #FFFFFF;
@@ -240,12 +263,12 @@
   --sidebar-accent: #253042;
   --sidebar-accent-foreground: #EEF3F8;
   --sidebar-border: #253042;
-  --sidebar-ring: #7B90BF;
+  --sidebar-ring: #4FB8E8;
 }
 
 @layer base {
   * {
-    @apply border-border outline-ring/50;
+    @apply border-border outline-ring;
   }
   body {
     @apply bg-background text-foreground;
@@ -352,6 +375,18 @@
   /* 用外边距不用内边距: 可横向滚动的工具条 (邮件工具条) 内容放不下时会画进自己的内边距, 从窗口按钮底下露出来。
      让出的那段下方的分隔线由窗口按钮补上 (window-controls.tsx 按这一行的高度与下边框画)。 */
   html.win [data-caption-end] { margin-right: var(--caption-width) !important; }
+  /* macOS 的独立窗口 (popout-window.tsx) 没有模块栏, 红绿灯直接落在顶行左端: 顶行让出 72px, 让出的那段补上同样的拖动区与分隔线。 */
+  html.mac.desktop:not(.fullscreen) [data-popout-frame] .titlebar { margin-left: 72px; }
+  html.mac.desktop:not(.fullscreen) [data-popout-frame]::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 72px;
+    height: 49px;
+    border-bottom: 1px solid var(--border);
+    --wails-draggable: drag;
+  }
 }
 html.win { --caption-width: 138px; }
 

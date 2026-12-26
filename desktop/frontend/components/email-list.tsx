@@ -712,7 +712,7 @@ export function EmailList({
                           className={cn(
                             "flex h-4 shrink-0 items-center rounded-full px-1.5 text-[11px] leading-none tabular-nums transition-colors",
                             isOpen
-                              ? "bg-accent/15 text-accent"
+                              ? "bg-accent/15 text-accent-strong"
                               : "bg-muted text-muted-foreground hover:text-foreground",
                           )}
                         >
@@ -738,7 +738,7 @@ export function EmailList({
                         )}
                       >
                         {drafts > 0 && (
-                          <span className="text-destructive">
+                          <span className="text-destructive-strong">
                             {drafts > 1 ? t("[草稿：{0}]", drafts) : t("[草稿]")}{" "}
                           </span>
                         )}
@@ -867,7 +867,7 @@ export function EmailList({
                                 m.isUnread ? "text-foreground" : "text-muted-foreground",
                               )}
                             >
-                              {m.isDraft && <span className="text-destructive">{t("[草稿]")} </span>}
+                              {m.isDraft && <span className="text-destructive-strong">{t("[草稿]")} </span>}
                               {m.preview}
                             </span>
                             {m.hasAttachment && (

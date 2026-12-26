@@ -242,7 +242,7 @@ export function TodoSection({ module, collapsed, taskFlags }: { module: Module; 
 
 function GroupTitle({ title, count, tone }: { title: string; count: number; tone?: "danger" }) {
   return (
-    <h3 className={cn("flex items-center gap-1.5 px-3 pt-2 pb-0.5 text-xs font-medium", tone === "danger" ? "text-destructive" : "text-muted-foreground")}>
+    <h3 className={cn("flex items-center gap-1.5 px-3 pt-2 pb-0.5 text-xs font-medium", tone === "danger" ? "text-destructive-strong" : "text-muted-foreground")}>
       {title}
       <span className="tabular-nums">{count}</span>
     </h3>

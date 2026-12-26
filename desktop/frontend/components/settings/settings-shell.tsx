@@ -186,7 +186,7 @@ const allGroups: () => ({ title: string; items: { id: Section; label: string; ic
 ]);
 
 /** 搜索跳到某一行后短暂描出它的边框。 */
-const FOUND_FLASH = ["rounded-sm", "outline-2", "outline-offset-4", "outline-primary/60"];
+const FOUND_FLASH = ["rounded-sm", "outline-2", "outline-offset-4", "outline-ring"];
 
 export const GITHUB_URL = "https://github.com/woodchen-ink/czlmail";
 export const FORUM_URL = "https://sunai.net/t/topic/1485";
@@ -407,7 +407,7 @@ export function SettingsShell({ active, onSignedOut }: { active: boolean; onSign
                 <s.icon className="text-muted-foreground size-4" />
                 {s.label}
                 {s.id === "about" && hasUpdate && (
-                  <span className="bg-destructive text-primary-foreground ml-auto rounded-sm px-1.5 text-[10px] leading-4">{t("新版本")}</span>
+                  <span className="bg-destructive-strong text-background ml-auto rounded-sm px-1.5 text-[10px] leading-4">{t("新版本")}</span>
                 )}
                 {compact && <ChevronRight className="text-muted-foreground ml-auto size-4" />}
               </button>

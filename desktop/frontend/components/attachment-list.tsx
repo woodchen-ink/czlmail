@@ -175,7 +175,7 @@ function AttachmentChip({
           }}
           className={cn(
             "group border-border bg-card flex h-9 max-w-72 cursor-pointer items-center gap-2 rounded-md border pr-1.5 pl-2.5 text-sm transition-colors",
-            "hover:bg-muted focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none",
+            "hover:bg-card-hover focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none",
           )}
         >
           {busy ? (

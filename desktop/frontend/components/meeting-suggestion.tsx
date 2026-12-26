@@ -406,7 +406,7 @@ export function MeetingCard({
         {!added &&
           others.slice(0, 3).map((o) => (
             <span key={`${o.accountId}/${o.eventId}/${o.recurrenceId}`} className="text-foreground flex items-center gap-1.5">
-              <AlertTriangle className="size-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+              <AlertTriangle className="size-3.5 shrink-0 text-warning-strong" />
               {o.allDay
                 ? t("与「{0}」冲突（全天）", o.title || t("(无标题)"))
                 : t("与「{0}」冲突（{1}）", o.title || t("(无标题)"), `${hm(new Date(o.start))}–${hm(new Date(o.end))}`)}

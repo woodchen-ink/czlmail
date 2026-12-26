@@ -154,7 +154,7 @@ export function RecipientInput({ value, onChange, placeholder, label, bare, auto
         }}
         className={cn(
           "flex min-h-9 min-w-0 flex-wrap items-center gap-1 py-1",
-          !bare && "border-input focus-within:ring-ring/50 rounded-sm border px-2 focus-within:ring-2",
+          !bare && "border-input focus-within:ring-ring rounded-sm border px-2 focus-within:ring-2",
         )}
       >
         {chips.map((c, i) => {
@@ -172,7 +172,7 @@ export function RecipientInput({ value, onChange, placeholder, label, bare, auto
               }}
               className={cn(
                 "flex max-w-64 items-center gap-1 rounded-sm border py-0.5 pr-0.5 pl-2 text-sm",
-                valid ? "border-border bg-secondary" : "border-destructive text-destructive",
+                valid ? "border-border bg-secondary" : "border-destructive text-destructive-strong",
               )}
             >
               <span className="truncate">{c.name ? `${c.name} (${c.email})` : c.email}</span>

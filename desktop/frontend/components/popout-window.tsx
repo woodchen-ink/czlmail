@@ -368,7 +368,9 @@ export function PopoutWindow({ params }: { params: PopoutParams }) {
 
   return (
     <MessageMarksContext.Provider value={marks}>
-      <div className="bg-background h-full">{body}</div>
+      <div className="bg-background relative h-full" data-popout-frame={mode.kind === "loading" || mode.kind === "error" ? undefined : ""}>
+        {body}
+      </div>
       <SourceDialog target={sourceTarget} onClose={() => setSourceTarget(null)} />
     </MessageMarksContext.Provider>
   );

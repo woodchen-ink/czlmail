@@ -274,7 +274,7 @@ function AgendaRow({
           </span>
         </span>
         {(ongoing || soon) && (
-          <span className="text-accent shrink-0 self-start pt-0.5 text-[11px] font-medium whitespace-nowrap">
+          <span className="text-accent-strong shrink-0 self-start pt-0.5 text-[11px] font-medium whitespace-nowrap">
             {ongoing ? t("现在") : t("{0} 分钟后", minutes)}
           </span>
         )}

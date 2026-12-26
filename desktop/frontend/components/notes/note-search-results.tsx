@@ -46,5 +46,5 @@ function Highlight({ text, query }: { text: string; query: string }) {
     parts.push({ text: text.slice(found, found + needle.length), hit: true });
     at = found + needle.length;
   }
-  return parts.map((part, index) => part.hit ? <mark key={index} className="bg-accent text-foreground rounded-sm">{part.text}</mark> : <span key={index}>{part.text}</span>);
+  return parts.map((part, index) => part.hit ? <mark key={index} className="bg-chart-5 text-foreground rounded-sm">{part.text}</mark> : <span key={index}>{part.text}</span>);
 }

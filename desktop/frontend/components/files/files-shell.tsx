@@ -505,7 +505,7 @@ export function FilesShell({ active }: { active: boolean }) {
           <Button
             variant="ghost"
             size="sm"
-            className="text-destructive"
+            className="text-destructive-strong"
             onClick={() => setPrompt({ kind: "delete", nodes: selectedNodes })}
           >
             <Trash2 className="size-4" />

@@ -54,8 +54,8 @@ function tone(result: string): Tone {
 }
 
 const TONE_CLASS: Record<Tone, string> = {
-  good: "text-chart-3",
-  bad: "text-destructive",
+  good: "text-success-strong",
+  bad: "text-destructive-strong",
   neutral: "text-muted-foreground",
 };
 

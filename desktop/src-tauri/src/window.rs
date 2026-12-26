@@ -71,6 +71,12 @@ const DEFAULT_SIZE: StartOptions = StartOptions {
 };
 const MIN_SIZE: (f64, f64) = (960.0, 600.0);
 
+/// macOS 红绿灯的位置 (逻辑像素)。`x` 是关闭按钮左缘; `y` 不是中线: 标题栏容器高 = 按钮高 + `y`,
+/// 取 22 时按钮中线在 24px (同为 48px 顶行的 CZL AI 桌面端在 macOS 15 上实测), 即各栏顶行的中线。
+/// 改这里或顶行高度时, 同步界面的让位 (app-shell.tsx 的模块栏、globals.css 的 `data-popout-frame`)。
+#[cfg(target_os = "macos")]
+const TRAFFIC_LIGHTS: tauri::LogicalPosition<f64> = tauri::LogicalPosition { x: 7.0, y: 22.0 };
+
 /// WebView2 的用户数据目录。Wails 用 `%APPDATA%\<exe 名>` (WebView2 在其中建 `EBWebView`),
 /// 这里沿用同一个目录, 与上面的源一起保证 localStorage 原样可用。开发实例 (`CZLMAIL_INSTANCE`)
 /// 用 `czlmail-<实例>.exe`, 与 `wails dev` 出来的 exe 名一致, 不碰正式版的数据。
@@ -145,7 +151,8 @@ fn app_webview(builder: Builder<'_>) -> Builder<'_> {
         // 顶行按钮点不动。Overlay 不带工具栏, 这片区域除红绿灯外都交给网页。
         builder = builder
             .title_bar_style(tauri::TitleBarStyle::Overlay)
-            .hidden_title(true);
+            .hidden_title(true)
+            .traffic_light_position(TRAFFIC_LIGHTS);
     }
     // 关掉 WebView2 自带的浏览器快捷键 (F5 / Ctrl+R 刷新、Ctrl+F、Ctrl+P 等, 同 Wails 的默认):
     // 界面的快捷键表 (lib/shortcuts.ts) 按这些键可自由绑定来设计; 复制粘贴不受影响。
