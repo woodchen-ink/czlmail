@@ -1,9 +1,7 @@
 name: ci
 
-# Rust 内核、Tauri 壳与前端的检查。推到 main 与所有 PR 都跑; 发版时 release.yml 另跑一遍内核测试。
+# Rust 内核、Tauri 壳与前端的检查。只在 PR 上跑, 推到 main 不跑 (macOS 运行器常排不上, 任务超时被取消); 发版时 release.yml 另跑一遍内核测试。
 on:
-  push:
-    branches: [main]
   pull_request:
 
 concurrency:
