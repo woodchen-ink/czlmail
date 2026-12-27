@@ -6,6 +6,7 @@
 //! - Windows 拼写检查 API (COM, 固定在一条系统线程上调用): [`spell`]
 //! - Windows 按进程号等待进程退出: [`process`]
 //! - Windows 主窗口的位置记忆与抢前台: [`window`]
+//! - Windows 把本地文件拖出应用 (附件拖到文件夹、桌面): [`drag`]
 //! - WebView2 的进程失败事件 (渲染进程退出后重载主页面): [`webview`]
 //! - macOS LaunchServices (默认邮件 / 日历应用): [`launch_services`]
 //! - macOS 系统通知 (UNUserNotificationCenter, 点开能回到本应用): [`user_notifications`]
@@ -26,6 +27,10 @@ pub mod window;
 #[cfg(windows)]
 #[allow(unsafe_code)]
 pub mod webview;
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub mod drag;
 
 #[cfg(target_os = "macos")]
 #[allow(unsafe_code)]

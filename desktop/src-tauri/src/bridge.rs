@@ -54,7 +54,7 @@ pub(crate) fn emit(handle: &AppHandle, name: &str, args: Vec<Value>) {
 
 /// 调内核的方法。失败时返回 `<码> <英文>` 文本, 与 Wails 绑定 reject 的内容相同。
 ///
-/// 少数 Go 版 `App` 方法其实是窗口操作, 由壳自己处理: 关闭窗口、打开弹出窗口与主页面看门狗的报到。
+/// 少数 Go 版 `App` 方法其实是窗口操作, 由壳自己处理: 关闭窗口、打开弹出窗口、把附件拖出窗口与主页面看门狗的报到。
 #[tauri::command]
 pub(crate) async fn czl_call(
     core: State<'_, Arc<App>>,
@@ -87,6 +87,21 @@ pub(crate) async fn czl_call(
                 "2996 window action failed".to_owned()
             })?;
             return Ok(Value::Null);
+        }
+        // 把附件拖到文件夹 / 桌面: 内核先落地并给出路径, 壳再开始系统的拖动。
+        // 第 4 个参数: 界面此刻是否还按着鼠标 (从列表拖出时先取了邮件详情, 期间可能已经松开)。
+        "DragAttachment" => {
+            let held = args.get(3).and_then(Value::as_bool).unwrap_or(true);
+            let hold = crate::drag_out::Hold::start(held);
+            let path = core
+                .call(&method, args)
+                .await
+                .map_err(|err| err.to_string())?;
+            let Some(path) = path.as_str().filter(|p| !p.is_empty()) else {
+                return Err(crate::drag_out::FAILED.to_owned());
+            };
+            let outcome = crate::drag_out::drag_file(&window, path.into(), hold).await?;
+            return Ok(Value::from(outcome.as_str()));
         }
         // 把已经开着的弹出窗口置前 (按窗口标签): 返回是否找到了这个窗口。
         "FocusWindow" => {

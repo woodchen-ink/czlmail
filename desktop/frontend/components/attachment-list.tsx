@@ -25,6 +25,7 @@ import {
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { api, blobUrl, errorMessage, isPreviewable, type Attachment } from "@/lib/api";
 import { requestOpenFileEmail } from "@/lib/app-bus";
+import { canDragOutAttachments, dragAttachmentOut } from "@/lib/attachment-drag";
 import { fileIcon } from "@/lib/file-icon";
 import { fileSize } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -43,6 +44,7 @@ const COLLAPSED_COUNT = 2;
  *
  * 整块附件都是点击区域：点击即下载到本地附件目录并用系统程序打开，再次点击直接复用。
  * 右键给出预览、在文件夹中显示、另存为。内嵌在正文里的 cid 图片不重复列出。
+ * Windows 上还能把附件直接拖到资源管理器的文件夹或桌面 (同 Outlook)。
  */
 export function AttachmentList({ accountId, emailId, attachments }: Props) {
   useI18n();
@@ -95,6 +97,9 @@ export function AttachmentList({ accountId, emailId, attachments }: Props) {
       if (path) toast.success(t("已保存到 {0}", path));
     });
 
+  // 拖到文件夹: 后端先确保附件已下载, 鼠标还按着就开始系统的拖动, 放下后才返回。
+  const dragOut = (a: Attachment) => dragAttachmentOut(accountId, emailId, a.blobId);
+
   const downloadAll = () =>
     run("all", async () => {
       await api.downloadAllAttachments(accountId, emailId);
@@ -113,6 +118,7 @@ export function AttachmentList({ accountId, emailId, attachments }: Props) {
                 onPreview={() => setPreview(a)}
                 onReveal={() => reveal(a)}
                 onSaveAs={() => saveAs(a)}
+                onDragOut={dragOut}
               />
             </li>
           ))}
@@ -147,6 +153,7 @@ function AttachmentChip({
   onPreview,
   onReveal,
   onSaveAs,
+  onDragOut,
 }: {
   attachment: Attachment;
   busy: boolean;
@@ -154,10 +161,12 @@ function AttachmentChip({
   onPreview: () => void;
   onReveal: () => void;
   onSaveAs: () => void;
+  onDragOut: (a: Attachment) => void;
 }) {
   useI18n();
   const { icon: Icon, className: iconClass } = fileIcon(a.name, a.type);
   const canPreview = isPreviewable(a.type);
+  const dragOut = canDragOutAttachments();
 
   return (
     <ContextMenu>
@@ -165,8 +174,22 @@ function AttachmentChip({
         <div
           role="button"
           tabIndex={0}
-          title={t("{0}\n点击打开，右键更多操作", a.name || t("(未命名附件)"))}
+          title={
+            dragOut
+              ? t("{0}\n点击打开，拖到文件夹保存，右键更多操作", a.name || t("(未命名附件)"))
+              : t("{0}\n点击打开，右键更多操作", a.name || t("(未命名附件)"))
+          }
           onClick={onOpen}
+          draggable={dragOut || undefined}
+          onDragStart={
+            dragOut
+              ? (e) => {
+                  // 不用网页自己的拖动 (只能在应用里拖), 换成系统的文件拖动, 资源管理器才接得住。
+                  e.preventDefault();
+                  onDragOut(a);
+                }
+              : undefined
+          }
           onKeyDown={(e) => {
             if (e.key === "Enter" || e.key === " ") {
               e.preventDefault();

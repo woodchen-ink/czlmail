@@ -7,6 +7,7 @@ import { KeyRound } from "lucide-react";
 import { toast } from "sonner";
 
 import { errorMessage } from "@/lib/api";
+import { canDragOutAttachments } from "@/lib/attachment-drag";
 import { fileIcon } from "@/lib/file-icon";
 import { cn } from "@/lib/utils";
 
@@ -45,9 +46,13 @@ export function OtpChip({ code, size = "sm" }: { code: string; size?: "sm" | "md
   );
 }
 
-/** 附件名标签: 文件名过长时截断主名, 保留扩展名 (发票、报表常常只靠扩展名区分)。 */
-export function AttachmentChips({ names }: { names: string[] }) {
+/**
+ * 附件名标签: 文件名过长时截断主名, 保留扩展名 (发票、报表常常只靠扩展名区分)。
+ * 给了 onDragOut 时 (Windows 桌面) 标签能直接拖到资源管理器的文件夹、桌面, 不拖动所在的邮件行。
+ */
+export function AttachmentChips({ names, onDragOut }: { names: string[]; onDragOut?: (index: number) => void }) {
   useI18n();
+  const dragOut = !!onDragOut && canDragOutAttachments();
   const shown = names.slice(0, MAX_ATTACHMENTS);
   const rest = names.length - shown.length;
   return (
@@ -60,7 +65,18 @@ export function AttachmentChips({ names }: { names: string[] }) {
         return (
           <span
             key={i}
-            title={name}
+            title={dragOut ? t("{0}\n拖到文件夹保存", name) : name}
+            draggable={dragOut || undefined}
+            onDragStart={
+              dragOut
+                ? (e) => {
+                    // 换成系统的文件拖动 (资源管理器才接得住), 也不让所在的邮件行开始拖到文件夹。
+                    e.preventDefault();
+                    e.stopPropagation();
+                    onDragOut?.(i);
+                  }
+                : undefined
+            }
             className="border-border bg-card text-muted-foreground inline-flex h-5 max-w-40 min-w-0 shrink items-center gap-1 rounded-md border px-1.5 text-[11px]"
           >
             <Icon className={cn("size-3 shrink-0", iconClass)} />

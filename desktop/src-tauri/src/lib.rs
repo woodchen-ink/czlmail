@@ -11,6 +11,7 @@
 //! - `host`: 壳的共享状态与提供给内核的宿主能力
 
 mod bridge;
+mod drag_out;
 mod drop;
 mod host;
 mod instance;

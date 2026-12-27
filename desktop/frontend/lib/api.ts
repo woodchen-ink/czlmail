@@ -231,6 +231,8 @@ export const api = {
   openEmlFile: guard(App.OpenEmlFile),
   openEmlAttachment: guard(App.OpenEmlAttachment),
   revealAttachment: guard(App.RevealAttachment),
+  /** 把附件拖到资源管理器的文件夹 / 桌面 (桌面壳处理, 见 desktop/src-tauri/src/drag_out.rs); 返回 dropped / cancelled / released (下载完之前已松开鼠标)。 */
+  dragAttachment: guard(App.DragAttachment),
   downloadAllAttachments: guard(App.DownloadAllAttachments),
 
   isSenderTrusted: guard(App.IsSenderTrusted),
