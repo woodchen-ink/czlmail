@@ -967,6 +967,8 @@
   "正在运行：{0}": "Running: {0}",
   "已保存到 {0}": "Saved to {0}",
   "{0}\n点击打开，右键更多操作": "{0}\nClick to open; right-click for more actions",
+  "{0}\n点击打开，拖到文件夹保存，右键更多操作": "{0}\nClick to open; drag to a folder to save; right-click for more actions",
+  "{0}\n拖到文件夹保存": "{0}\nDrag to a folder to save",
   "已导入 {0} 个日程到「{1}」": "Imported {0} events into “{1}”",
   "{0} 年 {1} – {2}": "{0} · {1} – {2}",
   "{0} 邀请你参加": "{0} invited you",

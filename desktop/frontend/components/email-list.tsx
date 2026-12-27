@@ -26,6 +26,7 @@ import { SignatureMark } from "@/components/signature-badge";
 import { FlagButton, TagChips, TagDots } from "@/components/message-tags";
 import { Checkbox } from "@/components/ui/checkbox";
 import { AttachmentChips, OtpChip } from "@/components/email-chips";
+import { dragListedAttachmentOut } from "@/lib/attachment-drag";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { SELECTED_ROW } from "@/lib/selection";
@@ -783,7 +784,10 @@ export function EmailList({
                       <div className="mt-1.5 flex min-w-0 items-center gap-1.5 overflow-hidden">
                         {email.code && <OtpChip code={email.code} />}
                         {email.attachmentNames && email.attachmentNames.length > 0 && (
-                          <AttachmentChips names={email.attachmentNames} />
+                          <AttachmentChips
+                            names={email.attachmentNames}
+                            onDragOut={(i) => dragListedAttachmentOut(email.accountId, email.id, email.attachmentNames ?? [], i)}
+                          />
                         )}
                       </div>
                     )}

@@ -170,6 +170,10 @@ export function DownloadAllAttachments(arg1, arg2) {
   return window['go']['main']['App']['DownloadAllAttachments'](arg1, arg2);
 }
 
+export function DragAttachment(arg1, arg2, arg3) {
+  return window['go']['main']['App']['DragAttachment'](arg1, arg2, arg3);
+}
+
 export function DuplicateFile(arg1, arg2) {
   return window['go']['main']['App']['DuplicateFile'](arg1, arg2);
 }

@@ -27,6 +27,7 @@ use crate::{
 pub(super) const ASYNC_METHODS: &[&str] = &[
     "OpenAttachment",
     "RevealAttachment",
+    "DragAttachment",
     "DownloadAllAttachments",
     "OpenEmlAttachment",
 ];
@@ -51,6 +52,16 @@ pub(super) async fn dispatch(
             async {
                 let (account, email, blob) = ids()?;
                 reply(app.reveal_attachment(&account, &email, &blob).await?)
+            }
+            .await
+        }
+        // 把附件拖到文件夹 / 桌面: 这里只落地并返回路径, 真正的拖动由桌面壳接着做
+        // (src-tauri/src/bridge.rs)。路径由内核按缓存决定, 界面给不了任意文件。
+        "DragAttachment" => {
+            async {
+                let (account, email, blob) = ids()?;
+                let path = app.local_attachment(&account, &email, &blob).await?;
+                reply(path.to_string_lossy().into_owned())
             }
             .await
         }
@@ -726,6 +737,27 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(revealed, json!(path.to_string_lossy()));
+        // 拖出: 只落地并给出同一个路径, 不调用系统程序; 别的邮件的 blob 不给。
+        let opened = rec.calls.lock().unwrap().len();
+        let dragged = t
+            .app
+            .call(
+                "DragAttachment",
+                vec![json!("acc"), json!(id), json!(blob(0))],
+            )
+            .await
+            .unwrap();
+        assert_eq!(dragged, json!(path.to_string_lossy()));
+        assert_eq!(rec.calls.lock().unwrap().len(), opened);
+        let err = t
+            .app
+            .call(
+                "DragAttachment",
+                vec![json!("acc"), json!(id), json!("other")],
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, 2082);
         let dir = t
             .app
             .call("DownloadAllAttachments", vec![json!("acc"), json!(id)])
