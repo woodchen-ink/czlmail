@@ -6,6 +6,59 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
+    "description": "给草稿箱里已有的草稿添加附件(base64 内容, 或本机文件路径; 本机文件需用户在 CZL Mail 里开启「允许 AI 附上本机文件」)。草稿会连同原有内容与附件另存一份并删掉旧的, 所以 draftId 会变, 之后用返回的新 id。用户正在 CZL Mail 里编辑这封草稿时, 先请他关掉写信窗口。",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "accountId": {
+          "description": "草稿所在账号, 省略时为主登录的个人账号",
+          "type": "string"
+        },
+        "attachments": {
+          "description": "要附上的文件, 每项给 path 或 data 之一",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "data": {
+                "description": "文件内容的 base64; 拿不到 CZL Mail 所在电脑上的文件时用, 须同时给 name",
+                "type": "string"
+              },
+              "name": {
+                "description": "附件文件名(含扩展名); 给 path 时省略则用文件本身的名字",
+                "type": "string"
+              },
+              "path": {
+                "description": "运行 CZL Mail 的这台电脑上文件的绝对路径 (不收网络路径), 如 C:\\Users\\me\\Documents\\offer.pdf",
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "draftId": {
+          "description": "草稿的邮件 id (create_draft 返回的 draftId, 或在草稿箱里用 list_emails 查到的 id)",
+          "type": "string"
+        }
+      },
+      "required": [
+        "draftId",
+        "attachments"
+      ],
+      "type": "object"
+    },
+    "name": "add_draft_attachments"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
     "description": "保存 base64 附件并返回相对 Markdown 片段，不自动插入正文；再用 update_note 插入。",
     "inputSchema": {
       "additionalProperties": false,
@@ -123,13 +176,38 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "写一封邮件存进草稿箱(新邮件、回复、回复全部或转发), 不会发出。用户在 CZL Mail 的草稿箱里打开检查后自己发送。自动附上签名, 回复与转发自动引用原文。",
+    "description": "写一封邮件存进草稿箱(新邮件、回复、回复全部或转发), 不会发出。用户在 CZL Mail 的草稿箱里打开检查后自己发送。自动附上签名, 回复与转发自动引用原文。attachments 可附上 base64 内容, 或本机文件(路径, 需用户开启「允许 AI 附上本机文件」)。",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
         "accountId": {
           "description": "原邮件或发件所在账号, 省略时为主登录的个人账号; 回复/转发时应与原邮件所在账号一致",
           "type": "string"
+        },
+        "attachments": {
+          "description": "要附上的文件, 每项给 path 或 data 之一",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "data": {
+                "description": "文件内容的 base64; 拿不到 CZL Mail 所在电脑上的文件时用, 须同时给 name",
+                "type": "string"
+              },
+              "name": {
+                "description": "附件文件名(含扩展名); 给 path 时省略则用文件本身的名字",
+                "type": "string"
+              },
+              "path": {
+                "description": "运行 CZL Mail 的这台电脑上文件的绝对路径 (不收网络路径), 如 C:\\Users\\me\\Documents\\offer.pdf",
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
         },
         "bcc": {
           "items": {

@@ -29,6 +29,8 @@ use {
 const SETTING_MCP_ENABLED: &str = "mcpEnabled";
 const SETTING_MCP_ALLOW_SEND: &str = "mcpAllowSend";
 const SETTING_MCP_ALLOW_MODIFY: &str = "mcpAllowModify";
+/// 本机文件权限只管这台电脑, 不随 ai-settings.json 同步。
+const SETTING_MCP_ALLOW_LOCAL_FILES: &str = crate::store::SETTING_MCP_ALLOW_LOCAL_FILES;
 const SETTING_MCP_TOKEN: &str = "mcpToken";
 /// 连接信息文件, 同 `mcpbridge::FILE_NAME` (移动端不编进 mcpbridge, 退出时仍按名删掉残留的)。
 const MCP_INFO_FILE: &str = "mcp.json";
@@ -47,6 +49,8 @@ struct McpStatus {
     allow_send: bool,
     /// 允许移动删除邮件、修改删除日程与任务。
     allow_modify: bool,
+    /// 允许把这台电脑上的文件附到草稿上。
+    allow_local_files: bool,
     running: bool,
     url: String,
     token: String,
@@ -99,16 +103,18 @@ pub(super) async fn dispatch(
     })
 }
 
-/// 开关 MCP、发信权限与整理 (修改删除) 权限。
+/// 开关 MCP、发信权限、整理 (修改删除) 权限与附本机文件的权限。
 async fn set_mcp(app: &Arc<App>, args: &Args) -> AppResult<Value> {
     let enabled: bool = args.get(0)?;
     let allow_send: bool = args.get(1)?;
     let allow_modify: bool = args.get(2)?;
+    let allow_local_files: bool = args.get(3)?;
     app.blocking(move |a| {
         let store = a.store()?;
         store.set_bool_setting_now(SETTING_MCP_ENABLED, enabled)?;
         store.set_bool_setting_now(SETTING_MCP_ALLOW_SEND, allow_send)?;
         store.set_bool_setting_now(SETTING_MCP_ALLOW_MODIFY, allow_modify)?;
+        store.set_bool_setting_now(SETTING_MCP_ALLOW_LOCAL_FILES, allow_local_files)?;
         Ok(())
     })
     .await?;
@@ -178,6 +184,9 @@ impl App {
                         .unwrap_or(false),
                     allow_modify: store
                         .bool_setting(SETTING_MCP_ALLOW_MODIFY, false)
+                        .unwrap_or(false),
+                    allow_local_files: store
+                        .bool_setting(SETTING_MCP_ALLOW_LOCAL_FILES, false)
                         .unwrap_or(false),
                     ..McpStatus::default()
                 })
@@ -331,6 +340,7 @@ mod tests {
         assert_eq!(
             keys,
             vec![
+                "allowLocalFiles",
                 "allowModify",
                 "allowSend",
                 "enabled",
@@ -343,11 +353,15 @@ mod tests {
 
         let on = t
             .app
-            .call("SetMCP", vec![json!(true), json!(false), json!(true)])
+            .call(
+                "SetMCP",
+                vec![json!(true), json!(false), json!(true), json!(true)],
+            )
             .await
             .unwrap();
         assert_eq!(on["running"], true);
         assert_eq!(on["allowModify"], true);
+        assert_eq!(on["allowLocalFiles"], true);
         let url = on["url"].as_str().unwrap().to_owned();
         let token = on["token"].as_str().unwrap().to_owned();
         assert!(
@@ -389,9 +403,9 @@ mod tests {
         .unwrap();
         let info = client.peer_info().unwrap();
         assert_eq!(info.server_info.as_ref().unwrap().name, "czlmail");
-        // 与 Go 版登记的工具数一致 (testdata/mcp_tools_go.json 的 54 个): 没登录时读不到笔记设置,
+        // 与 Go 版登记的工具数一致 (testdata/mcp_tools_go.json 的 55 个): 没登录时读不到笔记设置,
         // 同 Go 不列 17 个笔记工具。
-        assert_eq!(client.peer().list_all_tools().await.unwrap().len(), 54 - 17);
+        assert_eq!(client.peer().list_all_tools().await.unwrap().len(), 55 - 17);
         let _ = client.cancel().await;
 
         // 换令牌: 端点重启, 旧令牌失效。
@@ -401,7 +415,10 @@ mod tests {
 
         let off = t
             .app
-            .call("SetMCP", vec![json!(false), json!(false), json!(false)])
+            .call(
+                "SetMCP",
+                vec![json!(false), json!(false), json!(false), json!(false)],
+            )
             .await
             .unwrap();
         assert_eq!(off["running"], false);

@@ -12,6 +12,9 @@ pub const SETTING_MCP_ENABLED: &str = "mcpEnabled";
 pub const SETTING_MCP_ALLOW_SEND: &str = "mcpAllowSend";
 /// 是否允许经 MCP 移动/删除邮件、修改删除日程与任务、回复邀请。默认关闭。
 pub const SETTING_MCP_ALLOW_MODIFY: &str = "mcpAllowModify";
+/// 是否允许经 MCP 把本机文件附到草稿上。默认关闭, 只管这台电脑, 不同步:
+/// 开了之后 AI 能读到本机文件的内容 (附进草稿再用 read_attachment 读)。
+pub const SETTING_MCP_ALLOW_LOCAL_FILES: &str = "mcpAllowLocalFiles";
 /// MCP 端点的访问令牌。
 pub const SETTING_MCP_TOKEN: &str = "mcpToken";
 /// 收藏的文件, JSON 数组, 元素为 "账号/节点id"。

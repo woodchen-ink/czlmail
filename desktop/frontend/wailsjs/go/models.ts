@@ -1054,6 +1054,7 @@ export namespace main {
 	    enabled: boolean;
 	    allowSend: boolean;
 	    allowModify: boolean;
+	    allowLocalFiles: boolean;
 	    running: boolean;
 	    url: string;
 	    token: string;
@@ -1068,6 +1069,7 @@ export namespace main {
 	        this.enabled = source["enabled"];
 	        this.allowSend = source["allowSend"];
 	        this.allowModify = source["allowModify"];
+	        this.allowLocalFiles = source["allowLocalFiles"];
 	        this.running = source["running"];
 	        this.url = source["url"];
 	        this.token = source["token"];

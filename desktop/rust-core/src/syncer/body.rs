@@ -77,6 +77,33 @@ impl Syncer {
         Ok(written)
     }
 
+    /// 原样重存一封草稿前要向服务器核对的内容: References 头 (本地没存),
+    /// 以及缓存的正文是不是被 [`MAX_BODY_BYTES`] 截短过 (截短的重存会丢掉后半段)。
+    pub async fn fetch_draft_origin(
+        &self,
+        account_id: &str,
+        email_id: &str,
+    ) -> SyncResult<DraftOrigin> {
+        let mut req = Request::new();
+        let h = req.invoke(
+            Call::get(DataType::Email, &self.server(account_id))
+                .ids(vec![email_id.to_owned()])
+                .properties(["id", "references", "textBody", "htmlBody", "bodyValues"])
+                .arg("fetchTextBodyValues", true)
+                .arg("fetchHTMLBodyValues", true)
+                .arg("maxBodyValueBytes", MAX_BODY_BYTES),
+        );
+        let resp = self.call(&req).await?;
+        let got: GetResponse<WireEmail> = resp.get(&h).map_err(SyncError::Request)?;
+        let Some(e) = got.list.into_iter().next() else {
+            return Err(SyncError::Unhandled("email not found on server"));
+        };
+        Ok(DraftOrigin {
+            truncated: e.body_values.values().flatten().any(|v| v.is_truncated),
+            references: e.references.unwrap_or_default(),
+        })
+    }
+
     /// 只取邮件头来补齐退订信息, 用于正文在加这项功能之前就已缓存的邮件。
     pub async fn fetch_list_headers(
         &self,
@@ -102,6 +129,13 @@ impl Syncer {
             .await?;
         Ok(u)
     }
+}
+
+/// 见 [`Syncer::fetch_draft_origin`]。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DraftOrigin {
+    pub references: Vec<String>,
+    pub truncated: bool,
 }
 
 /// 一封邮件要落库的正文与附件清单。
@@ -409,7 +443,10 @@ mod tests {
     use crate::syncer::wire::BodyValue;
 
     fn value(v: &str) -> Option<BodyValue> {
-        Some(BodyValue { value: v.into() })
+        Some(BodyValue {
+            value: v.into(),
+            is_truncated: false,
+        })
     }
 
     fn body_part(id: &str, kind: &str) -> Option<BodyPart> {

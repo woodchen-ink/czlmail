@@ -822,8 +822,8 @@ export function SetLabel(arg1, arg2, arg3, arg4) {
   return window['go']['main']['App']['SetLabel'](arg1, arg2, arg3, arg4);
 }
 
-export function SetMCP(arg1, arg2, arg3) {
-  return window['go']['main']['App']['SetMCP'](arg1, arg2, arg3);
+export function SetMCP(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['SetMCP'](arg1, arg2, arg3, arg4);
 }
 
 export function SetNoteConfig(arg1) {

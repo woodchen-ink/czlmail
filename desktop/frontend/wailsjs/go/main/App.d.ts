@@ -417,7 +417,7 @@ export function SetJournalConfig(arg1:main.JournalConfig,arg2:string):Promise<ma
 
 export function SetLabel(arg1:string,arg2:Array<string>,arg3:string,arg4:boolean):Promise<void>;
 
-export function SetMCP(arg1:boolean,arg2:boolean,arg3:boolean):Promise<main.MCPStatus>;
+export function SetMCP(arg1:boolean,arg2:boolean,arg3:boolean,arg4:boolean):Promise<main.MCPStatus>;
 
 export function SetNoteConfig(arg1:notes.Config):Promise<void>;
 
