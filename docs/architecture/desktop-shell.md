@@ -22,7 +22,7 @@
 - 单实例用 `tauri-plugin-single-instance`（`shell/instance.rs`，必须最先注册）：标识取 `paths::instance_id()`，再次启动时把参数（相对路径先按那个进程的工作目录拼成绝对路径）转给已有实例并唤出窗口。开机自启带 `--background`：只有关窗能缩到托盘的平台才据此隐藏启动。
 - 窗口大小 / 最大化（Windows 另有位置，GetWindowPlacement 的 rcNormalPosition）存数据目录 `window.json`（`core/window_state.rs` + `shell/window_state.rs`），每 5 秒比对、变了才写，退出前再存一次；窗口第一次真正显示前不保存（页面加载完才显示并最大化，之前存会冲掉上次的最大化）。栏宽按像素存 localStorage `czlmail.panes.<模块>`，只记用户拖动。
 - 系统拖入文件：Tauri 自己的拖放处理在 Windows 上会换掉 WebView2 的拖放目标，界面里的 HTML5 拖动全部失灵，所以关掉（`disable_drag_drop_handler`）；`boot.js` 在页面里接住拖入的文件，经 `czl_drop_file` 写到缓存目录 `dropped/<批次>/`（`shell/drop.rs`）再交给 `OnFileDrop`。
-- 把附件拖出窗口（只有 Windows）：在阅读栏或列表行的附件块上按下拖动时，界面取消 HTML5 拖动，改调 `DragAttachment(accountId, emailId, blobId)`（壳处理）：先让内核把附件落地到附件目录（与「打开」同一路径同一文件名，路径不由界面给，别的邮件的 blob 拿不到），再在界面线程上用资源管理器自己的数据对象开始系统拖动（`shell/drag_out.rs` → `rust-platform-ffi/src/drag.rs`：IShellItem → IDataObject，`SHDoDragDrop`，只许复制）。附件下载期间已经松开鼠标时不开始拖动。列表行只知道附件名，先读邮件（需要时取正文）按名称与顺序找到附件。
+- 把附件拖出窗口（只有 Windows）：在阅读栏或列表行的附件块上按下拖动时，界面取消 HTML5 拖动，改调 `DragAttachment(accountId, emailId, blobId)`（壳处理）：先让内核把附件落地到附件目录（与「打开」同一路径同一文件名，路径不由界面给，别的邮件的 blob 拿不到），再在界面线程上用资源管理器自己的数据对象开始系统拖动（`shell/drag_out.rs` → `rust-platform-ffi/src/drag.rs`：IShellItem → IDataObject，`SHDoDragDrop`，只许复制）。从开始拖到文件就绪一直盯着鼠标主按键（`drag_out.rs` 的 `Hold`，每 15 毫秒查一次；取邮件详情那段由界面的 `trackPress` 跟踪），中途松开过就不开始拖动、只提示再拖一次——只看就绪那一刻的话，用户正按着鼠标做别的事会凭空拖起文件。列表行只知道附件名，先读邮件（需要时取正文）按名称与顺序找到附件。
 
 ## 系统集成
 

@@ -89,7 +89,10 @@ pub(crate) async fn czl_call(
             return Ok(Value::Null);
         }
         // 把附件拖到文件夹 / 桌面: 内核先落地并给出路径, 壳再开始系统的拖动。
+        // 第 4 个参数: 界面此刻是否还按着鼠标 (从列表拖出时先取了邮件详情, 期间可能已经松开)。
         "DragAttachment" => {
+            let held = args.get(3).and_then(Value::as_bool).unwrap_or(true);
+            let hold = crate::drag_out::Hold::start(held);
             let path = core
                 .call(&method, args)
                 .await
@@ -97,8 +100,8 @@ pub(crate) async fn czl_call(
             let Some(path) = path.as_str().filter(|p| !p.is_empty()) else {
                 return Err(crate::drag_out::FAILED.to_owned());
             };
-            let dropped = crate::drag_out::drag_file(&window, path.into()).await?;
-            return Ok(Value::Bool(dropped));
+            let outcome = crate::drag_out::drag_file(&window, path.into(), hold).await?;
+            return Ok(Value::from(outcome.as_str()));
         }
         // 把已经开着的弹出窗口置前 (按窗口标签): 返回是否找到了这个窗口。
         "FocusWindow" => {

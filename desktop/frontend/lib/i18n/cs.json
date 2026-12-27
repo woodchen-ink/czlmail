@@ -969,6 +969,8 @@
   "{0}\n点击打开，右键更多操作": "{0}\nKliknutím otevřete, pravým tlačítkem zobrazíte další akce",
   "{0}\n点击打开，拖到文件夹保存，右键更多操作": "{0}\nKliknutím otevřete, přetažením do složky uložíte, pravým tlačítkem zobrazíte další akce",
   "{0}\n拖到文件夹保存": "{0}\nPřetažením do složky uložíte",
+  "附件已下载好，再拖一次即可放到文件夹": "Příloha je stažená. Přetáhněte ji do složky ještě jednou",
+  "没有找到这个附件，请打开邮件后再拖": "Příloha nebyla nalezena. Otevřete zprávu a přetáhněte ji odtud",
   "已导入 {0} 个日程到「{1}」": "Importováno událostí do „{1}“: {0}",
   "{0} 年 {1} – {2}": "{0} · {1} – {2}",
   "{0} 邀请你参加": "{0} vás zve",

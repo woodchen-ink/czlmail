@@ -91,7 +91,7 @@ export function DiscoverSignIn(arg1:string):Promise<main.SignInHint>;
 
 export function DownloadAllAttachments(arg1:string,arg2:string):Promise<string>;
 
-export function DragAttachment(arg1:string,arg2:string,arg3:string):Promise<boolean>;
+export function DragAttachment(arg1:string,arg2:string,arg3:string,arg4:boolean):Promise<string>;
 
 export function DuplicateFile(arg1:string,arg2:string):Promise<void>;
 

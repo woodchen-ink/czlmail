@@ -33,7 +33,7 @@ impl std::fmt::Display for DragError {
 impl std::error::Error for DragError {}
 
 /// 主按键 (左手习惯交换了左右键时是物理右键) 此刻是否按着。
-fn primary_button_down() -> bool {
+pub fn primary_button_down() -> bool {
     // SAFETY: 两个调用都只读系统状态, 没有指针参数。
     let swapped = unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0;
     let key = if swapped { VK_RBUTTON } else { VK_LBUTTON };
@@ -42,13 +42,15 @@ fn primary_button_down() -> bool {
     state < 0
 }
 
-/// 从窗口 `hwnd` 开始拖动文件 `path`, 用户放下或取消后返回。返回值表示文件是否被放到了某处。
+/// 从窗口 `hwnd` 开始拖动文件 `path`, 用户放下或取消后返回。返回 `None` 表示没有开始拖动,
+/// 否则表示文件是否被放到了某处。
 ///
-/// 准备文件 (下载附件) 期间用户可能已经松开了鼠标: 这时不再开始拖动, 直接返回 `false`,
-/// 免得系统把文件「放」在光标当前所在的位置。
-pub fn drag_file(hwnd: isize, path: &Path) -> Result<bool, DragError> {
+/// 准备文件 (下载附件) 期间用户可能已经松开了鼠标: 这时不再开始拖动,
+/// 免得系统把文件「放」在光标当前所在的位置。这里只看得到此刻的按键; 松开后又为别的事按下的情形,
+/// 由调用方在准备期间持续盯着 [`primary_button_down`]。
+pub fn drag_file(hwnd: isize, path: &Path) -> Result<Option<bool>, DragError> {
     if !primary_button_down() {
-        return Ok(false);
+        return Ok(None);
     }
     // SAFETY: 在调用方保证的界面线程上初始化 OLE; 已初始化时返回 S_FALSE, 不改变线程状态。
     // 不配对 OleUninitialize: 界面线程整个进程期间都要用 OLE (窗口框架的拖入也靠它)。
@@ -71,5 +73,5 @@ pub fn drag_file(hwnd: isize, path: &Path) -> Result<bool, DragError> {
         )
     }
     .map_err(DragError)?;
-    Ok(effect != DROPEFFECT_NONE)
+    Ok(Some(effect != DROPEFFECT_NONE))
 }
