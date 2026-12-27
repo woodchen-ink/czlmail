@@ -43,4 +43,5 @@
 - 不提供彻底删除与清空文件夹（回收站可找回是最后一道保险），也不提供给日程加参加者（服务器会发邀请，等于发信）。每个工具都带 ToolAnnotations（readOnly/destructive/openWorld），客户端据此决定是否先问用户。
 - 多登录：工具一律按本机账号 id 走 `route`；省略 `accountId` 时默认主登录的个人账号，`list_emails` / `list_identities` 省略时覆盖每个登录的个人账号，`search_emails` 省略时搜所有登录的全部账号（某个账号失败记进 `skipped`）；`list_accounts` 带 `signIns` 与 `defaultAccountId`。
 - 写信（`create_draft` / `send_email`，`mcp_tools_compose.rs`）必须带发件身份，按 指定 > 设置默认 > 登录地址 > 首个 选，与写信面板一致；身份可以是别的账号的（按地址取第一个，身份 id 只在唯一时认），邮件就在那个账号里创建，转发的附件随之搬过去。正文 + `div.signature` + `div.czl-quote` 的结构与面板相同；回复填 In-Reply-To/References，转发引用原附件 blob；引用原文用纯文本转成的 HTML（内核没有 DOMPurify，不直接嵌原 HTML）。
+- 草稿附件：`create_draft` 的 `attachments` 与 `add_draft_attachments` 收本机绝对路径或 base64 内容（带文件名）。给已有草稿加附件与写信面板一样重存整封草稿（收件人、正文、原有附件与内嵌图片），再删旧稿，返回新草稿 id。`send_email` 不收本机文件，免得邮件里的提示注入让 AI 不经用户检查就把本机文件发出去。
 - `search_emails` 走服务端 `Email/query`（`Syncer::query_server`，条件见 `core/syncer/search.rs` 的 `EmailFilter`），失败时退回本地 FTS 再套条件。

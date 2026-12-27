@@ -178,6 +178,7 @@ fn tool_list_annotations() {
         "set_label",
         "move_emails",
         "create_draft",
+        "add_draft_attachments",
         "send_email",
         "list_smart_folders",
         "list_smart_folder_emails",
@@ -224,7 +225,7 @@ fn tool_list_annotations() {
             .unwrap_or_else(|| panic!("missing tool {name}"));
         assert!(tool.tool.annotations.is_some(), "{name} has no annotations");
     }
-    assert_eq!(all.len(), 54);
+    assert_eq!(all.len(), 55);
     let schema = serde_json::to_string(&by["move_emails"].tool.input_schema).unwrap();
     for field in [r#""emailIds""#, r#""accountId""#, r#""to""#] {
         assert!(schema.contains(field), "move_emails schema lacks {field}");
@@ -638,6 +639,92 @@ async fn compose_tools_save_drafts_and_send_only_when_allowed() {
         json!([{"name": "Friend", "email": "friend@two.test"}])
     );
     assert_eq!(srv.submissions().len(), 1);
+}
+
+/// 草稿带上本机文件与 base64 内容; 已有草稿加附件时另存一份 (保留原有附件), 旧草稿删掉。
+/// send_email 不收附件参数, 相对路径与缺 name 的 data 在上传前就拒绝。
+#[tokio::test]
+async fn draft_attachments_from_paths_and_data() {
+    let (t, srv, acc, _) = live().await;
+    let file = t.dir.path().join("offer.pdf");
+    std::fs::write(&file, b"%PDF-1.4 offer").unwrap();
+    let path = file.to_string_lossy().into_owned();
+
+    let draft = output(
+        &run(
+            &t.app,
+            "create_draft",
+            json!({"to": ["friend@two.test"], "subject": "Offer", "body": "see attached",
+                "attachments": [{"path": path}]}),
+        )
+        .await,
+    );
+    assert_eq!(draft["attachments"], json!(["offer.pdf"]));
+    let first = draft["draftId"].as_str().unwrap().to_owned();
+    let raw = Value::Object(acc.object("Email", &first).unwrap()).to_string();
+    assert!(raw.contains("offer.pdf"), "{raw}");
+    assert!(raw.contains("application/pdf"), "{raw}");
+
+    for (args, want) in [
+        (
+            json!({"draftId": first, "attachments": [{"path": "offer.pdf"}]}),
+            "absolute path",
+        ),
+        (
+            json!({"draftId": first, "attachments": [{"data": "aGk="}]}),
+            "name is required",
+        ),
+        (
+            json!({"draftId": first, "attachments": [{"name": "x.txt", "data": "%%"}]}),
+            "not valid base64",
+        ),
+        (
+            json!({"draftId": first, "attachments": [{}]}),
+            "either path",
+        ),
+        (
+            json!({"draftId": first, "attachments": []}),
+            "at least one file",
+        ),
+    ] {
+        let r = run(&t.app, "add_draft_attachments", args).await;
+        assert!(error_text(&r).contains(want), "{want}: {}", error_text(&r));
+    }
+
+    let added = output(
+        &run(
+            &t.app,
+            "add_draft_attachments",
+            json!({"draftId": first, "attachments": [{"name": "notes.txt", "data": "aGVsbG8="}]}),
+        )
+        .await,
+    );
+    assert_eq!(added["added"], json!(["notes.txt"]));
+    assert_eq!(added["replacedDraftId"], json!(first));
+    let second = added["draftId"].as_str().unwrap().to_owned();
+    assert_ne!(second, first);
+    assert!(
+        acc.email_by_id(&first).is_none(),
+        "old draft should be gone"
+    );
+    let saved = acc.email_by_id(&second).unwrap();
+    assert_eq!(saved.subject, "Offer");
+    assert_eq!(saved.mailboxes, ["drafts"]);
+    let raw = Value::Object(acc.object("Email", &second).unwrap()).to_string();
+    assert!(
+        raw.contains("offer.pdf") && raw.contains("notes.txt"),
+        "{raw}"
+    );
+    assert!(raw.contains("see attached"), "{raw}");
+
+    let r = run(
+        &t.app,
+        "send_email",
+        json!({"to": ["friend@two.test"], "body": "x", "attachments": [{"path": path}]}),
+    )
+    .await;
+    assert!(error_text(&r).contains("validating"), "{}", error_text(&r));
+    assert!(srv.submissions().is_empty());
 }
 
 #[tokio::test]

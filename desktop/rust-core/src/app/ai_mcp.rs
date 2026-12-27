@@ -389,9 +389,9 @@ mod tests {
         .unwrap();
         let info = client.peer_info().unwrap();
         assert_eq!(info.server_info.as_ref().unwrap().name, "czlmail");
-        // 与 Go 版登记的工具数一致 (testdata/mcp_tools_go.json 的 54 个): 没登录时读不到笔记设置,
+        // 与 Go 版登记的工具数一致 (testdata/mcp_tools_go.json 的 55 个): 没登录时读不到笔记设置,
         // 同 Go 不列 17 个笔记工具。
-        assert_eq!(client.peer().list_all_tools().await.unwrap().len(), 54 - 17);
+        assert_eq!(client.peer().list_all_tools().await.unwrap().len(), 55 - 17);
         let _ = client.cancel().await;
 
         // 换令牌: 端点重启, 旧令牌失效。

@@ -2,8 +2,12 @@
 //! send_email 直接发出, 需开「允许 AI 发送邮件」。两者共用 [`compose`] 组信:
 //! 回复带 In-Reply-To/References 挂进原会话, 转发带上原附件, 签名与引用的格式和写信面板一致,
 //! 草稿在写信面板里打开时能正确拆出正文、签名与引用。
+//! 草稿可以带上本机文件或 base64 内容作为附件 (create_draft 的 attachments, 已有草稿用 add_draft_attachments);
+//! send_email 不收本机文件, 免得邮件里的提示注入让 AI 不经用户检查就把本机文件发出去。
 
-use std::{collections::HashSet, sync::Arc, sync::LazyLock};
+use std::{collections::HashSet, path::Path, sync::Arc, sync::LazyLock};
+
+use base64::{Engine, engine::general_purpose::STANDARD};
 
 use jiff::Timestamp;
 use regex::Regex;
@@ -14,6 +18,7 @@ use serde_json::{Map, Value, json};
 use super::{
     App,
     ai_mcp_server::McpTool,
+    attachment::attachment_type,
     mcp_tools::{
         SETTING_ALLOW_SEND, ToolResult, account, all_accounts, array, call, fail, local_tz, ok,
         outward, parse_address_list, require, str_of, tool, write,
@@ -34,6 +39,25 @@ struct ComposeIn {
     subject: String,
     body: String,
     identity_id: String,
+    /// 只有 create_draft 声明了这个参数; send_email 的 schema 里没有, 带上会在校验时被拒。
+    attachments: Option<Vec<FileIn>>,
+}
+
+/// 要附上的一个文件: 本机路径或 base64 内容, 二选一。
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct FileIn {
+    path: String,
+    name: String,
+    data: String,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct DraftFilesIn {
+    account_id: String,
+    draft_id: String,
+    attachments: Option<Vec<FileIn>>,
 }
 
 // 引用原邮件的内联样式, 与写信面板 (mail-shell.tsx 的 QUOTE_*) 一致。
@@ -43,13 +67,153 @@ const QUOTE_META_STYLE: &str = "font-size:13px;opacity:.65;margin:0 0 8px";
 const QUOTE_BLOCK_STYLE: &str = "margin:0;padding:0 0 0 12px;border-left:3px solid #d0d7de";
 const FORWARD_META_STYLE: &str = "font-size:13px;line-height:1.7;opacity:.7;margin:0 0 12px;padding:10px 0 0;border-top:1px solid #d0d7de";
 
-async fn create_draft(app: Arc<App>, input: ComposeIn) -> ToolResult<CallToolResult> {
-    let req = compose(&app, input).await?;
+async fn create_draft(app: Arc<App>, mut input: ComposeIn) -> ToolResult<CallToolResult> {
+    let files = input.attachments.take().unwrap_or_default();
+    let mut req = compose(&app, input).await?;
+    // 文件传到草稿实际所在的账号 (发件身份可能属于别的登录)。
+    let mut names = Vec::new();
+    if !files.is_empty() {
+        let uploaded = upload_files(&app, &str_of(&req["accountId"]), &files).await?;
+        names = uploaded.iter().map(|a| a["name"].clone()).collect();
+        let mut atts = array(req["attachments"].take());
+        atts.extend(uploaded);
+        req.insert("attachments".into(), Value::Array(atts));
+    }
     let id = call(&app, "SaveDraft", vec![Value::Object(req.clone())]).await?;
-    ok(json!({
+    let mut out = json!({
         "draftId": id, "accountId": req["accountId"], "to": req["to"], "cc": req["cc"], "subject": req["subject"],
         "note": "saved to Drafts; the user can open it in CZL Mail to review and send",
+    });
+    if !names.is_empty() {
+        out["attachments"] = Value::Array(names);
+    }
+    ok(out)
+}
+
+/// 给已有草稿加附件。JMAP 的邮件不能改, 与写信面板保存时一样: 按原草稿的收件人、主题、正文 (含签名与引用)、
+/// 已有附件与内嵌图片另存一份新草稿, 成功后删掉旧的; 草稿 id 因此改变。
+async fn add_draft_attachments(app: Arc<App>, input: DraftFilesIn) -> ToolResult<CallToolResult> {
+    let files = input.attachments.unwrap_or_default();
+    if files.is_empty() {
+        return Err(fail("attachments must list at least one file"));
+    }
+    let acc = account(&app, &input.account_id).await?;
+    let d = email(&app, &acc, &input.draft_id).await?;
+    if d["isDraft"].as_bool() != Some(true) {
+        return Err(fail(
+            "this email is not a draft; only drafts can get new attachments",
+        ));
+    }
+    // 草稿的发件人就是当时选的身份 (同写信面板的 draftFromEmail)。
+    let from: Vec<String> = array(d["from"].clone())
+        .iter()
+        .map(|a| str_of(&a["email"]))
+        .collect();
+    let identity = pick_identity(&app, &acc, "", &from).await?;
+    // 已有附件与内嵌图片 (同写信面板的 attachments + inlineParts), 引用服务器上已有的 blob。
+    let mut atts: Vec<Value> = array(d["attachments"].clone())
+        .into_iter()
+        .filter_map(|a| {
+            let inline = a["inline"].as_bool() == Some(true);
+            let cid = str_of(&a["cid"]);
+            if inline && cid.is_empty() {
+                return None;
+            }
+            let name = match str_of(&a["name"]) {
+                n if n.is_empty() && inline => cid.clone(),
+                n => n,
+            };
+            let cid = if inline { cid } else { String::new() };
+            Some(json!({"blobId": a["blobId"], "type": a["type"], "name": name, "cid": cid}))
+        })
+        .collect();
+    let uploaded = upload_files(&app, &acc, &files).await?;
+    let added: Vec<Value> = uploaded.iter().map(|a| a["name"].clone()).collect();
+    atts.extend(uploaded);
+    let req = json!({
+        "accountId": acc,
+        "identityId": identity["id"],
+        "to": d["to"], "cc": d["cc"], "bcc": d["bcc"],
+        "subject": d["subject"],
+        "textBody": d["bodyText"],
+        "htmlBody": d["bodyHtml"],
+        "inReplyTo": d["inReplyTo"],
+        "attachments": atts,
+        "draftId": input.draft_id,
+    });
+    let id = call(&app, "SaveDraft", vec![req]).await?;
+    ok(json!({
+        "draftId": id, "replacedDraftId": input.draft_id, "accountId": acc, "subject": d["subject"],
+        "added": added,
+        "note": "the draft was saved again with the new attachments and got a new id; use draftId from now on",
     }))
+}
+
+/// 上传要附上的文件, 返回写信请求里的附件引用 (cid 为空)。本机路径须是运行 CZL Mail 这台电脑上的绝对路径;
+/// 与写信面板拖进文件相同经 `AttachPaths` 上传, 超过服务器上限的在本地就拒绝。
+async fn upload_files(
+    app: &Arc<App>,
+    account_id: &str,
+    files: &[FileIn],
+) -> ToolResult<Vec<Value>> {
+    let mut out = Vec::with_capacity(files.len());
+    for f in files {
+        let (path, data, name) = (f.path.trim(), f.data.trim(), f.name.trim());
+        let (blob_id, kind, name) = match (path.is_empty(), data.is_empty()) {
+            (false, true) => {
+                let p = Path::new(path);
+                if !p.is_absolute() {
+                    return Err(fail(format!(
+                        "attachment path {path:?} must be an absolute path on this computer"
+                    )));
+                }
+                if p.is_dir() {
+                    return Err(fail(format!("{path:?} is a folder, not a file")));
+                }
+                let up =
+                    array(call(app, "AttachPaths", vec![json!(account_id), json!([path])]).await?);
+                let Some(up) = up.into_iter().next() else {
+                    return Err(fail(format!("{path:?} could not be attached")));
+                };
+                let name = if name.is_empty() {
+                    str_of(&up["name"])
+                } else {
+                    name.to_owned()
+                };
+                (str_of(&up["blobId"]), str_of(&up["type"]), name)
+            }
+            (true, false) => {
+                if name.is_empty() {
+                    return Err(fail("name is required when an attachment is given as data"));
+                }
+                let bytes = STANDARD
+                    .decode(data)
+                    .map_err(|_| fail(format!("attachment {name:?}: data is not valid base64")))?;
+                let s = app.route(account_id).await?.syncer()?;
+                let limit = s.max_upload_bytes();
+                if limit > 0 && bytes.len() as u64 > limit {
+                    return Err(fail(format!(
+                        "attachment {name:?} exceeds the server upload limit of {limit} bytes"
+                    )));
+                }
+                let up = s
+                    .upload_blob(account_id, &attachment_type(name, ""), bytes)
+                    .await?;
+                (
+                    up.blob_id,
+                    attachment_type(name, &up.content_type),
+                    name.to_owned(),
+                )
+            }
+            _ => {
+                return Err(fail(
+                    "each attachment needs either path (a local file) or data (base64 with name)",
+                ));
+            }
+        };
+        out.push(json!({"blobId": blob_id, "type": kind, "name": name, "cid": ""}));
+    }
+    Ok(out)
 }
 
 async fn send_email(app: Arc<App>, input: ComposeIn) -> ToolResult<CallToolResult> {
@@ -485,14 +649,44 @@ fn address_line(list: &Value) -> String {
         .unwrap_or_default()
 }
 
+/// create_draft 与 add_draft_attachments 共用的附件参数。
+fn attachments_schema() -> Value {
+    json!({
+        "description": "要附上的文件, 每项给 path 或 data 之一",
+        "items": {
+            "additionalProperties": false,
+            "properties": {
+                "data": {
+                    "description": "文件内容的 base64; 拿不到 CZL Mail 所在电脑上的文件时用, 须同时给 name",
+                    "type": "string"
+                },
+                "name": {
+                    "description": "附件文件名(含扩展名); 给 path 时省略则用文件本身的名字",
+                    "type": "string"
+                },
+                "path": {
+                    "description": "运行 CZL Mail 的这台电脑上文件的绝对路径, 如 C:\\Users\\me\\Documents\\offer.pdf",
+                    "type": "string"
+                }
+            },
+            "type": "object"
+        },
+        "type": [
+            "null",
+            "array"
+        ]
+    })
+}
+
 pub(super) fn add(tools: &mut Vec<McpTool>) {
     tools.extend([
         tool(
             "create_draft",
-            "写一封邮件存进草稿箱(新邮件、回复、回复全部或转发), 不会发出。用户在 CZL Mail 的草稿箱里打开检查后自己发送。自动附上签名, 回复与转发自动引用原文。",
+            "写一封邮件存进草稿箱(新邮件、回复、回复全部或转发), 不会发出。用户在 CZL Mail 的草稿箱里打开检查后自己发送。自动附上签名, 回复与转发自动引用原文。attachments 可附上本机文件(路径)或 base64 内容。",
             json!({
                 "additionalProperties": false,
                 "properties": {
+                    "attachments": attachments_schema(),
                     "accountId": {
                         "description": "原邮件或发件所在账号, 省略时为主登录的个人账号; 回复/转发时应与原邮件所在账号一致",
                         "type": "string"
@@ -554,6 +748,31 @@ pub(super) fn add(tools: &mut Vec<McpTool>) {
             }),
             write(false, false),
             create_draft,
+        ),
+        tool(
+            "add_draft_attachments",
+            "给草稿箱里已有的草稿添加附件(本机文件路径或 base64 内容)。草稿会连同原有内容与附件另存一份并删掉旧的, 所以 draftId 会变, 之后用返回的新 id。用户正在 CZL Mail 里编辑这封草稿时, 先请他关掉写信窗口。",
+            json!({
+                "additionalProperties": false,
+                "properties": {
+                    "accountId": {
+                        "description": "草稿所在账号, 省略时为主登录的个人账号",
+                        "type": "string"
+                    },
+                    "attachments": attachments_schema(),
+                    "draftId": {
+                        "description": "草稿的邮件 id (create_draft 返回的 draftId, 或在草稿箱里用 list_emails 查到的 id)",
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "draftId",
+                    "attachments"
+                ],
+                "type": "object"
+            }),
+            write(false, false),
+            add_draft_attachments,
         ),
         tool(
             "send_email",

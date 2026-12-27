@@ -74,6 +74,7 @@ const getToolGroups: () => ({ title: string; tools: { name: string; desc: string
     title: t("写信"),
     tools: [
       { name: "create_draft", desc: t("写新邮件、回复或转发，存进草稿箱由你检查后发送"), level: "write" },
+      { name: "add_draft_attachments", desc: t("给草稿箱里已有的草稿添加附件"), level: "write" },
       { name: "send_email", desc: t("直接发出邮件"), level: "send" },
     ],
   },
