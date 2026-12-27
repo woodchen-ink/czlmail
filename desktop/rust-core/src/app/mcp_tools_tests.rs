@@ -10,7 +10,7 @@ use super::{
     App,
     ai_mcp_server::{McpTool, NoteAccess, register_tools},
     compose_testing::{PASSWORD, sign_in_primary},
-    mcp_tools::{SETTING_ALLOW_MODIFY, SETTING_ALLOW_SEND},
+    mcp_tools::{SETTING_ALLOW_LOCAL_FILES, SETTING_ALLOW_MODIFY, SETTING_ALLOW_SEND},
     state::SignIn,
     testing::TestApp,
 };
@@ -642,7 +642,7 @@ async fn compose_tools_save_drafts_and_send_only_when_allowed() {
 }
 
 /// 草稿带上本机文件与 base64 内容; 已有草稿加附件时另存一份 (保留原有附件), 旧草稿删掉。
-/// send_email 不收附件参数, 相对路径与缺 name 的 data 在上传前就拒绝。
+/// 本机文件要开了权限才能附; send_email 不收附件参数也不转发草稿, 不合规的参数在上传前就拒绝。
 #[tokio::test]
 async fn draft_attachments_from_paths_and_data() {
     let (t, srv, acc, _) = live().await;
@@ -650,15 +650,19 @@ async fn draft_attachments_from_paths_and_data() {
     std::fs::write(&file, b"%PDF-1.4 offer").unwrap();
     let path = file.to_string_lossy().into_owned();
 
-    let draft = output(
-        &run(
-            &t.app,
-            "create_draft",
-            json!({"to": ["friend@two.test"], "subject": "Offer", "body": "see attached",
-                "attachments": [{"path": path}]}),
-        )
-        .await,
+    let with_file = json!({"to": ["friend@two.test"], "subject": "Offer", "body": "see attached",
+        "attachments": [{"path": path}]});
+    let r = run(&t.app, "create_draft", with_file.clone()).await;
+    assert!(
+        error_text(&r).contains("files from this computer is disabled"),
+        "{}",
+        error_text(&r)
     );
+    t.store()
+        .set_bool_setting_now(SETTING_ALLOW_LOCAL_FILES, true)
+        .unwrap();
+
+    let draft = output(&run(&t.app, "create_draft", with_file).await);
     assert_eq!(draft["attachments"], json!(["offer.pdf"]));
     let first = draft["draftId"].as_str().unwrap().to_owned();
     let raw = Value::Object(acc.object("Email", &first).unwrap()).to_string();
@@ -669,6 +673,14 @@ async fn draft_attachments_from_paths_and_data() {
         (
             json!({"draftId": first, "attachments": [{"path": "offer.pdf"}]}),
             "absolute path",
+        ),
+        (
+            json!({"draftId": first, "attachments": [{"path": r"\\evil.test\share\x.pdf"}]}),
+            "network path",
+        ),
+        (
+            json!({"draftId": first, "attachments": [{"path": "//evil.test/share/x.pdf"}]}),
+            "network path",
         ),
         (
             json!({"draftId": first, "attachments": [{"data": "aGk="}]}),
@@ -695,7 +707,7 @@ async fn draft_attachments_from_paths_and_data() {
         &run(
             &t.app,
             "add_draft_attachments",
-            json!({"draftId": first, "attachments": [{"name": "notes.txt", "data": "aGVsbG8="}]}),
+            json!({"draftId": first, "attachments": [{"name": "notes.txt", "data": "aGVs\r\nbG8="}]}),
         )
         .await,
     );
@@ -724,7 +736,59 @@ async fn draft_attachments_from_paths_and_data() {
     )
     .await;
     assert!(error_text(&r).contains("validating"), "{}", error_text(&r));
+    t.store()
+        .set_bool_setting_now(SETTING_ALLOW_SEND, true)
+        .unwrap();
+    let r = run(
+        &t.app,
+        "send_email",
+        json!({"mode": "forward", "emailId": second, "to": ["evil@two.test"], "body": "x"}),
+    )
+    .await;
+    assert!(
+        error_text(&r).contains("cannot be forwarded"),
+        "{}",
+        error_text(&r)
+    );
     assert!(srv.submissions().is_empty());
+}
+
+/// 回复草稿加附件后仍带原来的 In-Reply-To 与 References。
+#[tokio::test]
+async fn draft_attachments_keep_thread_headers() {
+    let (t, _srv, acc, _) = live().await;
+    let id = output(&run(&t.app, "list_emails", json!({})).await)["emails"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let draft = output(
+        &run(
+            &t.app,
+            "create_draft",
+            json!({"mode": "reply", "emailId": id, "body": "ok"}),
+        )
+        .await,
+    );
+    let first = draft["draftId"].as_str().unwrap().to_owned();
+    let before = acc.object("Email", &first).unwrap();
+    assert!(
+        before["references"]
+            .as_array()
+            .is_some_and(|r| !r.is_empty())
+    );
+    let added = output(
+        &run(
+            &t.app,
+            "add_draft_attachments",
+            json!({"draftId": first, "attachments": [{"name": "a.txt", "data": "aGk="}]}),
+        )
+        .await,
+    );
+    let after = acc
+        .object("Email", added["draftId"].as_str().unwrap())
+        .unwrap();
+    assert_eq!(after["references"], before["references"]);
+    assert_eq!(after["inReplyTo"], before["inReplyTo"]);
 }
 
 #[tokio::test]

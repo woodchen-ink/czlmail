@@ -3,12 +3,12 @@
 //! 回复带 In-Reply-To/References 挂进原会话, 转发带上原附件, 签名与引用的格式和写信面板一致,
 //! 草稿在写信面板里打开时能正确拆出正文、签名与引用。
 //! 草稿可以带上本机文件或 base64 内容作为附件 (create_draft 的 attachments, 已有草稿用 add_draft_attachments);
-//! send_email 不收本机文件, 免得邮件里的提示注入让 AI 不经用户检查就把本机文件发出去。
+//! 本机文件要用户开「允许 AI 附上本机文件」: 附进草稿的文件能用 read_attachment 读出来, 等于让 AI 读本机文件。
+//! send_email 不收附件参数, 也不转发草稿, 免得邮件里的提示注入让 AI 不经用户检查就把草稿里的文件发出去。
 
 use std::{collections::HashSet, path::Path, sync::Arc, sync::LazyLock};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
-
 use jiff::Timestamp;
 use regex::Regex;
 use rmcp::model::CallToolResult;
@@ -20,8 +20,8 @@ use super::{
     ai_mcp_server::McpTool,
     attachment::attachment_type,
     mcp_tools::{
-        SETTING_ALLOW_SEND, ToolResult, account, all_accounts, array, call, fail, local_tz, ok,
-        outward, parse_address_list, require, str_of, tool, write,
+        SETTING_ALLOW_LOCAL_FILES, SETTING_ALLOW_SEND, ToolResult, account, all_accounts, array,
+        call, fail, local_tz, ok, outward, parse_address_list, require, str_of, tool, write,
     },
     mcp_tools_mail::{email, email_text, visible_attachments},
 };
@@ -69,6 +69,7 @@ const FORWARD_META_STYLE: &str = "font-size:13px;line-height:1.7;opacity:.7;marg
 
 async fn create_draft(app: Arc<App>, mut input: ComposeIn) -> ToolResult<CallToolResult> {
     let files = input.attachments.take().unwrap_or_default();
+    check_files(&app, &files).await?;
     let mut req = compose(&app, input).await?;
     // 文件传到草稿实际所在的账号 (发件身份可能属于别的登录)。
     let mut names = Vec::new();
@@ -97,11 +98,23 @@ async fn add_draft_attachments(app: Arc<App>, input: DraftFilesIn) -> ToolResult
     if files.is_empty() {
         return Err(fail("attachments must list at least one file"));
     }
+    check_files(&app, &files).await?;
     let acc = account(&app, &input.account_id).await?;
     let d = email(&app, &acc, &input.draft_id).await?;
     if d["isDraft"].as_bool() != Some(true) {
         return Err(fail(
             "this email is not a draft; only drafts can get new attachments",
+        ));
+    }
+    let origin = app
+        .route(&acc)
+        .await?
+        .syncer()?
+        .fetch_draft_origin(&acc, &input.draft_id)
+        .await?;
+    if origin.truncated {
+        return Err(fail(
+            "this draft is too long to be saved again without losing text; ask the user to attach the files in CZL Mail",
         ));
     }
     // 草稿的发件人就是当时选的身份 (同写信面板的 draftFromEmail)。
@@ -138,6 +151,7 @@ async fn add_draft_attachments(app: Arc<App>, input: DraftFilesIn) -> ToolResult
         "textBody": d["bodyText"],
         "htmlBody": d["bodyHtml"],
         "inReplyTo": d["inReplyTo"],
+        "references": origin.references,
         "attachments": atts,
         "draftId": input.draft_id,
     });
@@ -149,8 +163,43 @@ async fn add_draft_attachments(app: Arc<App>, input: DraftFilesIn) -> ToolResult
     }))
 }
 
-/// 上传要附上的文件, 返回写信请求里的附件引用 (cid 为空)。本机路径须是运行 CZL Mail 这台电脑上的绝对路径;
-/// 与写信面板拖进文件相同经 `AttachPaths` 上传, 超过服务器上限的在本地就拒绝。
+/// 上传任何文件之前先整批检查: 参数是否成对、本机路径是否合规、有没有附本机文件的权限。
+async fn check_files(app: &Arc<App>, files: &[FileIn]) -> ToolResult<()> {
+    for f in files {
+        let (path, data, name) = (f.path.trim(), f.data.trim(), f.name.trim());
+        match (path.is_empty(), data.is_empty()) {
+            (false, true) => {
+                // 网络路径与设备路径 (\\server\share、\\.\) 一律不收: Windows 访问别人的共享时会把登录凭据的哈希交过去。
+                if path.starts_with(['\\', '/']) && path[1..].starts_with(['\\', '/']) {
+                    return Err(fail(format!(
+                        "attachment path {path:?} is a network path; only files on this computer's own drives can be attached"
+                    )));
+                }
+                if !Path::new(path).is_absolute() {
+                    return Err(fail(format!(
+                        "attachment path {path:?} must be an absolute path on this computer"
+                    )));
+                }
+            }
+            (true, false) if name.is_empty() => {
+                return Err(fail("name is required when an attachment is given as data"));
+            }
+            (true, false) => {}
+            _ => {
+                return Err(fail(
+                    "each attachment needs either path (a local file) or data (base64 with name)",
+                ));
+            }
+        }
+    }
+    if files.iter().any(|f| !f.path.trim().is_empty()) {
+        require(app, SETTING_ALLOW_LOCAL_FILES).await?;
+    }
+    Ok(())
+}
+
+/// 上传已经过 [`check_files`] 的文件, 返回写信请求里的附件引用 (cid 为空)。
+/// 本机文件与写信面板拖进文件相同经 `AttachPaths` 上传, 超过服务器上限的在本地就拒绝。
 async fn upload_files(
     app: &Arc<App>,
     account_id: &str,
@@ -158,58 +207,40 @@ async fn upload_files(
 ) -> ToolResult<Vec<Value>> {
     let mut out = Vec::with_capacity(files.len());
     for f in files {
-        let (path, data, name) = (f.path.trim(), f.data.trim(), f.name.trim());
-        let (blob_id, kind, name) = match (path.is_empty(), data.is_empty()) {
-            (false, true) => {
-                let p = Path::new(path);
-                if !p.is_absolute() {
-                    return Err(fail(format!(
-                        "attachment path {path:?} must be an absolute path on this computer"
-                    )));
-                }
-                if p.is_dir() {
-                    return Err(fail(format!("{path:?} is a folder, not a file")));
-                }
-                let up =
-                    array(call(app, "AttachPaths", vec![json!(account_id), json!([path])]).await?);
-                let Some(up) = up.into_iter().next() else {
-                    return Err(fail(format!("{path:?} could not be attached")));
-                };
-                let name = if name.is_empty() {
-                    str_of(&up["name"])
-                } else {
-                    name.to_owned()
-                };
-                (str_of(&up["blobId"]), str_of(&up["type"]), name)
+        let (path, name) = (f.path.trim(), f.name.trim());
+        let (blob_id, kind, name) = if path.is_empty() {
+            // 不少客户端给的 base64 每 76 个字符折一行。
+            let data: String = f.data.split_whitespace().collect();
+            let bytes = STANDARD
+                .decode(data)
+                .map_err(|_| fail(format!("attachment {name:?}: data is not valid base64")))?;
+            let s = app.route(account_id).await?.syncer()?;
+            let limit = s.max_upload_bytes();
+            if limit > 0 && bytes.len() as u64 > limit {
+                return Err(fail(format!(
+                    "attachment {name:?} exceeds the server upload limit of {limit} bytes"
+                )));
             }
-            (true, false) => {
-                if name.is_empty() {
-                    return Err(fail("name is required when an attachment is given as data"));
-                }
-                let bytes = STANDARD
-                    .decode(data)
-                    .map_err(|_| fail(format!("attachment {name:?}: data is not valid base64")))?;
-                let s = app.route(account_id).await?.syncer()?;
-                let limit = s.max_upload_bytes();
-                if limit > 0 && bytes.len() as u64 > limit {
-                    return Err(fail(format!(
-                        "attachment {name:?} exceeds the server upload limit of {limit} bytes"
-                    )));
-                }
-                let up = s
-                    .upload_blob(account_id, &attachment_type(name, ""), bytes)
-                    .await?;
-                (
-                    up.blob_id,
-                    attachment_type(name, &up.content_type),
-                    name.to_owned(),
-                )
-            }
-            _ => {
-                return Err(fail(
-                    "each attachment needs either path (a local file) or data (base64 with name)",
-                ));
-            }
+            let up = s
+                .upload_blob(account_id, &attachment_type(name, ""), bytes)
+                .await?;
+            (
+                up.blob_id,
+                attachment_type(name, &up.content_type),
+                name.to_owned(),
+            )
+        } else {
+            let up = array(call(app, "AttachPaths", vec![json!(account_id), json!([path])]).await?);
+            // AttachPaths 跳过文件夹。
+            let Some(up) = up.into_iter().next() else {
+                return Err(fail(format!("{path:?} is a folder, not a file")));
+            };
+            let name = if name.is_empty() {
+                str_of(&up["name"])
+            } else {
+                name.to_owned()
+            };
+            (str_of(&up["blobId"]), str_of(&up["type"]), name)
         };
         out.push(json!({"blobId": blob_id, "type": kind, "name": name, "cid": ""}));
     }
@@ -218,6 +249,15 @@ async fn upload_files(
 
 async fn send_email(app: Arc<App>, input: ComposeIn) -> ToolResult<CallToolResult> {
     require(&app, SETTING_ALLOW_SEND).await?;
+    // 转发会带上原附件: 草稿里可能有刚附上的本机文件, 用户还没检查过。
+    if input.mode == "forward" && !input.email_id.is_empty() {
+        let acc = account(&app, &input.account_id).await?;
+        if email(&app, &acc, &input.email_id).await?["isDraft"].as_bool() == Some(true) {
+            return Err(fail(
+                "a draft cannot be forwarded with send_email; the user reviews and sends drafts in CZL Mail",
+            ));
+        }
+    }
     let req = compose(&app, input).await?;
     let count = |k: &str| req[k].as_array().map_or(0, Vec::len);
     if count("to") + count("cc") + count("bcc") == 0 {
@@ -665,7 +705,7 @@ fn attachments_schema() -> Value {
                     "type": "string"
                 },
                 "path": {
-                    "description": "运行 CZL Mail 的这台电脑上文件的绝对路径, 如 C:\\Users\\me\\Documents\\offer.pdf",
+                    "description": "运行 CZL Mail 的这台电脑上文件的绝对路径 (不收网络路径), 如 C:\\Users\\me\\Documents\\offer.pdf",
                     "type": "string"
                 }
             },
@@ -682,7 +722,7 @@ pub(super) fn add(tools: &mut Vec<McpTool>) {
     tools.extend([
         tool(
             "create_draft",
-            "写一封邮件存进草稿箱(新邮件、回复、回复全部或转发), 不会发出。用户在 CZL Mail 的草稿箱里打开检查后自己发送。自动附上签名, 回复与转发自动引用原文。attachments 可附上本机文件(路径)或 base64 内容。",
+            "写一封邮件存进草稿箱(新邮件、回复、回复全部或转发), 不会发出。用户在 CZL Mail 的草稿箱里打开检查后自己发送。自动附上签名, 回复与转发自动引用原文。attachments 可附上 base64 内容, 或本机文件(路径, 需用户开启「允许 AI 附上本机文件」)。",
             json!({
                 "additionalProperties": false,
                 "properties": {
@@ -751,7 +791,7 @@ pub(super) fn add(tools: &mut Vec<McpTool>) {
         ),
         tool(
             "add_draft_attachments",
-            "给草稿箱里已有的草稿添加附件(本机文件路径或 base64 内容)。草稿会连同原有内容与附件另存一份并删掉旧的, 所以 draftId 会变, 之后用返回的新 id。用户正在 CZL Mail 里编辑这封草稿时, 先请他关掉写信窗口。",
+            "给草稿箱里已有的草稿添加附件(base64 内容, 或本机文件路径; 本机文件需用户在 CZL Mail 里开启「允许 AI 附上本机文件」)。草稿会连同原有内容与附件另存一份并删掉旧的, 所以 draftId 会变, 之后用返回的新 id。用户正在 CZL Mail 里编辑这封草稿时, 先请他关掉写信窗口。",
             json!({
                 "additionalProperties": false,
                 "properties": {

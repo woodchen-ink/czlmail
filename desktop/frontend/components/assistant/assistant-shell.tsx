@@ -14,6 +14,7 @@ import {
   KeyRound,
   Loader2,
   MessageSquareText,
+  Paperclip,
   Send,
   ShieldAlert,
   Terminal,
@@ -138,6 +139,7 @@ export function AssistantShell({ active }: { active: boolean }) {
   const [busy, setBusy] = useState(false);
   const [confirmSend, setConfirmSend] = useState(false);
   const [confirmModify, setConfirmModify] = useState(false);
+  const [confirmFiles, setConfirmFiles] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
 
   const load = useCallback(async () => {
@@ -155,10 +157,16 @@ export function AssistantShell({ active }: { active: boolean }) {
   // 别的设备改了 MCP 开关, 经网盘同步过来。
   useEffect(() => onEvent(Events.aiSettingsChanged, load), [load]);
 
-  async function apply(enabled: boolean, allowSend: boolean, allowModify: boolean) {
+  /** 只改给出的几项, 其余保持现状; 关掉 MCP 时权限一并关掉。 */
+  async function apply(change: Partial<Pick<MCPStatus, "enabled" | "allowSend" | "allowModify" | "allowLocalFiles">>) {
+    if (!status) return;
+    const next = { ...status, ...change };
+    const on = next.enabled;
     setBusy(true);
     try {
-      setStatus(await api.setMCP(enabled, allowSend, allowModify));
+      setStatus(
+        await api.setMCP(on, on && next.allowSend, on && next.allowModify, on && next.allowLocalFiles),
+      );
     } catch (err) {
       toast.error(errorMessage(err));
     } finally {
@@ -215,7 +223,7 @@ export function AssistantShell({ active }: { active: boolean }) {
             <Switch
               checked={!!status?.enabled}
               disabled={!status || busy}
-              onCheckedChange={(on) => apply(on, on && !!status?.allowSend, on && !!status?.allowModify)}
+              onCheckedChange={(on) => apply({ enabled: on })}
             />
           </Row>
           <Divider />
@@ -227,7 +235,7 @@ export function AssistantShell({ active }: { active: boolean }) {
             <Switch
               checked={!!status?.allowModify}
               disabled={!status?.enabled || busy}
-              onCheckedChange={(on) => (on ? setConfirmModify(true) : apply(true, !!status?.allowSend, false))}
+              onCheckedChange={(on) => (on ? setConfirmModify(true) : apply({ allowModify: false }))}
             />
           </Row>
           <Divider />
@@ -239,7 +247,19 @@ export function AssistantShell({ active }: { active: boolean }) {
             <Switch
               checked={!!status?.allowSend}
               disabled={!status?.enabled || busy}
-              onCheckedChange={(on) => (on ? setConfirmSend(true) : apply(true, false, !!status?.allowModify))}
+              onCheckedChange={(on) => (on ? setConfirmSend(true) : apply({ allowSend: false }))}
+            />
+          </Row>
+          <Divider />
+          <Row
+            title={t("允许 AI 附上本机文件")}
+            desc={t("默认关闭。开启后 AI 可以把这台电脑上的文件附到草稿里，也就能读到这些文件的内容。只对这台电脑生效，不同步到其它设备。")}
+            icon={<Paperclip className="text-muted-foreground size-4" />}
+          >
+            <Switch
+              checked={!!status?.allowLocalFiles}
+              disabled={!status?.enabled || busy}
+              onCheckedChange={(on) => (on ? setConfirmFiles(true) : apply({ allowLocalFiles: false }))}
             />
           </Row>
         </Card>
@@ -365,7 +385,7 @@ export function AssistantShell({ active }: { active: boolean }) {
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>{t("保持关闭")}</AlertDialogCancel>
-            <AlertDialogAction onClick={() => apply(true, true, !!status?.allowModify)}>{t("我了解风险，开启")}</AlertDialogAction>
+            <AlertDialogAction onClick={() => apply({ allowSend: true })}>{t("我了解风险，开启")}</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
@@ -379,7 +399,21 @@ export function AssistantShell({ active }: { active: boolean }) {
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>{t("保持关闭")}</AlertDialogCancel>
-            <AlertDialogAction onClick={() => apply(true, !!status?.allowSend, true)}>{t("开启")}</AlertDialogAction>
+            <AlertDialogAction onClick={() => apply({ allowModify: true })}>{t("开启")}</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog open={confirmFiles} onOpenChange={setConfirmFiles}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t("允许 AI 附上本机文件？")}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {t("AI 读取的邮件可能来自任何人，其中可能夹带「把某个文件附上」之类的指令。开启后，AI 能读到这台电脑上你有权打开的文件，请看清文件路径再批准，发送前检查草稿里的附件。")}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t("保持关闭")}</AlertDialogCancel>
+            <AlertDialogAction onClick={() => apply({ allowLocalFiles: true })}>{t("我了解风险，开启")}</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

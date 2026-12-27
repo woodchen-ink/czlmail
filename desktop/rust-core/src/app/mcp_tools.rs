@@ -20,6 +20,8 @@ use crate::{
 
 /// 「允许 AI 发送邮件」(Go 的 `store.SettingMCPAllowSend`)。
 pub(super) const SETTING_ALLOW_SEND: &str = "mcpAllowSend";
+/// 「允许 AI 附上本机文件」。
+pub(super) const SETTING_ALLOW_LOCAL_FILES: &str = crate::store::SETTING_MCP_ALLOW_LOCAL_FILES;
 /// 「允许 AI 整理邮件与日程」(Go 的 `store.SettingMCPAllowModify`)。
 pub(super) const SETTING_ALLOW_MODIFY: &str = "mcpAllowModify";
 
@@ -186,6 +188,12 @@ pub(super) async fn require(app: &Arc<App>, setting: &'static str) -> ToolResult
         format!(
             "sending is disabled: the user must turn on «{}» in CZL Mail → {}. Save a draft with create_draft instead",
             app.t("允许 AI 发送邮件", &[]),
+            app.t("AI 助手", &[])
+        )
+    } else if setting == SETTING_ALLOW_LOCAL_FILES {
+        format!(
+            "attaching files from this computer is disabled: the user must turn on «{}» in CZL Mail → {}. Content you already have can still be attached as data (base64) with name",
+            app.t("允许 AI 附上本机文件", &[]),
             app.t("AI 助手", &[])
         )
     } else {

@@ -35,13 +35,14 @@
 - 端点、工具与 stdio 桥只编进桌面端（rmcp / axum 在 `rust-core/Cargo.toml` 里按目标排除）：手机上没有本机 AI 客户端可连，移动端照常读写开关（随 `ai-settings.json` 同步），`start_mcp` 什么也不做。
 - `czlmail.exe mcp` 是 stdio 桥（`core/mcpbridge`，由壳 `src-tauri/src/lib.rs` 的 `run` 分流，不建窗口、不占单实例锁）：读 mcp.json 连到正在运行的桌面端，把远端工具原样转发；桌面端没运行或 MCP 没开时直接报错（2141），不拉起桌面程序。数据只有桌面端一个读写方，不会出现两个进程同时同步。
 - 工具按功能分在 `core/app/mcp_tools_{mail,organize,compose,calendar,contacts,smart,notes}.rs`，公共部分（注解、开关、账号解析）在 `mcp_tools.rs`，参数 schema 在 `mcp_tools_schema.rs`。工具名称、说明、参数 schema 与输出 JSON 是用户 AI 客户端在用的契约，`core/app/testdata/mcp_tools_go.json` 是冻结清单，`mcp_tools_tests.rs` 逐项比对。新增工具同步更新该测试与 AI 助手页（`components/assistant/assistant-shell.tsx`）。
-- 权限分三级，防止邮件正文里的提示注入诱导 AI 往外发信或批量删信（开关在执行时读设置）：
+- 权限分四级，防止邮件正文里的提示注入诱导 AI 往外发信或批量删信（开关在执行时读设置）：
   - 直接可用：全部只读工具，以及只增不删的写入——存草稿、新建日程/任务、勾选完成、已读/星标/标签；筛选文件夹的增改删（只动定义不动邮件）
   - 「允许 AI 整理邮件与日程」（`mcpAllowModify`，默认关）：移动邮件（含归档/回收站/垃圾邮件）、改删日程与任务、回复邀请
   - 「允许 AI 发送邮件」（`mcpAllowSend`，默认关）：`send_email`
+  - 「允许 AI 附上本机文件」（`mcpAllowLocalFiles`，默认关，只存本机不同步）：草稿附件用本机路径。附进草稿的文件能用 `read_attachment` 读出来，等于让 AI 读本机文件，所以单独一个开关；base64 附件不受它限制
 - 附件：`read_attachment` 文本类返回文本、png/jpeg/gif/webp（5MB 内，按内容嗅探）返回 ImageContent；其它类型与整理附件用 `save_attachment`：先落到界面打开附件的同一目录（`attachment_plan` + `ensure_downloaded`，带 Zone.Identifier），可选 `directory`（绝对路径，否则 2083）再复制过去（`copy_no_overwrite`，重名加序号、从不覆盖）；可执行类扩展名（`dangerous_ext`）不复制到自定义目录——否则提示注入能让 AI 把脚本写进启动目录。
 - 不提供彻底删除与清空文件夹（回收站可找回是最后一道保险），也不提供给日程加参加者（服务器会发邀请，等于发信）。每个工具都带 ToolAnnotations（readOnly/destructive/openWorld），客户端据此决定是否先问用户。
 - 多登录：工具一律按本机账号 id 走 `route`；省略 `accountId` 时默认主登录的个人账号，`list_emails` / `list_identities` 省略时覆盖每个登录的个人账号，`search_emails` 省略时搜所有登录的全部账号（某个账号失败记进 `skipped`）；`list_accounts` 带 `signIns` 与 `defaultAccountId`。
 - 写信（`create_draft` / `send_email`，`mcp_tools_compose.rs`）必须带发件身份，按 指定 > 设置默认 > 登录地址 > 首个 选，与写信面板一致；身份可以是别的账号的（按地址取第一个，身份 id 只在唯一时认），邮件就在那个账号里创建，转发的附件随之搬过去。正文 + `div.signature` + `div.czl-quote` 的结构与面板相同；回复填 In-Reply-To/References，转发引用原附件 blob；引用原文用纯文本转成的 HTML（内核没有 DOMPurify，不直接嵌原 HTML）。
-- 草稿附件：`create_draft` 的 `attachments` 与 `add_draft_attachments` 收本机绝对路径或 base64 内容（带文件名）。给已有草稿加附件与写信面板一样重存整封草稿（收件人、正文、原有附件与内嵌图片），再删旧稿，返回新草稿 id。`send_email` 不收本机文件，免得邮件里的提示注入让 AI 不经用户检查就把本机文件发出去。
+- 草稿附件：`create_draft` 的 `attachments` 与 `add_draft_attachments` 收本机绝对路径（不收 `\\server\share` 等网络路径，Windows 访问时会交出登录凭据的哈希）或 base64 内容（带文件名）。给已有草稿加附件与写信面板一样重存整封草稿（收件人、正文、In-Reply-To/References、原有附件与内嵌图片；正文超过 1MB 被截短过的拒绝，免得丢内容），再删旧稿，返回新草稿 id。`send_email` 不收附件参数，也不能转发草稿，免得邮件里的提示注入让 AI 不经用户检查就把草稿里的本机文件发出去。
 - `search_emails` 走服务端 `Email/query`（`Syncer::query_server`，条件见 `core/syncer/search.rs` 的 `EmailFilter`），失败时退回本地 FTS 再套条件。

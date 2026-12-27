@@ -6,7 +6,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "给草稿箱里已有的草稿添加附件(本机文件路径或 base64 内容)。草稿会连同原有内容与附件另存一份并删掉旧的, 所以 draftId 会变, 之后用返回的新 id。用户正在 CZL Mail 里编辑这封草稿时, 先请他关掉写信窗口。",
+    "description": "给草稿箱里已有的草稿添加附件(base64 内容, 或本机文件路径; 本机文件需用户在 CZL Mail 里开启「允许 AI 附上本机文件」)。草稿会连同原有内容与附件另存一份并删掉旧的, 所以 draftId 会变, 之后用返回的新 id。用户正在 CZL Mail 里编辑这封草稿时, 先请他关掉写信窗口。",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -28,7 +28,7 @@
                 "type": "string"
               },
               "path": {
-                "description": "运行 CZL Mail 的这台电脑上文件的绝对路径, 如 C:\\Users\\me\\Documents\\offer.pdf",
+                "description": "运行 CZL Mail 的这台电脑上文件的绝对路径 (不收网络路径), 如 C:\\Users\\me\\Documents\\offer.pdf",
                 "type": "string"
               }
             },
@@ -176,7 +176,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "写一封邮件存进草稿箱(新邮件、回复、回复全部或转发), 不会发出。用户在 CZL Mail 的草稿箱里打开检查后自己发送。自动附上签名, 回复与转发自动引用原文。attachments 可附上本机文件(路径)或 base64 内容。",
+    "description": "写一封邮件存进草稿箱(新邮件、回复、回复全部或转发), 不会发出。用户在 CZL Mail 的草稿箱里打开检查后自己发送。自动附上签名, 回复与转发自动引用原文。attachments 可附上 base64 内容, 或本机文件(路径, 需用户开启「允许 AI 附上本机文件」)。",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -198,7 +198,7 @@
                 "type": "string"
               },
               "path": {
-                "description": "运行 CZL Mail 的这台电脑上文件的绝对路径, 如 C:\\Users\\me\\Documents\\offer.pdf",
+                "description": "运行 CZL Mail 的这台电脑上文件的绝对路径 (不收网络路径), 如 C:\\Users\\me\\Documents\\offer.pdf",
                 "type": "string"
               }
             },

@@ -194,6 +194,9 @@ fn is_zero(n: &u64) -> bool {
 pub(crate) struct BodyValue {
     #[serde(default, deserialize_with = "null_default")]
     pub value: String,
+    /// 超过 maxBodyValueBytes 被服务器截短。
+    #[serde(default, deserialize_with = "null_default")]
+    pub is_truncated: bool,
 }
 
 /// 把 JMAP 地址列表转成存储形态, 跳过 null。
