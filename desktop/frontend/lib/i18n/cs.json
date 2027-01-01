@@ -1773,5 +1773,16 @@
   "其它语言的写法": "Verze v jiných jazycích",
   "语法性别": "Gramatický rod",
   "代词": "Zájmena",
-  "vCard 属性": "Vlastnost vCard"
+  "vCard 属性": "Vlastnost vCard",
+  "写信操作": "Akce při psaní",
+  "模板": "Šablona",
+  "上传与新建": "Nahrát a vytvořit",
+  "正在同步": "Synchronizace",
+  "此会话共 {0} 封": "Zpráv v této konverzaci: {0}",
+  "文件夹列表": "Složky",
+  "全部标为已读": "Označit vše jako přečtené",
+  "退出搜索": "Zavřít hledání",
+  "全不选": "Zrušit výběr",
+  "邮件操作": "Akce se zprávou",
+  "批量操作": "Hromadné akce"
 }

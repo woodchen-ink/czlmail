@@ -107,8 +107,9 @@ export function AttachmentList({ accountId, emailId, attachments }: Props) {
 
   return (
     <>
-      <div className="flex items-start gap-2">
-        <ul className="flex min-w-0 flex-1 flex-wrap gap-2">
+      {/* 手机上每个附件占满一行, 「全部下载」在下面。 */}
+      <div className="flex items-start gap-2 max-md:flex-col max-md:items-stretch">
+        <ul className="flex min-w-0 flex-1 flex-wrap gap-2 max-md:flex-col">
           {shown.map((a) => (
             <li key={a.blobId + a.partId}>
               <AttachmentChip
@@ -197,7 +198,7 @@ function AttachmentChip({
             }
           }}
           className={cn(
-            "group border-border bg-card flex h-9 max-w-72 cursor-pointer items-center gap-2 rounded-md border pr-1.5 pl-2.5 text-sm transition-colors",
+            "group border-border bg-card flex h-9 max-w-72 max-md:h-12 max-md:max-w-none cursor-pointer items-center gap-2 rounded-md border pr-1.5 pl-2.5 text-sm transition-colors",
             "hover:bg-card-hover focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none",
           )}
         >
@@ -206,7 +207,7 @@ function AttachmentChip({
           ) : (
             <Icon className={cn("size-4 shrink-0", iconClass)} />
           )}
-          <span className="min-w-0 truncate">{a.name || t("(未命名附件)")}</span>
+          <span className="min-w-0 truncate max-md:flex-1">{a.name || t("(未命名附件)")}</span>
 
           {/* 大小与快捷操作占同一位置：平时显示大小，悬停时换成下载与预览。 */}
           <span className="text-muted-foreground shrink-0 text-xs tabular-nums group-hover:hidden group-focus-visible:hidden">
@@ -267,7 +268,7 @@ function ChipAction({
         e.stopPropagation();
         onClick();
       }}
-      className="text-muted-foreground hover:bg-muted hover:text-foreground rounded-sm p-1"
+      className="text-muted-foreground hover:bg-muted hover:text-foreground rounded-sm p-1 max-md:p-2.5 max-md:[&_svg]:size-5"
     >
       {children}
     </button>

@@ -1773,5 +1773,16 @@
   "其它语言的写法": "Other-language versions",
   "语法性别": "Grammatical gender",
   "代词": "Pronouns",
-  "vCard 属性": "vCard property"
+  "vCard 属性": "vCard property",
+  "写信操作": "Compose actions",
+  "模板": "Template",
+  "上传与新建": "Upload and create",
+  "正在同步": "Syncing",
+  "此会话共 {0} 封": "{0} messages in this conversation",
+  "文件夹列表": "Folders",
+  "全部标为已读": "Mark all as read",
+  "退出搜索": "Close search",
+  "全不选": "Select none",
+  "邮件操作": "Message actions",
+  "批量操作": "Bulk actions"
 }

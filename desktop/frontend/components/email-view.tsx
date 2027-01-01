@@ -2,7 +2,7 @@
 
 import { t } from "@/lib/i18n";
 import { useI18n } from "@/components/locale-provider";
-import { MobileNavButton } from "@/components/pane-layout";
+import { MobileNavButton, useMobilePaneNav } from "@/components/pane-layout";
 import { MAIL_TOOLBAR_ROW } from "@/lib/mail-toolbar-layout";
 
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -18,7 +18,9 @@ import { EmailBanners, UnsubscribeButton, useListHeaders } from "@/components/em
 import { EmailBody } from "@/components/email-body";
 import { MeetingCard } from "@/components/meeting-suggestion";
 import { EmailDetails } from "@/components/email-details";
-import { EmailToolbar, LabelMenu, TaskFlagMenu, type ToolbarActions } from "@/components/email-toolbar";
+import { EmailToolbar, LabelMenu, TaskFlagMenu, ToolbarMenuItems, type ToolbarActions } from "@/components/email-toolbar";
+import { MobileReaderActions, MobileReaderBar, MobileReaderSkeleton, MobileSenderRow, ThreadStrip } from "@/components/mobile-mail/mobile-reader";
+import { MoveTargetItems, moveTargets } from "@/components/mobile-mail/move-targets";
 import { OtpChip } from "@/components/email-chips";
 import { SenderAvatar } from "@/components/sender-avatar";
 import { TagChips, TaskFlagIcon } from "@/components/message-tags";
@@ -47,6 +49,7 @@ import {
 } from "@/lib/translate-html";
 import { htmlToText } from "@/lib/html";
 import { displayAddress, fullDate } from "@/lib/format";
+import { cn } from "@/lib/utils";
 import { defaultTranslateLang } from "@/lib/ai-lang";
 
 /** 正文的译文视图; html/text 是替换了文字之后的正文, 排版与样式保持原样。 */
@@ -94,7 +97,7 @@ interface Props {
   /** 外壳在标签、星标等变化后递增，触发重新读取。 */
   revision: number;
   /** 打开同一会话里的另一封邮件。 */
-  onOpenEmail?: (id: string) => void;
+  onOpenEmail?: (member: EmailSummary) => void;
   /** 自动标记已读。由外壳乐观更新列表后在后台提交, 不阻塞正文显示。 */
   onMarkRead: (id: string) => void;
   /** 邮件模块是否在前台; 切走时只是隐藏, 正文缩放快捷键要跟着停。 */
@@ -129,6 +132,8 @@ export function EmailView({
   file,
 }: Props) {
   useI18n();
+  // 手机 (一次一栏的布局里): 顶栏、操作栏与发件人一行用手机那套; 桌面的单独窗口拉窄时不算。
+  const mobile = useMobilePaneNav() !== null;
   // 看过或预热过的邮件先用快照渲染 (lib/email-cache), 下面的加载照常重读并替换。
   const [snapshot] = useState(() => cachedEmail(accountId, emailId));
   const [email, setEmail] = useState<EmailDetail | null>(snapshot?.detail ?? null);
@@ -480,22 +485,29 @@ export function EmailView({
   if (error) {
     return (
       <div className="relative flex h-full items-center justify-center p-6">
-        <MobileNavButton kind="back" className="absolute top-1.5 left-2" />
+        <MobileNavButton kind="back" className="absolute top-1.5 left-1.5" />
         <p className="text-destructive text-sm">{error}</p>
       </div>
     );
   }
 
+  if (!email && mobile) return <MobileReaderSkeleton />;
   if (!email) {
     return (
       <div className="text-muted-foreground relative flex h-full items-center justify-center gap-2 text-sm">
-        <MobileNavButton kind="back" className="absolute top-1.5 left-2" />
+        <MobileNavButton kind="back" className="absolute top-1.5 left-1.5" />
         <Loader2 className="size-4 animate-spin" />
         {t("载入中")}</div>
     );
   }
 
   const sender = email.from?.[0];
+  const hereBox = email.mailboxIds?.[0] ?? "";
+  // 除自己与发件人外还有别的收件人时, 手机操作栏上放「全部回复」。
+  const replyAll = [...(email.to ?? []), ...(email.cc ?? [])].some((a) => {
+    const address = (a.email ?? "").toLowerCase();
+    return !!address && !own.has(address) && address !== sender?.email?.toLowerCase();
+  });
   const aiReady = !!(ai?.enabled && ai.hasKey && ai.model);
   const canUnsubscribe = !!(listHeaders && (listHeaders.http || listHeaders.mailto));
 
@@ -505,6 +517,8 @@ export function EmailView({
         <ReferenceHeader onClose={reference.onClose} />
       ) : file ? (
         <FileHeader name={file.name} onClose={file.onClose} actions={actions(email)} />
+      ) : mobile ? (
+        <MobileReaderBar email={email} actions={actions(email)} />
       ) : (
         <EmailToolbar
           email={email}
@@ -518,8 +532,10 @@ export function EmailView({
       )}
 
       <ScrollArea className={bodyWide ? "min-h-0 flex-1 overflow-x-auto" : "min-h-0 flex-1"}>
-        <div data-selectable className="mx-auto flex max-w-4xl flex-col gap-4 p-5">
-          <h1 className="text-lg leading-snug font-semibold">
+        <div data-selectable className={cn("mx-auto flex max-w-4xl flex-col gap-4", mobile ? "relative px-4 pt-4 pb-8" : "p-5")}>
+          {/* 正文在 iframe 里, 里面的触摸传不出来: 左边缘留一条, 从正文上也能侧滑返回。 */}
+          {mobile && <div aria-hidden className="absolute inset-y-0 left-0 z-10 w-5" />}
+          <h1 className={cn("leading-snug font-semibold break-words", mobile ? "text-xl" : "text-lg")}>
             {translation?.subject || email.subject || t("(无主题)")}
           </h1>
 
@@ -531,6 +547,11 @@ export function EmailView({
 
           <EmailMarks email={email} labels={labels} actions={actions(email)} />
 
+          {mobile && !file && onOpenEmail && <ThreadStrip email={email} onOpen={onOpenEmail} />}
+
+          {mobile ? (
+            <MobileSenderRow email={email} accountId={accountId} own={own} open={showDetails} onToggle={toggleDetails} />
+          ) : (
           <div className="flex items-start gap-3">
             <SenderAvatar
               email={sender?.email ?? ""}
@@ -585,13 +606,14 @@ export function EmailView({
               {fullDate(email.receivedAt)}
             </span>
           </div>
+          )}
 
           {showDetails && <EmailDetails accountId={accountId} email={email} ownAddresses={own} />}
 
-          <Separator />
+          {!mobile && <Separator />}
 
           {/* AI、退订与信任状态合成一行：各占一行时，正文要往下推三四行。 */}
-          {email.bodyFetched && (aiReady || canUnsubscribe || senderTrusted || zoom !== 1) && (
+          {email.bodyFetched && (aiReady || canUnsubscribe || (senderTrusted && !mobile) || zoom !== 1) && (
             <div className="-my-1 flex flex-wrap items-center gap-2 text-sm">
               {aiReady && (
                 <>
@@ -670,7 +692,7 @@ export function EmailView({
 
               <div className="ml-auto flex items-center gap-1">
                 {zoom !== 1 && <MessageZoomControl zoom={zoom} onStep={stepZoom} />}
-                {senderTrusted && (
+                {senderTrusted && !mobile && (
                   <Tooltip>
                     <TooltipTrigger asChild>
                       <span
@@ -726,6 +748,7 @@ export function EmailView({
                   html={translation ? translation.html : email.bodyHtml}
                   text={translation?.text || email.bodyText}
                   translated={translation?.translated}
+                  mobile={mobile}
                   zoom={zoom}
                   onZoomStep={stepZoom}
                   zoomShortcuts={active}
@@ -750,6 +773,28 @@ export function EmailView({
           )}
         </div>
       </ScrollArea>
+
+      {mobile && !reference && !file && (
+        <MobileReaderActions
+          actions={actions(email)}
+          replyAll={replyAll}
+          archivable={currentKind !== "archive"}
+          moveItems={<MoveTargetItems targets={moveTargets(mailboxes, hereBox)} onMove={actions(email).move} />}
+        >
+          <ToolbarMenuItems
+            email={email}
+            mailboxes={mailboxes}
+            labels={labels}
+            inJunk={currentKind === "junk"}
+            bodyAlwaysLight={bodyAlwaysLight}
+            actions={actions(email)}
+            inMenu={(id) =>
+              id === (replyAll ? "forward" : "replyAll") || (id === "move" && currentKind !== "archive") || id === "label" || id === "junk" || id === "print"
+            }
+            mobile={{ mailboxId: hereBox }}
+          />
+        </MobileReaderActions>
+      )}
     </div>
   );
 }

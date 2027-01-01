@@ -1,5 +1,8 @@
 package net.czl.mail.core;
 
+import android.view.HapticFeedbackConstants;
+import android.view.View;
+
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -43,6 +46,17 @@ public class CzlCorePlugin extends Plugin {
             call.reject("2265 unsupported url");
             return;
         }
+        call.resolve();
+    }
+
+    /** 手势到位时的触感 (页面侧 lib/haptics.ts)。走系统的触感反馈, 不要 VIBRATE 权限, 用户在系统里关掉触感时也不响。 */
+    @PluginMethod
+    public void haptic(PluginCall call) {
+        int effect = "medium".equals(call.getString("kind"))
+            ? HapticFeedbackConstants.LONG_PRESS
+            : HapticFeedbackConstants.CLOCK_TICK;
+        View view = getBridge().getWebView();
+        view.post(() -> view.performHapticFeedback(effect));
         call.resolve();
     }
 

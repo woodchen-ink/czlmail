@@ -50,8 +50,8 @@ export function NoteHeader({ note, dirty, failed, mode, busy, focusTitle, onMode
   ];
   const attachDisabled = busy || mode === "read" || note.deleted;
 
-  return <header className={compact ? "titlebar border-border flex min-h-11 items-center gap-1 border-b px-1" : "titlebar border-border flex min-h-12 items-center gap-2 border-b px-4"}>
-    {compact && onBack && <Button variant="ghost" size="icon-sm" aria-label={t("返回")} onClick={onBack}><ChevronLeft className="size-5" /></Button>}
+  return <header className={compact ? "titlebar border-border flex min-h-14 items-center gap-1 border-b px-1.5" : "titlebar border-border flex min-h-12 items-center gap-2 border-b px-4"}>
+    {compact && onBack && <Button variant="ghost" size="icon" className="size-11 rounded-full" aria-label={t("返回")} onClick={onBack}><ChevronLeft className="size-5.5" /></Button>}
     <div className="flex min-w-0 flex-1 items-center gap-1 text-sm">
       {!compact && note.path && <span className="text-muted-foreground max-w-[40%] shrink-0 truncate" title={note.path}>{note.path.split("/").join(" / ")} /</span>}
       <input key={`${note.id}:${note.name}`} ref={input} defaultValue={stem} disabled={!editable || busy} aria-label={t("笔记名称")} spellCheck={false}

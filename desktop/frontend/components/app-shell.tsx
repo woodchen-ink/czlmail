@@ -33,7 +33,10 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { UnreadBadge } from "@/components/unread-badge";
 import { useCompact } from "@/lib/use-compact";
 import { installKeyboardInset } from "@/lib/keyboard-inset";
+import { installSheetDrag } from "@/lib/sheet-drag";
+import { installStatusTap } from "@/lib/status-tap";
 import { installNativeContextMenuGuard } from "@/lib/native-context-menu";
+import { ModuleActive, useImmersiveHeld } from "@/lib/immersive";
 import { cn } from "@/lib/utils";
 import { SELECTED_NAV } from "@/lib/selection";
 import { toast } from "sonner";
@@ -96,6 +99,8 @@ export function AppShell({ onSignedOut }: { onSignedOut: () => void }) {
   const [visited, setVisited] = useState<Set<Module>>(() => new Set(["mail"]));
   const compact = useCompact();
   useEffect(() => installKeyboardInset(), []);
+  useEffect(() => installSheetDrag(), []);
+  useEffect(() => installStatusTap(), []);
   // 界面没有自己菜单的地方不弹出 WebView 的「后退 / 刷新 / 另存为 / 打印」。
   useEffect(() => installNativeContextMenuGuard(), []);
   const [installing, setInstalling] = useState(false);
@@ -370,7 +375,11 @@ export function AppShell({ onSignedOut }: { onSignedOut: () => void }) {
           module={module}
           unread={unread}
           update={update?.available ? { version: update.release?.version ?? "", busy: installing, install } : null}
-          onSelect={(m) => void go(m)}
+          onSelect={(m) => {
+            // 再点一次「邮件」回到顶部, 已在顶部时回到全部账号的收件箱。
+            if (m === "mail" && module === "mail") send("mailHome", {});
+            else void go(m);
+          }}
         />
       )}
       <Integration />
@@ -380,7 +389,11 @@ export function AppShell({ onSignedOut }: { onSignedOut: () => void }) {
 
 function Pane({ show, children }: { show: boolean; children: React.ReactNode }) {
   useI18n();
-  return <div className={cn("absolute inset-0", !show && "hidden")}>{children}</div>;
+  return (
+    <ModuleActive.Provider value={show}>
+      <div data-module-pane="" className={cn("absolute inset-0", !show && "hidden")}>{children}</div>
+    </ModuleActive.Provider>
+  );
 }
 
 function RailButton({
@@ -563,6 +576,7 @@ function BottomNav({
   onSelect: (m: Module) => void;
 }) {
   useI18n();
+  const immersive = useImmersiveHeld();
   const primaryIds = BOTTOM_PRIMARY.filter((id) => items.some((i) => i.id === id)).slice(0, BOTTOM_SLOTS);
   const primary = primaryIds.map((id) => items.find((i) => i.id === id)!);
   const updateBadge = !!update;
@@ -571,12 +585,14 @@ function BottomNav({
     { id: "settings", label: t("设置"), icon: Settings },
   ];
   const moreActive = more.some((i) => i.id === module);
-  // 尺寸与选中态照 iOS 的标签栏: 49pt 高、图标 24、10pt 字, 当前模块用品牌深色 (与桌面模块栏的选中字色一致)。
-  const slot = "text-muted-foreground relative flex h-[49px] min-w-0 flex-1 flex-col items-center justify-center gap-0.5 text-[10px] font-medium";
+  // 尺寸与选中态两端一致: 56px 高、图标 24、11px 字, 当前模块用品牌深色 (与桌面模块栏的选中字色一致)。
+  const slot = "text-muted-foreground relative active:bg-muted flex h-14 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 text-[11px] font-medium";
   const current = "text-brand-strong";
+  // 多选时底部换成批量操作 (lib/immersive.ts); 阅读与写信是盖住整屏的页面, 不用让。
+  if (immersive) return null;
   return (
     <nav
-      className="border-border bg-sidebar flex shrink-0 border-t pb-[env(safe-area-inset-bottom)] [html.keyboard-open_&]:hidden"
+      className="border-border bg-card flex shrink-0 border-t pb-[env(safe-area-inset-bottom)] [html.keyboard-open_&]:hidden"
       aria-label={t("模块")}
     >
       {primary.map((item) => {
@@ -611,8 +627,8 @@ function BottomNav({
         </DropdownMenuTrigger>
         <DropdownMenuContent side="top" align="end" sideOffset={6} className="min-w-44">
           {update && (
-            <DropdownMenuItem disabled={update.busy} onSelect={update.install} className="text-brand-strong gap-3 py-2.5 [&_svg]:text-brand-strong">
-              {update.busy ? <LoaderCircle className="size-4 animate-spin" /> : <CircleArrowUp className="size-4" />}
+            <DropdownMenuItem disabled={update.busy} onSelect={update.install} className="text-brand-strong [&_svg]:text-brand-strong">
+              {update.busy ? <LoaderCircle className="animate-spin" /> : <CircleArrowUp />}
               <span className="flex-1">{update.busy ? t("正在下载更新…") : t("更新到 {0}", update.version)}</span>
             </DropdownMenuItem>
           )}
@@ -623,12 +639,11 @@ function BottomNav({
                 key={item.id}
                 onSelect={() => onSelect(item.id)}
                 className={cn(
-                  "gap-3 py-2.5",
                   // 菜单项的高亮走 focus, 当前模块高亮时保持选中底。
                   module === item.id && cn(SELECTED_NAV, "focus:bg-brand-soft focus:text-brand-strong not-data-[variant=destructive]:focus:**:text-brand-strong"),
                 )}
               >
-                <Icon className="size-4" />
+                <Icon />
                 <span className="flex-1">{item.label}</span>
               </DropdownMenuItem>
             );

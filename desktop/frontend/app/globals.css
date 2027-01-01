@@ -532,6 +532,182 @@ html.motion-soft [data-sonner-toast][data-y-position="top"]:not([data-mounted="t
   }
 }
 
+@keyframes czl-fade-in {
+  from { background-color: transparent; }
+}
+
+/* 手机 (与 lib/use-compact.ts 同一断点) 的控件尺寸: 桌面的 28 / 32px 按钮在手机上点不准。
+   写成非分层规则, 各处传入的 size-8 / h-7 之类不必逐个改; 只抬下限, 更大的照旧。
+   输入框文字 16px: 小于它时 iOS 聚焦会放大整页。 */
+@media (max-width: 767px) {
+  [data-slot="button"]:is([data-size="icon"], [data-size="icon-lg"]) {
+    min-width: 2.5rem;
+    min-height: 2.5rem;
+  }
+  [data-slot="button"]:is([data-size="icon-sm"], [data-size="icon-xs"]) {
+    min-width: 2.25rem;
+    min-height: 2.25rem;
+  }
+  [data-slot="button"]:is([data-size="icon"], [data-size="icon-sm"]) svg:not([class*="size-5"], [class*="size-6"]) {
+    width: 1.25rem;
+    height: 1.25rem;
+  }
+  [data-slot="button"]:is([data-size="default"], [data-size="lg"]) {
+    min-height: 2.75rem;
+    padding-inline: 1rem;
+    font-size: 1rem;
+  }
+  [data-slot="button"]:is([data-size="sm"], [data-size="xs"]) {
+    min-height: 2.25rem;
+    font-size: 0.875rem;
+  }
+  :is([data-slot="input"], [data-slot="select-trigger"]) {
+    min-height: 2.75rem;
+    font-size: 1rem;
+  }
+  :is([data-slot="textarea"], input, textarea) {
+    font-size: 1rem;
+  }
+
+  [data-slot="checkbox"] {
+    width: 1.25rem;
+    height: 1.25rem;
+  }
+  /* 提示条右边留出悬浮的写信按钮 (ui/sonner.tsx 的 mobileOffset): sonner 按左边距算宽度, 右边距不生效。 */
+  [data-sonner-toaster] [data-sonner-toast] {
+    width: calc(100% - 72px) !important;
+    right: auto !important;
+  }
+  [data-sonner-toast] [data-button] {
+    height: 2.25rem !important;
+    padding-inline: 0.875rem !important;
+    font-size: 0.875rem !important;
+  }
+
+  /* 菜单 (下拉、右键长按、选择框) 是贴底的弹层, 不是挂在按钮旁的小浮窗: 每项 48px, 整行可点。
+     定位由 Radix 写在外层包裹的行内样式上, 只能用 !important 盖过。 */
+  [data-radix-popper-content-wrapper]:has(> :is(
+    [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"],
+    [data-slot="context-menu-content"], [data-slot="context-menu-sub-content"]
+  )),
+  div:has(> [data-slot="select-content"]) {
+    position: fixed !important;
+    inset: 0 !important;
+    display: flex !important;
+    align-items: flex-end;
+    width: auto !important;
+    min-width: 0 !important;
+    height: auto !important;
+    max-height: none !important;
+    margin: 0 !important;
+    transform: none !important;
+    /* 菜单没有自己的遮罩层, 就用外层包裹。它不接收点按 (body 上是 pointer-events: none), 点遮罩照常关闭菜单。 */
+    background: rgb(0 0 0 / 0.4);
+    animation: czl-fade-in 240ms ease-out;
+  }
+  [data-radix-popper-content-wrapper]:has(> [data-slot][data-state="closed"]),
+  div:has(> [data-slot="select-content"][data-state="closed"]) {
+    background: transparent;
+    transition: background 180ms ease-in;
+  }
+  /* 二级菜单盖在一级上面, 不再叠一层遮罩。 */
+  [data-radix-popper-content-wrapper]:has(> :is([data-slot="dropdown-menu-sub-content"], [data-slot="context-menu-sub-content"])) {
+    background: none;
+  }
+  :is(
+    [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"],
+    [data-slot="context-menu-content"], [data-slot="context-menu-sub-content"],
+    [data-slot="select-content"]
+  ) {
+    width: 100%;
+    min-width: 0;
+    max-width: none;
+    position: relative;
+    max-height: min(75dvh, 40rem) !important;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    border-radius: 1rem 1rem 0 0;
+    padding: 1.25rem 0.5rem calc(0.75rem + env(safe-area-inset-bottom));
+    box-shadow: none;
+  }
+  :is(
+    [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"],
+    [data-slot="context-menu-content"], [data-slot="context-menu-sub-content"],
+    [data-slot="select-content"]
+  ) :is([role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="option"]) {
+    min-height: 3rem;
+    gap: 0.875rem;
+    padding-inline: 0.75rem;
+    font-size: 1rem;
+  }
+  :is([data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"], [data-slot="context-menu-content"], [data-slot="context-menu-sub-content"])
+    :is([role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"]) > svg {
+    width: 1.25rem;
+    height: 1.25rem;
+  }
+  /* 抓手: 可以往下拖着关 (lib/sheet-drag.ts)。 */
+  :is(
+    [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"],
+    [data-slot="context-menu-content"], [data-slot="context-menu-sub-content"],
+    [data-slot="select-content"]
+  )::before {
+    content: "";
+    position: absolute;
+    top: 0.5rem;
+    left: 50%;
+    width: 2.25rem;
+    height: 0.3125rem;
+    border-radius: 999px;
+    background: var(--border);
+    translate: -50% 0;
+  }
+  [data-slot="dialog-overlay"], [data-slot="alert-dialog-overlay"] {
+    background: rgb(0 0 0 / 0.4);
+    backdrop-filter: none;
+  }
+  /* 手机的列表、阅读与写信铺在纸面色上, 不是桌面那种灰底加卡片; 暗色照旧。 */
+  html:not(.dark) .mobile-surface {
+    --background: var(--card);
+  }
+  /* 状态栏那一条透出的是 body 的底色, 跟着前台模块走, 否则白色顶栏上面压着一条灰。 */
+  html:not(.dark) body:has([data-module-pane]:not(.hidden) .mobile-surface:not(.fixed)) {
+    background: var(--card);
+  }
+  /* 顶栏的分隔线在内容滚到它下面时才出现 (data-scrolled 由 pane-layout 打上)。 */
+  [data-mobile-pane]:not([data-scrolled]) .mobile-bar {
+    border-color: transparent;
+  }
+  .mobile-bar {
+    transition: border-color 150ms;
+  }
+  :is([data-slot="dropdown-menu-checkbox-item"], [data-slot="dropdown-menu-radio-item"], [data-slot="context-menu-checkbox-item"]) {
+    padding-right: 2.5rem;
+  }
+  :is([data-slot="dropdown-menu-label"], [data-slot="context-menu-label"]) {
+    padding: 0.625rem 0.75rem;
+    font-size: 0.875rem;
+  }
+  html.motion-soft [data-slot]:is(
+    [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"],
+    [data-slot="context-menu-content"], [data-slot="context-menu-sub-content"],
+    [data-slot="select-content"]
+  )[data-side] {
+    --tw-enter-scale: 1;
+    --tw-exit-scale: 1;
+    --tw-enter-translate-x: 0;
+    --tw-enter-translate-y: 100%;
+    --tw-exit-translate-y: 100%;
+    animation-duration: 240ms;
+  }
+  html.motion-soft [data-slot]:is(
+    [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"],
+    [data-slot="context-menu-content"], [data-slot="context-menu-sub-content"],
+    [data-slot="select-content"]
+  )[data-state="closed"] {
+    animation-duration: 180ms;
+  }
+}
+
 /* 软键盘弹起 (lib/keyboard-inset.ts): 界面缩到键盘上方, 底部模块栏让位; 安全区底边由键盘盖住, 不再留。 */
 html.native.keyboard-open body {
   height: var(--visual-height, 100%);

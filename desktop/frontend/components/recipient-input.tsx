@@ -171,15 +171,19 @@ export function RecipientInput({ value, onChange, placeholder, label, bare, auto
                 inputRef.current?.focus();
               }}
               className={cn(
-                "flex max-w-64 items-center gap-1 rounded-sm border py-0.5 pr-0.5 pl-2 text-sm",
+                "flex max-w-[min(16rem,100%)] min-w-0 items-center gap-1 rounded-sm border py-0.5 pr-0.5 pl-2 text-sm max-md:h-9",
                 valid ? "border-border bg-secondary" : "border-destructive text-destructive-strong",
               )}
             >
-              <span className="truncate">{c.name ? `${c.name} (${c.email})` : c.email}</span>
+              {/* 手机上地方窄, 有名字时只显示名字。 */}
+              <span className="truncate">
+                {c.name || c.email}
+                {c.name && <span className="max-md:hidden"> ({c.email})</span>}
+              </span>
               <button
                 type="button"
                 aria-label={t("移除 {0}", c.email)}
-                className="text-muted-foreground hover:text-foreground rounded-sm p-0.5"
+                className="text-muted-foreground hover:text-foreground shrink-0 rounded-sm p-0.5 max-md:p-2"
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => remove(i)}
               >
@@ -251,7 +255,7 @@ export function RecipientInput({ value, onChange, placeholder, label, bare, auto
           aria-autocomplete="list"
           aria-expanded={show}
           autoComplete="off"
-          className="placeholder:text-muted-foreground h-7 min-w-32 flex-1 bg-transparent text-sm outline-none"
+          className="placeholder:text-muted-foreground h-7 min-w-32 flex-1 bg-transparent text-sm max-md:h-9 max-md:min-w-24 outline-none"
         />
       </div>
 
@@ -270,7 +274,7 @@ export function RecipientInput({ value, onChange, placeholder, label, bare, auto
                 pick(r);
               }}
               onMouseEnter={() => setActive(i)}
-              className={cn("flex cursor-default items-center gap-2 rounded-sm px-2 py-1.5", i === active && "bg-secondary")}
+              className={cn("flex cursor-default items-center gap-2 rounded-sm px-2 py-1.5 max-md:min-h-12", i === active && "bg-secondary")}
             >
               <SenderAvatar email={r.email} name={r.name} className="size-6 text-[10px]" />
               <span className="min-w-0 flex-1 truncate text-sm">

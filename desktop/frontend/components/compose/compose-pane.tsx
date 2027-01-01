@@ -9,14 +9,16 @@ import {
   BookmarkPlus,
   CalendarClock,
   ChevronDown,
+  Ellipsis,
   Eye,
   FileText,
   Loader2,
   MailCheck,
-  Pencil,
   PanelLeftClose,
   PanelLeftOpen,
   Paperclip,
+  Signature,
+  Pencil,
   Send,
   ShieldCheck,
   Sparkles,
@@ -52,6 +54,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
@@ -61,6 +64,8 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
+import { ActionBar, ActionButton, BarButton, MOBILE_BAR } from "@/components/mobile-mail/bar";
+import { useMobilePaneNav } from "@/components/pane-layout";
 import { MAIL_TOOLBAR_ROW } from "@/lib/mail-toolbar-layout";
 import {
   api,
@@ -785,6 +790,91 @@ export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourc
     markDirty();
   }
 
+  const mobile = useMobilePaneNav() !== null;
+  const title = draft.replyTo ? t("回复") : isForward ? t("转发") : t("新邮件");
+  // 手机: 发送在顶栏, 其余操作带文字贴底; 收件人、主题与正文一起滚动, 键盘弹起后正文才有地方。
+  const sendButtons = (
+    <div className="flex">
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Button
+            className={cn(maxDelay > 0 && "rounded-r-none")}
+            onClick={() => checks(() => send())}
+            disabled={sending || uploading || embedding}
+            aria-keyshortcuts={sendAriaKeys(sendKeys)}
+          >
+            {sending ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />}
+            {t("发送")}</Button>
+        </TooltipTrigger>
+        <TooltipContent>{sendKeys.length > 0 ? `${t("发送")} (${sendShortcutText(sendKeys)})` : t("发送")}</TooltipContent>
+      </Tooltip>
+      {maxDelay > 0 && (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button className="border-primary-foreground/20 rounded-l-none border-l px-2" aria-label={t("定时发送")} disabled={sending || uploading || embedding}>
+              <ChevronDown className="size-4" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-56">
+            <DropdownMenuLabel className="flex items-center gap-1.5">
+              <CalendarClock className="size-4" />
+              {t("定时发送")}</DropdownMenuLabel>
+            {schedulePresets().map((p) => (
+              <DropdownMenuItem key={p.label} onSelect={() => schedule(p.date)}>
+                <span className="flex-1">{p.label}</span>
+                <span className="text-muted-foreground text-xs">{dateTime(p.date)}</span>
+              </DropdownMenuItem>
+            ))}
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onSelect={() => setScheduleOpen(true)}>{t("自定义时间…")}</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
+    </div>
+  );
+  const templateItems = (
+    <>
+      <DropdownMenuLabel>{t("插入模板")}</DropdownMenuLabel>
+      {templates.length === 0 && <p className="text-muted-foreground px-2 py-1.5 text-xs">{t("还没有模板")}</p>}
+      {templates.map((t) => (
+        <DropdownMenuItem key={t.id} onSelect={() => applyTemplate(t)}>
+          <span className="min-w-0 flex-1 truncate">{t.name}</span>
+          {t.category && <span className="text-muted-foreground text-xs">{t.category}</span>}
+        </DropdownMenuItem>
+      ))}
+      <DropdownMenuSeparator />
+      <DropdownMenuItem onSelect={saveAsTemplate}>
+        <BookmarkPlus className="size-4" />
+        {t("存为模板")}
+      </DropdownMenuItem>
+    </>
+  );
+  const signatureMenu = (trigger?: React.ReactNode) => (
+    <SignatureMenu
+      trigger={trigger}
+      accountId={sendAccount}
+      identity={identity}
+      override={sigOverride}
+      onOverride={(o) => {
+        setSigOverride(o);
+        markDirty();
+      }}
+      onIdentitySaved={(h, text) => {
+        setGroups((gs) =>
+          gs.map((g) =>
+            g.accountId !== sendAccount
+              ? g
+              : main.ComposeIdentityGroup.createFrom({
+                  ...g,
+                  identities: g.identities.map((i) => (i.id === identityId ? main.Identity.createFrom({ ...i, htmlSignature: h, textSignature: text }) : i)),
+                }),
+          ),
+        );
+        markDirty();
+      }}
+    />
+  );
+
   return (
     <div
       ref={rootRef}
@@ -819,11 +909,18 @@ export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourc
         <div className="border-accent bg-card/90 text-accent pointer-events-none absolute inset-2 z-40 flex items-center justify-center rounded-md border-2 border-dashed text-sm font-medium">
           {t("松开即可添加为附件")}</div>
       )}
+      {mobile ? (
+        <header className={cn(MOBILE_BAR, "pr-3")}>
+          <BarButton icon={X} label={t("关闭")} onClick={close} />
+          <h2 className="min-w-0 flex-1 truncate text-lg font-semibold">{title}</h2>
+          {sendButtons}
+        </header>
+      ) : (
       <header className={`${MAIL_TOOLBAR_ROW} gap-2 px-3`}>
         <Button variant="ghost" size="icon" className="size-8" aria-label={t("关闭")} onClick={close}>
           <X className="size-4" />
         </Button>
-        <h2 className="flex-1 text-base font-semibold">{draft.replyTo ? t("回复") : isForward ? t("转发") : t("新邮件")}</h2>
+        <h2 className="flex-1 text-base font-semibold">{title}</h2>
         {sourcePanel && (
           <Button
             variant="ghost"
@@ -844,7 +941,9 @@ export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourc
           </Button>
         )}
       </header>
+      )}
 
+      <div className={mobile ? "flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain" : "contents"}>
       <div className="border-border flex shrink-0 flex-col border-b text-sm">
         <Field label={t("发件人")}>
           {groups.length > 1 ? (
@@ -883,11 +982,11 @@ export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourc
           extra={
             <div className="flex gap-1">
               {!showCc && (
-                <button type="button" className="text-muted-foreground hover:text-foreground px-1 text-xs" onClick={() => setShowCc(true)}>
+                <button type="button" className="text-muted-foreground hover:text-foreground px-1 text-xs max-md:h-11 max-md:px-2 max-md:text-sm" onClick={() => setShowCc(true)}>
                   {t("抄送")}</button>
               )}
               {!showBcc && (
-                <button type="button" className="text-muted-foreground hover:text-foreground px-1 text-xs" onClick={() => setShowBcc(true)}>
+                <button type="button" className="text-muted-foreground hover:text-foreground px-1 text-xs max-md:h-11 max-md:px-2 max-md:text-sm" onClick={() => setShowBcc(true)}>
                   {t("密送")}</button>
               )}
             </div>
@@ -921,14 +1020,14 @@ export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourc
             }}
             placeholder={t("主题")}
             autoFocus={initialFocus === "subject"}
-            className="placeholder:text-muted-foreground h-9 min-w-0 flex-1 bg-transparent outline-none"
+            className="placeholder:text-muted-foreground h-9 max-md:h-11 min-w-0 flex-1 bg-transparent outline-none"
             aria-label={t("主题")}
           />
         </Field>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-hidden">
-        <div className="czl-scroll flex h-full flex-col overflow-y-auto">
+      <div className={mobile ? "flex-1" : "min-h-0 flex-1 overflow-hidden"}>
+        <div className={mobile ? "flex min-h-full flex-col" : "czl-scroll flex h-full flex-col overflow-y-auto"}>
           <RichEditor
             content={draft.html}
             placeholder={t("正文")}
@@ -1005,9 +1104,10 @@ export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourc
           )}
         </div>
       </div>
+      </div>
 
       {attachments.length > 0 && (
-        <ul className="border-border flex shrink-0 flex-wrap gap-2 border-t px-4 py-2">
+        <ul className={cn("border-border flex shrink-0 gap-2 border-t px-4 py-2", mobile ? "overflow-x-auto [&>li]:shrink-0" : "flex-wrap")}>
           {attachments.map((a) => {
             const { icon: Icon, className: iconClass } = fileIcon(a.name, a.type);
             return (
@@ -1035,32 +1135,54 @@ export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourc
         </ul>
       )}
 
+      {mobile ? (
+        <ActionBar label={t("写信操作")}>
+          <ActionButton icon={uploading ? SpinningLoader : Paperclip} label={uploading ? t("上传中") : t("附件")} onClick={addAttachments} disabled={uploading} />
+          {signatureMenu(<ActionButton icon={Signature} label={t("签名")} />)}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <ActionButton icon={FileText} label={t("模板")} />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent>{templateItems}</DropdownMenuContent>
+          </DropdownMenu>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <ActionButton icon={Ellipsis} label={t("更多")} />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem onSelect={() => setPreviewHtml(buildRequest().htmlBody)}>
+                <Eye />
+                {t("预览发出的邮件")}
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuCheckboxItem checked={receipt} onCheckedChange={(on) => (setReceipt(on), markDirty())}>
+                <MailCheck />
+                {t("请求已读回执")}
+              </DropdownMenuCheckboxItem>
+              {canSign && (
+                <DropdownMenuCheckboxItem checked={sign} onCheckedChange={(on) => identity && setSignChoice({ email: identity.email, on })}>
+                  <ShieldCheck />
+                  {t("加数字签名")}
+                </DropdownMenuCheckboxItem>
+              )}
+              <DropdownMenuCheckboxItem checked={separately} onCheckedChange={setSeparately}>
+                <Users />
+                {t("分开发送")}
+              </DropdownMenuCheckboxItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem variant="destructive" onSelect={discard} disabled={sending}>
+                <Trash2 />
+                {t("丢弃")}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </ActionBar>
+      ) : (
       <footer className="border-border flex shrink-0 flex-wrap items-center justify-end gap-1 border-t px-3 py-2">
         <IconBtn label={uploading ? t("上传中") : t("添加附件")} onClick={addAttachments} disabled={uploading}>
           {uploading ? <Loader2 className="animate-spin" /> : <Paperclip />}
         </IconBtn>
-        <SignatureMenu
-          accountId={sendAccount}
-          identity={identity}
-          override={sigOverride}
-          onOverride={(o) => {
-            setSigOverride(o);
-            markDirty();
-          }}
-          onIdentitySaved={(h, text) => {
-            setGroups((gs) =>
-              gs.map((g) =>
-                g.accountId !== sendAccount
-                  ? g
-                  : main.ComposeIdentityGroup.createFrom({
-                      ...g,
-                      identities: g.identities.map((i) => (i.id === identityId ? main.Identity.createFrom({ ...i, htmlSignature: h, textSignature: text }) : i)),
-                    }),
-              ),
-            );
-            markDirty();
-          }}
-        />
+        {signatureMenu()}
         <DropdownMenu>
           <Tooltip>
             <TooltipTrigger asChild>
@@ -1073,19 +1195,7 @@ export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourc
             <TooltipContent>{t("使用模板")}</TooltipContent>
           </Tooltip>
           <DropdownMenuContent align="start" className="max-h-80 w-56 overflow-y-auto">
-            <DropdownMenuLabel>{t("插入模板")}</DropdownMenuLabel>
-            {templates.length === 0 && <p className="text-muted-foreground px-2 py-1.5 text-xs">{t("还没有模板")}</p>}
-            {templates.map((t) => (
-              <DropdownMenuItem key={t.id} onSelect={() => applyTemplate(t)}>
-                <span className="min-w-0 flex-1 truncate">{t.name}</span>
-                {t.category && <span className="text-muted-foreground text-xs">{t.category}</span>}
-              </DropdownMenuItem>
-            ))}
-            <DropdownMenuSeparator />
-            <DropdownMenuItem onSelect={saveAsTemplate}>
-              <BookmarkPlus className="size-4" />
-              {t("存为模板")}
-            </DropdownMenuItem>
+            {templateItems}
           </DropdownMenuContent>
         </DropdownMenu>
         {/* 左边往信里加东西, 右边是这封信的发送选项 (开关, 打开时高亮)。 */}
@@ -1114,45 +1224,10 @@ export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourc
         </IconBtn>
         <Button variant="ghost" size="sm" onClick={discard} disabled={sending}>
           {t("丢弃")}</Button>
-        <div className="flex">
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                className={cn(maxDelay > 0 && "rounded-r-none")}
-                onClick={() => checks(() => send())}
-                disabled={sending || uploading || embedding}
-                aria-keyshortcuts={sendAriaKeys(sendKeys)}
-              >
-                {sending ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />}
-                {t("发送")}</Button>
-            </TooltipTrigger>
-            <TooltipContent>{sendKeys.length > 0 ? `${t("发送")} (${sendShortcutText(sendKeys)})` : t("发送")}</TooltipContent>
-          </Tooltip>
-          {maxDelay > 0 && (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button className="border-primary-foreground/20 rounded-l-none border-l px-2" aria-label={t("定时发送")} disabled={sending || uploading || embedding}>
-                  <ChevronDown className="size-4" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-56">
-                <DropdownMenuLabel className="flex items-center gap-1.5">
-                  <CalendarClock className="size-4" />
-                  {t("定时发送")}</DropdownMenuLabel>
-                {schedulePresets().map((p) => (
-                  <DropdownMenuItem key={p.label} onSelect={() => schedule(p.date)}>
-                    <span className="flex-1">{p.label}</span>
-                    <span className="text-muted-foreground text-xs">{dateTime(p.date)}</span>
-                  </DropdownMenuItem>
-                ))}
-                <DropdownMenuSeparator />
-                <DropdownMenuItem onSelect={() => setScheduleOpen(true)}>{t("自定义时间…")}</DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )}
-        </div>
+        {sendButtons}
         </div>
       </footer>
+      )}
 
       <Dialog open={scheduleOpen} onOpenChange={setScheduleOpen}>
         <DialogContent className="sm:max-w-sm" onEscapeKeyDown={keepDialogOnEscape}>
@@ -1256,6 +1331,10 @@ export function ComposePane({ accountId, draft, onClose, onSent, leaveRef, sourc
       </AlertDialog>
     </div>
   );
+}
+
+function SpinningLoader({ className }: { className?: string }) {
+  return <Loader2 className={cn(className, "animate-spin")} />;
 }
 
 function Field({ label, extra, children }: { label: string; extra?: React.ReactNode; children: React.ReactNode }) {

@@ -17,7 +17,7 @@ const MAX_ATTACHMENTS = 2;
 /**
  * 验证码标签: 点击复制。列表行与阅读栏共用, 在列表里不能触发选中整行。
  */
-export function OtpChip({ code, size = "sm" }: { code: string; size?: "sm" | "md" }) {
+export function OtpChip({ code, size = "sm" }: { code: string; size?: "sm" | "md" | "lg" }) {
   useI18n();
   async function copy(e: React.MouseEvent) {
     e.stopPropagation();
@@ -37,10 +37,10 @@ export function OtpChip({ code, size = "sm" }: { code: string; size?: "sm" | "md
       aria-label={t("复制验证码")}
       className={cn(
         "border-border bg-card hover:bg-card-hover inline-flex shrink-0 items-center gap-1 rounded-md border font-mono tabular-nums transition-colors",
-        size === "md" ? "h-7 px-2 text-sm" : "h-5 px-1.5 text-[11px]",
+        size === "lg" ? "h-9 px-3 text-[15px]" : size === "md" ? "h-7 px-2 text-sm" : "h-5 px-1.5 text-[11px]",
       )}
     >
-      <KeyRound className={cn("text-accent shrink-0", size === "md" ? "size-3.5" : "size-3")} />
+      <KeyRound className={cn("text-accent shrink-0", size === "sm" ? "size-3" : "size-3.5")} />
       {code}
     </button>
   );

@@ -69,6 +69,8 @@ interface MenuProps {
   onOverride: (o: SignatureOverride | null) => void;
   /** 所选身份的签名在服务器上改好了。 */
   onIdentitySaved: (html: string, text: string) => void;
+  /** 代替默认的图标按钮 (手机操作栏里带文字的那格)。 */
+  trigger?: React.ReactNode;
 }
 
 /**
@@ -76,7 +78,7 @@ interface MenuProps {
  * 这一封借用别的身份的签名 (用共享邮箱回信时带上自己的签名), 再把借来的签名设为所选身份的签名。
  * 服务器不让改身份 (共享邮箱常见) 时签名只用在这一封。
  */
-export function SignatureMenu({ accountId, identity, override, onOverride, onIdentitySaved }: MenuProps) {
+export function SignatureMenu({ accountId, identity, override, onOverride, onIdentitySaved, trigger }: MenuProps) {
   useI18n();
   const [editing, setEditing] = useState(false);
   const [options, setOptions] = useState<SignatureOption[] | null>(null);
@@ -138,6 +140,9 @@ export function SignatureMenu({ accountId, identity, override, onOverride, onIde
   return (
     <>
       <DropdownMenu onOpenChange={onOpenChange}>
+        {trigger ? (
+          <DropdownMenuTrigger asChild>{trigger}</DropdownMenuTrigger>
+        ) : (
         <Tooltip>
           <TooltipTrigger asChild>
             <DropdownMenuTrigger asChild>
@@ -153,6 +158,7 @@ export function SignatureMenu({ accountId, identity, override, onOverride, onIde
           </TooltipTrigger>
           <TooltipContent>{t("签名")}</TooltipContent>
         </Tooltip>
+        )}
         <DropdownMenuContent align="start" className="max-h-96 w-72 overflow-y-auto">
           <DropdownMenuItem onSelect={() => setEditing(true)}>
             {own ? t("编辑 {0} 的签名", identity.email) : t("给 {0} 添加签名", identity.email)}

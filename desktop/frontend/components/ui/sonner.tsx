@@ -9,7 +9,13 @@ const Toaster = ({ ...props }: ToasterProps) => {
   const { theme = "system" } = useTheme()
   // 手机上贴顶 (让出刘海): 底部是模块栏与「写邮件」按钮, 贴底的提示会盖住它们。
   const compact = useCompact()
-  const mobile = compact ? { position: "top-center" as const, mobileOffset: { top: "calc(env(safe-area-inset-top) + 8px)" } } : {}
+  // 手机: 贴着底部模块栏 / 操作栏上方, 「撤销」在拇指够得着的地方, 也不挡顶栏的返回; 右边留出悬浮的写信按钮。键盘弹起时在键盘上方。
+  const mobile = compact
+    ? {
+        position: "bottom-center" as const,
+        mobileOffset: { bottom: "calc(env(safe-area-inset-bottom) + var(--keyboard-inset, 0px) + 72px)", left: "12px", right: "84px" },
+      }
+    : {}
 
   return (
     <Sonner

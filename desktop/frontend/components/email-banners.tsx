@@ -102,7 +102,7 @@ function ReceiptBanner({ accountId, email, to }: { accountId: string; email: Ema
   return (
     <div className="border-border bg-secondary flex flex-wrap items-center gap-3 rounded-md border px-4 py-2.5 text-sm">
       <MailCheck className="text-muted-foreground size-4 shrink-0" />
-      <span className="min-w-0 flex-1">
+      <span className="min-w-0 flex-1 max-md:min-w-48">
         {t("发件人请求已读回执")}<span className="text-muted-foreground">{t("（发送到{0}）", to)}</span>
       </span>
       <Button size="sm" variant="outline" className="h-7" disabled={state === "busy"} onClick={() => run(true)}>
@@ -208,7 +208,8 @@ function InviteBanner({ accountId, email }: { accountId: string; email: EmailDet
         </p>
       </div>
       {!invite.cancelled && (
-        <div className="flex flex-wrap gap-1.5">
+        /* 手机上按钮另起一行, 否则把日程文字挤成一字一行。 */
+        <div className="flex flex-wrap gap-1.5 max-md:w-full max-md:gap-2">
           {(["accepted", "tentative", "declined"] as const).map((s) => (
             <Button
               key={s}

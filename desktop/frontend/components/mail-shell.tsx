@@ -44,13 +44,17 @@ import { ComposePane, type ComposeDraft } from "@/components/compose/compose-pan
 import { EmailContextMenu, type EmailMenuActions } from "@/components/email-context-menu";
 import { EmailList, type ListNav, type NavTarget } from "@/components/email-list";
 import { EmailView } from "@/components/email-view";
+import { MobilePage } from "@/components/mobile-page";
+import { MobileEmailList } from "@/components/mobile-mail/mobile-email-list";
+import { MobileListHeader } from "@/components/mobile-mail/mobile-list-header";
+import { MobileSelectionBar } from "@/components/mobile-mail/mobile-selection-bar";
 import { MailSidebar, UNIFIED_UNREAD } from "@/components/mail-sidebar";
 import { isMixedView, isUnreadOnlyView, smartIdOf, splitViewAccount, useSmartFolders } from "@/lib/smart-folders";
 import { MailEmptyState } from "@/components/mail-empty-state";
 import { MailSyncState } from "@/components/mail-sync-state";
 import { UpstreamState } from "@/components/upstream-status";
 import { upstreamOK } from "@/lib/upstream";
-import { accountColor, useAccountLooks } from "@/lib/account-looks";
+import { accountColor, accountName, useAccountLooks } from "@/lib/account-looks";
 import { defaultComposeAccount } from "@/lib/account-features";
 import {
   MessageMarksContext,
@@ -74,11 +78,11 @@ import {
 } from "@/lib/search-scope";
 import { SearchFilterPanel } from "@/components/search-filter-panel";
 import { mailboxLabel } from "@/components/mailbox-tree";
-import { MobileNavButton, PaneLayout, type MobilePane } from "@/components/pane-layout";
+import { PaneLayout, type MobilePane } from "@/components/pane-layout";
 import { MAIL_SIDEBAR_ROW_HEIGHT, MAIL_TOOLBAR_ROW } from "@/lib/mail-toolbar-layout";
 import { useCompact } from "@/lib/use-compact";
 import { ShortcutsDialog } from "@/components/shortcuts-dialog";
-import { threadKey } from "@/lib/thread-rows";
+import { threadKey, threadRows } from "@/lib/thread-rows";
 import { useConversationView } from "@/lib/conversation-view";
 import { SourceDialog } from "@/components/source-dialog";
 import { TaskFlagItems, type ToolbarActions } from "@/components/email-toolbar";
@@ -214,11 +218,16 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
   const accountLooks = useAccountLooks();
   // 设置 → 写信里选的「全部账号」默认写信账号 (空为主登录)。
   const [composeDefault, setComposeDefault] = useState("");
+  // 不并入「全部账号」的账号 (设置 → 账户)。
+  const [unifiedExcluded, setUnifiedExcluded] = useState<string[]>([]);
   useEffect(() => {
     const load = () =>
       api
         .getSettings()
-        .then((s) => setComposeDefault(s?.defaultComposeAccount ?? ""))
+        .then((s) => {
+          setComposeDefault(s?.defaultComposeAccount ?? "");
+          setUnifiedExcluded(s?.unifiedExcludedAccounts ?? []);
+        })
         .catch(() => {});
     load();
     return onEvent(Events.settingsChanged, load);
@@ -368,11 +377,22 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
     // 本地 .eml 显示时列表里没有选中项; 选了别的邮件 (点列表、通知、链接) 就收起它。
     if (selectedKey && fileEmail) setFileEmail(null);
   }
-  const mobilePane: MobilePane = draft
-    ? "detail"
-    : mobileView === "detail" && !selectedKey && !fileEmail
-      ? "list"
-      : mobileView;
+  // 手机上写信是盖在上面的单独一页 (MobilePage), 下面仍是列表或正读着的邮件。
+  const mobilePane: MobilePane = mobileView === "detail" && !selectedKey && !fileEmail ? "list" : mobileView;
+  // 手机上删除、标为未读后回到列表: 退场动画期间阅读页仍显示刚才那封, 不换成空白。
+  const [lastRead, setLastRead] = useState("");
+  if (selectedKey && lastRead !== selectedKey) setLastRead(selectedKey);
+  const readingKey = selectedKey || (compact ? lastRead : "");
+  // 手机: 多选与搜索都换掉顶栏。多选可以一封都没勾 (从「更多 → 选择邮件」进来)。
+  const [selectMode, setSelectMode] = useState(false);
+  const selecting = compact && (selectMode || checked.size > 0);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const compactRef = useRef(compact);
+  useEffect(() => {
+    compactRef.current = compact;
+  }, [compact]);
+  // 用户自己选过列表 (点侧栏、打开别处的邮件) 之后, 默认视图不再替他切。
+  const pickedList = useRef(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [sourceTarget, setSourceTarget] = useState<{ accountId: string; emailId: string } | null>(null);
 
@@ -482,6 +502,16 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
       toast.error(errorMessage(err));
     }
   }, [loadMailboxes]);
+
+  // 账号是陆续到的 (附加登录、共享账号晚一步): 第一次加载时只有一个账号就落在它的收件箱里, 之后不会再变,
+  // 列表一直停在单个账号。多于一个账号且用户还没自己选过时换成全部账号的收件箱; 正开着邮件、写着信时等关掉再换。
+  const idle = (compact ? mobilePane === "list" : !selectedKey) && !draft && !searching && checked.size === 0;
+  useEffect(() => {
+    if (!idle || unified || !accountId || pickedList.current || accounts.length < 2) return;
+    if (!Object.values(mailboxesByAccount).some((boxes) => boxes.some((m) => m.kind === "inbox"))) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- 账号到齐时纠正一次默认值, 不是派生状态。
+    setUnified("inbox");
+  }, [idle, unified, accountId, accounts.length, mailboxesByAccount]);
 
   useEffect(() => {
     loadAccounts();
@@ -674,9 +704,9 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
   const pendingEmail = useRef<{ key: string; index: number } | null>(null);
 
   // openEmailIn 要等后端定位, 回来后按那时的最新状态决定怎么摆列表 (见 lib/open-email)。
-  const openState = useRef({ unified, accountId, mailboxId, searching, mailboxesByAccount });
+  const openState = useRef({ unified, accountId, mailboxId, searching, mailboxesByAccount, accounts, unifiedExcluded });
   useEffect(() => {
-    openState.current = { unified, accountId, mailboxId, searching, mailboxesByAccount };
+    openState.current = { unified, accountId, mailboxId, searching, mailboxesByAccount, accounts, unifiedExcluded };
   });
   // 连着打开几封时只认最后一次。
   const openSeq = useRef(0);
@@ -714,6 +744,7 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
           loaded: emailsRef.current.length,
           location: loc,
           mailboxes: fetched ?? now.mailboxesByAccount[acc] ?? [],
+          unifiedHome: compactRef.current && now.accounts.length > 1 && !now.unifiedExcluded.includes(acc),
         });
       }
       switch (plan.kind) {
@@ -735,7 +766,25 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
           setSelectedKey(key);
           setMobileView("detail");
           return;
+        case "home":
+          if (openState.current.unified !== "inbox") {
+            pendingEmail.current = { key, index: 0 };
+            setUnified("inbox");
+            return;
+          }
+          // 已经在这个列表: 搜索结果里打开的先退出搜索, 否则返回时看到的是旧的搜索结果。
+          if (openState.current.searching) {
+            pendingEmail.current = { key, index: 0 };
+            setSearchOpen(false);
+            setQuery("");
+            setFilters(EMPTY_FILTERS);
+            return;
+          }
+          setSelectedKey(key);
+          setMobileView("detail");
+          return;
         case "switch":
+          pickedList.current = true;
           pendingEmail.current = { key, index: plan.index };
           setUnified("");
           setAccountId(plan.accountId);
@@ -758,6 +807,8 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
     setQuery("");
     setFilters(EMPTY_FILTERS);
     setChecked(new Set());
+    setSelectMode(false);
+    setSearchOpen(false);
     minDepth.current = pending ? locateDepth(pending.index) : 0;
     const cached = pending ? undefined : cachedList(`${unified}|${accountId}|${mailboxId}`);
     if (cached && !(!unified && emptying.current.has(`${accountId}/${mailboxId}`))) {
@@ -1057,6 +1108,8 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
         setSelectedKey((cur) => {
           if (!keySet.has(cur)) return cur;
           wasSelected = cur;
+          // 手机上列表与正文不同屏: 跳到下一封等于替用户打开了它 (还会标成已读), 回列表。
+          if (compactRef.current) return "";
           const idx = list.findIndex((e) => emailKey(e) === cur);
           // 选中的是展开会话里不在本文件夹的一封(如已发送的回复): 列表里没有它, 回到代表该会话的行。
           if (idx < 0) {
@@ -1139,7 +1192,7 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
           }
           toast.success(t("已撤销"));
           // 还在原来的列表里时, 选中放回刚才那封。
-          if (wasSelected && viewRef.current === view) setSelectedKey(wasSelected);
+          if (wasSelected && !compactRef.current && viewRef.current === view) setSelectedKey(wasSelected);
         } catch (err) {
           toast.error(errorMessage(err));
         } finally {
@@ -1163,7 +1216,7 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
         }
         toast.success(t("已撤销"));
         // 离开了列表的 (「未读」里标为已读) 改回后重新列出, 选中放回刚才那封, 同撤销删除。
-        if (m.leave && wasSelected && viewRef.current === view) setSelectedKey(wasSelected);
+        if (m.leave && wasSelected && !compactRef.current && viewRef.current === view) setSelectedKey(wasSelected);
       };
 
       // 没有任何一封真正变化(如把已读的标为已读)时不记, 免得盖掉上一步真正的操作。
@@ -1463,7 +1516,8 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
         if (!email.bodyFetched && current()) email = await api.fetchBody(acc, id);
         const d = draftFromEmail(email, acc);
         if (!current() || !email.bodyFetched || !(await setDraft(d))) return;
-        setSelectedKey(key);
+        // 手机上写信页盖在列表上, 选中它会让下面的阅读页打开这封草稿。
+        if (!compactRef.current) setSelectedKey(key);
         findOriginal(email)
           .then((ref) => ref && setFoundSource({ draft: d, ref }))
           .catch(() => {});
@@ -1543,7 +1597,7 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
     [pickRows],
   );
 
-  /** 不带修饰键点开一行: 多选收起, 只选中这一封 (同 Outlook); 触屏上有多选时点行是勾选, 到不了这里。 */
+  /** 不带修饰键点开一行: 多选收起, 只选中这一封 (同 Outlook)。手机上多选时点行是勾选 (MobileEmailList), 到不了这里。 */
   const openFromList = useCallback(
     (key: string, member?: EmailSummary) => {
       if (checked.size > 0) setChecked(new Set());
@@ -1565,6 +1619,28 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
       setSyncing(false);
     }
   }
+
+  // 手机上又点了一次底部的「邮件」: 先回到顶部, 已在顶部就回到日常入口 (全部账号的收件箱, 只有一个账号时是它的收件箱)。
+  useEffect(
+    () =>
+      listen("mailHome", () => {
+        const el = listScrollRef.current;
+        if (el && el.scrollTop > 0) {
+          el.scrollTo({ top: 0, behavior: "smooth" });
+          return;
+        }
+        setQuery("");
+        setFilters(EMPTY_FILTERS);
+        setSearchOpen(false);
+        if (accounts.length > 1) setUnified("inbox");
+        else {
+          const inbox = mailboxes.find((m) => m.kind === "inbox");
+          setUnified("");
+          if (inbox) setMailboxId(inbox.id);
+        }
+      }),
+    [accounts.length, mailboxes],
+  );
 
   // 当前列表为空是不是因为首次同步还没做完: 还没有任何文件夹可选, 或在看的账号还没同步过。
   const pendingAccounts = syncStatus?.pending ?? [];
@@ -2379,6 +2455,87 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
     return { label: tagged ? accountLooks[acc.id]?.name || acc.name.split("@")[0] : undefined, title: acc.name, color };
   }
 
+  const showRecipients = !searching && ["sent", "drafts", "scheduled"].includes(currentKind);
+  const emptyState =
+    viewedAccount && viewedUpstream && !searching ? (
+      <UpstreamState name={viewedAccount.name} info={viewedUpstream} />
+    ) : syncStatus && viewPending && !searching && (firstSyncRunning || syncStatus.error) ? (
+      <MailSyncState status={syncStatus} retrying={retryingSync} onRetry={retryFirstSync} />
+    ) : (
+      <MailEmptyState kind={currentKind} searching={searching} unreadOnly={unreadOnly} />
+    );
+  const loadMore = () =>
+    // 只列未读的视图里, 留着的已读邮件 (正打开的那封) 服务端的结果里没有, 不计入翻页的起点;
+    // 少算只会与已有的重叠 (loadPage 会去重), 多算会漏掉一封。
+    void loadPage(unreadOnly ? emails.filter((e) => e.isUnread).length : emails.length, loadToken.current);
+
+  const reading = parseEmailKey(readingKey);
+  const composePane = draft && (
+    <ComposePane
+      key={draftKey}
+      accountId={draft.accountId ?? composeAccount}
+      draft={draft}
+      leaveRef={leaveDraft}
+      onPopOut={windows && !compact ? (target) => void popOutCompose(target) : undefined}
+      popOutRef={popOutDraft}
+      onDraftSaved={windows ? paneDraftSaved : undefined}
+      sourcePanel={
+        draftSource && !compact && !focusMode
+          ? { open: sourceOpen, onToggle: () => toggleSource(!sourceOpen) }
+          : undefined
+      }
+      onClose={() => {
+        if (openDraft.current !== draft) return;
+        ++intent.current;
+        // 从列表打开的草稿: 发送或保存过 (保存是建新删旧) 之后, 这个 id 的草稿已经删掉;
+        // 还选中它的话阅读栏会去读它, 显示 "record not found"。发送要等请求返回才关闭, 按当前选中比较。
+        if (draft.draftId && draft.accountId) {
+          const key = emailKey({ accountId: draft.accountId, id: draft.draftId });
+          setSelectedKey((cur) => (cur === key ? "" : cur));
+        }
+        commitDraft(null);
+      }}
+      onSent={reload}
+    />
+  );
+
+  /* ---------- 手机 ---------- */
+
+  function leaveSelection() {
+    setSelectMode(false);
+    setChecked(new Set());
+  }
+  const mobileKeys = selecting ? threadRows(emails, flatList).map((r) => emailKey(r.head)) : [];
+  // 会话行看整个会话有没有未读, 与行上的未读点一致。
+  const checkedThreads = new Set(selecting ? emails.filter((e) => checked.has(emailKey(e))).map((e) => (flatList ? emailKey(e) : threadKey(e))) : []);
+  const checkedUnread = selecting && emails.some((e) => e.isUnread && checkedThreads.has(flatList ? emailKey(e) : threadKey(e)));
+  // 顶栏的标题: 文件夹名, 下面一行是哪个账号。
+  const { base: viewBase, account: viewAccount } = splitViewAccount(unified);
+  const titleAccount = accounts.find((a) => a.id === (unified ? viewAccount : accountId));
+  const currentBox = mailboxes.find((m) => m.id === mailboxId);
+  const listTitle = !unified
+    ? currentBox
+      ? mailboxLabel(currentBox)
+      : t("邮件")
+    : openSmart
+      ? (smartFolders.folders.find((f) => f.id === openSmart)?.name ?? "")
+      : viewBase === UNIFIED_UNREAD
+        ? t("未读")
+        : mailboxLabel({ kind: viewBase, name: viewBase });
+  const listSubtitle = accounts.length < 2 ? "" : titleAccount ? accountName(titleAccount, accountLooks) : t("全部账号");
+  // 「全部标为已读」作用的文件夹; 「未读」与筛选文件夹跨多个文件夹, 不提供。
+  const unreadBoxes = (
+    !compact || (unified && isMixedView(unified))
+      ? []
+      : unified
+        ? accounts
+            .filter((a) => !unifiedExcluded.includes(a.id))
+            .flatMap((a) => (mailboxesByAccount[a.id] ?? []).filter((m) => m.kind === unified).map((box) => ({ acc: a.id, box })))
+        : currentBox
+          ? [{ acc: accountId, box: currentBox }]
+          : []
+  ).filter(({ box }) => box.unreadEmails > 0);
+
   return (
     <MessageMarksContext.Provider value={marks}>
     <div className="h-full">
@@ -2408,11 +2565,7 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
         }
         mobilePane={mobilePane}
         ownMobileNav
-        onMobilePaneChange={async (p) => {
-          // 写信面板占着正文栏: 返回即关闭 (草稿已自动保存)。
-          if (draft && p !== "detail" && !(await setDraft(null))) return;
-          setMobileView(p);
-        }}
+        onMobilePaneChange={setMobileView}
         sidebar={
           <>
             <UserMenu
@@ -2434,10 +2587,11 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
               }}
             />
 
-            <div className="px-2 pb-2">
-              <Button className={`w-full ${MAIL_SIDEBAR_ROW_HEIGHT}`} size="sm" onClick={() => setDraft({ to: "", cc: "", subject: "", html: "" })}>
+            {/* 手机上写信是列表右下角的悬浮按钮。 */}
+            <div className={compact ? "h-2" : "px-2 pb-2"}>
+              {!compact && <Button className={`w-full ${MAIL_SIDEBAR_ROW_HEIGHT}`} size="sm" onClick={() => setDraft({ to: "", cc: "", subject: "", html: "" })}>
                 <PenSquare className="size-4" />
-                {t("写邮件")}</Button>
+                {t("写邮件")}</Button>}
             </div>
 
             <ScrollArea className="min-h-0 flex-1 px-2 pb-2">
@@ -2450,6 +2604,7 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
                 accountId={accountId}
                 mailboxId={mailboxId}
                 onSelect={(acc, box) => {
+                  pickedList.current = true;
                   setUnified("");
                   setAccountId(acc);
                   setMailboxId(box);
@@ -2458,6 +2613,7 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
                 syncing={firstSyncRunning}
                 unified={unified}
                 onSelectUnified={(v) => {
+                  pickedList.current = true;
                   setUnified(v);
                   setMobileView("list");
                 }}
@@ -2471,8 +2627,62 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
         }
         list={
           <>
+            {compact ? (
+              <MobileListHeader
+                title={listTitle}
+                subtitle={listSubtitle}
+                syncing={syncing || firstSyncRunning}
+                onSync={() => void sync()}
+                onSelect={() => setSelectMode(true)}
+                onMarkAllRead={
+                  unreadBoxes.length > 0
+                    ? () => unreadBoxes.forEach(({ acc, box }) => void folderAction(acc, "markRead", box))
+                    : null
+                }
+                conversations={
+                  folderViewKey && !alwaysFlat
+                    ? {
+                        on: conversations,
+                        set: (on) => {
+                          setChecked(new Set());
+                          setConversations(on);
+                        },
+                      }
+                    : null
+                }
+                search={{
+                  open: searchOpen || searching,
+                  query,
+                  busy: searching && searchingServer,
+                  filterCount,
+                  filterOpen,
+                  onOpen: () => setSearchOpen(true),
+                  onClose: () => {
+                    setSearchOpen(false);
+                    setFilterOpen(false);
+                    setQuery("");
+                    setFilters(EMPTY_FILTERS);
+                  },
+                  onQuery: setQuery,
+                  onToggleFilter: () => setFilterOpen((v) => !v),
+                  inputRef: searchRef,
+                }}
+                selection={
+                  selecting
+                    ? {
+                        count: checked.size,
+                        all: mobileKeys.length > 0 && mobileKeys.every((k) => checked.has(k)),
+                        onAll: () => {
+                          setSelectMode(true);
+                          setChecked(mobileKeys.every((k) => checked.has(k)) ? new Set() : new Set(mobileKeys));
+                        },
+                        onCancel: leaveSelection,
+                      }
+                    : null
+                }
+              />
+            ) : (
             <div className={`${MAIL_TOOLBAR_ROW} gap-2 px-3`}>
-              <MobileNavButton kind="menu" className="-ml-1.5" />
               <Checkbox
                 aria-label={t("全选")}
                 title={t("全选")}
@@ -2537,9 +2747,8 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
                 </div>
               </div>
 
-              {/* 只改这个文件夹 (同 Outlook 的「按对话显示 → 此文件夹」); 默认在设置 → 阅读。草稿与定时发送总是逐封, 不给按钮。
-                  手机上这一行只够放搜索框与同步, 不放这个按钮 (设置里的默认照常生效)。 */}
-              {folderViewKey && !alwaysFlat && !compact && (
+              {/* 只改这个文件夹 (同 Outlook 的「按对话显示 → 此文件夹」); 默认在设置 → 阅读。草稿与定时发送总是逐封, 不给按钮。 */}
+              {folderViewKey && !alwaysFlat && (
                 <Button
                   variant="ghost"
                   size="icon"
@@ -2585,15 +2794,17 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
                 </Button>
               )}
             </div>
+            )}
 
-            {filterOpen && (
+            {filterOpen && !selecting && (
               <SearchFilterPanel
                 filters={filters}
                 onChange={(patch) => setFilters((f) => ({ ...f, ...patch }))}
                 onClear={() => setFilters(EMPTY_FILTERS)}
                 onDone={() => {
                   setFilterOpen(false);
-                  searchRef.current?.focus();
+                  // 手机上看结果, 不再把键盘弹出来。
+                  if (!compact) searchRef.current?.focus();
                 }}
                 scope={scopeKind}
                 onScope={setSearchScope}
@@ -2603,7 +2814,7 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
               />
             )}
 
-            {checked.size > 0 && (
+            {checked.size > 0 && !compact && (
               <div className="border-border bg-secondary flex shrink-0 items-center gap-0.5 overflow-hidden border-b px-2 py-1 text-sm">
                 <span className="mr-auto pl-1 text-xs whitespace-nowrap tabular-nums">{t("已选{0}封", checked.size)}</span>
                 <BulkBtn label={t("标为已读")} onClick={() => markRowsRead([...checked], true)}>
@@ -2676,52 +2887,72 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
             )}
 
             <div className="relative min-h-0 flex-1">
-              {/* 窄屏下侧栏收起, 「写邮件」浮在列表右下角。 */}
-              {compact && (
+              {/* 手机上「写邮件」浮在列表右下角, 拇指够得着; 搜索与多选时让开。 */}
+              {compact && !selecting && !searchOpen && !searching && (
                 <Button
                   size="icon"
-                  className="absolute right-4 bottom-4 z-10 size-12 rounded-full shadow-lg"
+                  className="absolute right-4 bottom-4 z-20 size-14 rounded-full shadow-lg"
                   onClick={() => setDraft({ to: "", cc: "", subject: "", html: "" })}
                   aria-label={t("写邮件")}
                 >
-                  <PenSquare className="size-5" />
+                  <PenSquare className="size-6" />
                 </Button>
               )}
+              {compact ? (
+                <MobileEmailList
+                  key={viewKey}
+                  emails={emails}
+                  selectedKey={selectedKey}
+                  loading={loading}
+                  hasMore={hasMore && !searching}
+                  flat={flatList}
+                  dateGroups={dateGroups}
+                  showRecipients={showRecipients}
+                  emptyState={emptyState}
+                  selecting={selecting}
+                  checked={checked}
+                  onToggleCheck={(key) => checkEmail(key, { shift: false, ctrl: false, row: false })}
+                  onStartSelect={(key) => {
+                    setSelectMode(true);
+                    setChecked(new Set([key]));
+                  }}
+                  onOpen={(key) => openFromList(key)}
+                  onDelete={(key) => deleteRows([key])}
+                  onArchive={
+                    ["archive", "drafts", "scheduled", "trash"].includes(currentKind)
+                      ? undefined
+                      : (key) => onRows([key], false, archiveIds)
+                  }
+                  onSetRead={(key, read) => markRowsRead([key], read)}
+                  onRefresh={sync}
+                  onLoadMore={loadMore}
+                  onScrollContainer={setListScrollEl}
+                  onScrolledAway={setScrolledAway}
+                  whereOf={searching ? whereOf : undefined}
+                  accountOf={searching || unified ? accountOf : undefined}
+                />
+              ) : (
               <EmailList
                 onScrollContainer={setListScrollEl}
                 onScrolledAway={setScrolledAway}
                 whereOf={searching ? whereOf : undefined}
                 accountOf={searching || unified ? accountOf : undefined}
-                showRecipients={!searching && ["sent", "drafts", "scheduled"].includes(currentKind)}
+                showRecipients={showRecipients}
                 flat={flatList}
                 dateGroups={dateGroups}
                 navRef={listNav}
                 checked={checked}
                 onCheck={checkEmail}
-                toggleOnClick={compact}
-                // 拖到侧栏文件夹上移动; 窄屏侧栏收起没有可放的地方, 已计划的邮件不移动。
-                draggable={!compact && currentKind !== "scheduled"}
+                // 拖到侧栏文件夹上移动; 已计划的邮件不移动。
+                draggable={currentKind !== "scheduled"}
                 emails={emails}
                 selectedKey={selectedKey}
-                highlightSelected={!compact}
                 loading={loading}
-                emptyState={
-                  viewedAccount && viewedUpstream && !searching ? (
-                    <UpstreamState name={viewedAccount.name} info={viewedUpstream} />
-                  ) : syncStatus && viewPending && !searching && (firstSyncRunning || syncStatus.error) ? (
-                    <MailSyncState status={syncStatus} retrying={retryingSync} onRetry={retryFirstSync} />
-                  ) : (
-                    <MailEmptyState kind={currentKind} searching={searching} unreadOnly={unreadOnly} />
-                  )
-                }
+                emptyState={emptyState}
                 hasMore={hasMore && !searching}
                 onSelect={openFromList}
                 onOpen={windows ? (email) => void openInWindow(email) : undefined}
-                onLoadMore={() =>
-                  // 只列未读的视图里, 留着的已读邮件 (正打开的那封) 服务端的结果里没有, 不计入翻页的起点;
-                  // 少算只会与已有的重叠 (loadPage 会去重), 多算会漏掉一封。
-                  loadPage(unreadOnly ? emails.filter((e) => e.isUnread).length : emails.length, loadToken.current)
-                }
+                onLoadMore={loadMore}
                 onToggleFlag={toggleFlag}
                 onDelete={(email, member) => deleteRows([emailKey(email)], { single: member })}
                 overlay={overlay}
@@ -2740,38 +2971,28 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
                   </EmailContextMenu>
                 )}
               />
+              )}
             </div>
+            {selecting && (
+              <MobileSelectionBar
+                keys={[...checked]}
+                emails={emails.filter((e) => checked.has(emailKey(e)))}
+                unread={checkedUnread}
+                currentKind={currentKind}
+                accountId={checkedAccount}
+                mailboxes={mailboxesByAccount[checkedAccount] ?? []}
+                mailboxId={listBoxOf(checkedAccount)}
+                knownLabels={labelsByAccount[checkedAccount] ?? []}
+                actions={{ ...threadMenuActions, flag: flagIds }}
+                onDone={leaveSelection}
+              />
+            )}
           </>
         }
         detail={
           <div className="h-full">
-            {draft ? (
-              <ComposePane
-                key={draftKey}
-                accountId={draft.accountId ?? composeAccount}
-                draft={draft}
-                leaveRef={leaveDraft}
-                onPopOut={windows && !compact ? (target) => void popOutCompose(target) : undefined}
-                popOutRef={popOutDraft}
-                onDraftSaved={windows ? paneDraftSaved : undefined}
-                sourcePanel={
-                  draftSource && !compact && !focusMode
-                    ? { open: sourceOpen, onToggle: () => toggleSource(!sourceOpen) }
-                    : undefined
-                }
-                onClose={() => {
-                  if (openDraft.current !== draft) return;
-                  ++intent.current;
-                  // 从列表打开的草稿: 发送或保存过 (保存是建新删旧) 之后, 这个 id 的草稿已经删掉;
-                  // 还选中它的话阅读栏会去读它, 显示 "record not found"。发送要等请求返回才关闭, 按当前选中比较。
-                  if (draft.draftId && draft.accountId) {
-                    const key = emailKey({ accountId: draft.accountId, id: draft.draftId });
-                    setSelectedKey((cur) => (cur === key ? "" : cur));
-                  }
-                  commitDraft(null);
-                }}
-                onSent={reload}
-              />
+            {draft && !compact ? (
+              composePane
             ) : fileEmail && !selectedKey ? (
               <EmailView
                 key={fileEmail.detail.id}
@@ -2790,14 +3011,14 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
                 active={active}
                 file={{ name: fileEmail.name, onClose: closeFileEmail }}
               />
-            ) : selectedKey ? (
+            ) : readingKey ? (
               <EmailView
-                key={selectedKey}
-                accountId={selected.accountId}
-                emailId={selected.id}
-                mailboxes={mailboxesByAccount[selected.accountId] ?? []}
+                key={readingKey}
+                accountId={reading.accountId}
+                emailId={reading.id}
+                mailboxes={mailboxesByAccount[reading.accountId] ?? []}
                 currentKind={currentKind}
-                labels={labelsByAccount[selected.accountId] ?? []}
+                labels={labelsByAccount[reading.accountId] ?? []}
                 focusMode={focusMode}
                 bodyMode={bodyMode}
                 bodyAlwaysLight={bodyAppearance === "light"}
@@ -2806,8 +3027,8 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
                   currentEmail.current = e;
                 }}
                 revision={revision}
-                onOpenEmail={(id) => setSelectedKey(emailKey({ accountId: selected.accountId, id }))}
-                onMarkRead={(id) => markReadIds([emailKey({ accountId: selected.accountId, id })], true, false)}
+                onOpenEmail={(member) => openFromList(emailKey(member), member)}
+                onMarkRead={(id) => markReadIds([emailKey({ accountId: reading.accountId, id })], true, false)}
                 active={active}
               />
             ) : (
@@ -2820,6 +3041,11 @@ export function MailShell({ active, onSignedOut }: { active: boolean; onSignedOu
         }
       />
 
+      {compact && (
+        <MobilePage open={!!draft} from="up" onBack={() => void setDraft(null)} className="mobile-surface">
+          {composePane}
+        </MobilePage>
+      )}
       <SourceDialog target={sourceTarget} onClose={() => setSourceTarget(null)} />
       <ShortcutsDialog open={showShortcuts} onClose={() => setShowShortcuts(false)} />
     </div>

@@ -87,7 +87,7 @@ export function FlaggedEmails({
       {emails.map((e) => (
         <li
           key={`${e.accountId}/${e.id}`}
-          className="hover:bg-muted flex cursor-default items-center gap-3 px-4 py-2"
+          className="hover:bg-muted flex cursor-default items-center gap-3 px-4 py-2 max-md:min-h-13"
           onClick={() => onOpen(e)}
         >
           <span onClick={(ev) => ev.stopPropagation()} className="flex">
@@ -95,7 +95,7 @@ export function FlaggedEmails({
           </span>
           <Mail className="text-muted-foreground size-3.5 shrink-0" />
           <span className="min-w-0 flex-1">
-            <span className="block truncate text-sm">{e.subject || t("(无主题)")}</span>
+            <span className="block truncate text-sm max-md:text-base">{e.subject || t("(无主题)")}</span>
             <span className="text-muted-foreground block truncate text-xs">
               {e.from?.[0]?.name || e.from?.[0]?.email || ""}
             </span>
@@ -137,14 +137,14 @@ function TaskGroup({
           return (
             <li
               key={`${task.accountId}/${task.id}`}
-              className={cn("hover:bg-muted flex cursor-default items-center gap-3 px-4 py-2", selected && SELECTED_ROW)}
+              className={cn("hover:bg-muted flex cursor-default items-center gap-3 px-4 py-2 max-md:min-h-13", selected && SELECTED_ROW)}
               onClick={() => onOpen(task)}
             >
               <span onClick={(e) => e.stopPropagation()} className="flex">
                 <Checkbox checked={task.completed} onCheckedChange={(v) => onToggle(task, v === true)} aria-label={t("完成")} />
               </span>
               <ListDot color={calendarColor(calendars, task.accountId, task.calendarId)} />
-              <span className={cn("min-w-0 flex-1 truncate text-sm", task.completed && "text-muted-foreground line-through")}>
+              <span className={cn("min-w-0 flex-1 truncate text-sm max-md:text-base", task.completed && "text-muted-foreground line-through")}>
                 {task.title || t("(无标题)")}
               </span>
               {task.progress === "in-process" && (

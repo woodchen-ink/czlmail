@@ -606,12 +606,12 @@ export function MailSidebar({
                         aria-expanded={open}
                         aria-label={open ? t("收起各账号") : t("按账号展开")}
                         title={open ? t("收起各账号") : t("按账号展开")}
-                        className={`${MAIL_SIDEBAR_ROW_HEIGHT} text-muted-foreground hover:text-foreground flex w-4 shrink-0 items-center justify-center rounded-sm`}
+                        className={`${MAIL_SIDEBAR_ROW_HEIGHT} text-muted-foreground hover:text-foreground flex w-4 shrink-0 items-center justify-center rounded-sm max-md:w-9`}
                       >
                         <ChevronDown className={cn("size-3 transition-transform", !open && "-rotate-90")} />
                       </button>
                     ) : (
-                      <span aria-hidden className="w-4 shrink-0" />
+                      <span aria-hidden className="w-4 shrink-0 max-md:w-9" />
                     )}
                     {(() => {
                       const button = (
@@ -649,7 +649,7 @@ export function MailSidebar({
                       );
                       return (
                         <div key={view} className="flex items-center">
-                          <span aria-hidden className="w-4 shrink-0" />
+                          <span aria-hidden className="w-4 shrink-0 max-md:w-9" />
                           {row.view === UNIFIED_UNREAD ? unreadMenu(button) : button}
                         </div>
                       );
@@ -659,7 +659,7 @@ export function MailSidebar({
                       const key = `${account.id}/${box.id}`;
                       return (
                         <div key={key} className="flex items-center">
-                          <span aria-hidden className="w-4 shrink-0" />
+                          <span aria-hidden className="w-4 shrink-0 max-md:w-9" />
                           <MailboxRow
                             node={box}
                             indent={1}

@@ -30,7 +30,8 @@ import { useNoteSync } from "@/lib/notes/use-note-sync";
 import { openExternal } from "@/lib/external";
 import { getLocale, t } from "@/lib/i18n";
 import { useCompact } from "@/lib/use-compact";
-import { useEdgeSwipe } from "@/lib/use-edge-swipe";
+import { BarButton } from "@/components/mobile-mail/bar";
+import { MobilePage } from "@/components/mobile-page";
 import { cn } from "@/lib/utils";
 
 type DialogAction = "folder" | "rename" | "trash";
@@ -69,7 +70,6 @@ export function NotesShell({ active }: { active: boolean }) {
   // 用渲染期比较而不是 effect, 避免先闪一帧目录。
   const compact = useCompact();
   const [mobileDoc, setMobileDoc] = useState(false);
-  const swipeBack = useEdgeSwipe(compact && mobileDoc ? () => setMobileDoc(false) : null);
   const noteKey = doc.note ? `${doc.note.vaultId}/${doc.note.id}` : "";
   const [seenNote, setSeenNote] = useState(noteKey);
   if (seenNote !== noteKey) {
@@ -385,13 +385,15 @@ export function NotesShell({ active }: { active: boolean }) {
   return <div className="flex h-full min-h-0" style={{ "--wails-drop-target": "drop" } as React.CSSProperties}>
     {compact ? <>
       {/* 还没开始用笔记时只有正文区那张引导卡片, 目录没有内容可看。 */}
-      <div className={cn("h-full w-full min-w-0", (mobileDoc || !vaultId) && "hidden")}>{sidebar}</div>
-      <div ref={swipeBack} className={cn("bg-background flex h-full w-full min-w-0 flex-col", !mobileDoc && vaultId && "hidden")}>
-        {vaultId && (!doc.note || attachmentPreview) && <div className="titlebar border-border flex h-11 shrink-0 items-center border-b px-1">
-          <Button variant="ghost" size="sm" onClick={() => setMobileDoc(false)}><ChevronLeft className="size-5" />{t("笔记")}</Button>
-        </div>}
-        <div className="min-h-0 flex-1">{main}</div>
-      </div>
+      {vaultId ? <>
+        <div className="h-full w-full min-w-0">{sidebar}</div>
+        <MobilePage open={mobileDoc} onBack={() => setMobileDoc(false)} keepMounted>
+          {(!doc.note || attachmentPreview) && <div className="titlebar mobile-bar border-border flex h-14 shrink-0 items-center border-b px-1.5">
+            <BarButton icon={ChevronLeft} label={t("返回")} onClick={() => setMobileDoc(false)} />
+          </div>}
+          <div className="min-h-0 flex-1">{main}</div>
+        </MobilePage>
+      </> : <div className="bg-background h-full w-full min-w-0">{main}</div>}
     </> : <ResizablePanelGroup orientation="horizontal">
     <ResizablePanel id="notes-tree" panelRef={treePanel} defaultSize={320} minSize={240} maxSize={560} onResize={(size, _id, previous) => { if (!previous) return; try { localStorage.setItem("czlmail.notes.treeWidth", String(size.inPixels)); } catch { /* Ignore unavailable preferences. */ } }}>
       {sidebar}

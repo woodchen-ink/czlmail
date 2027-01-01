@@ -13,6 +13,8 @@ export interface AppMessages {
   navigate: { module: Module };
   compose: { to: string; cc?: string; bcc?: string; subject?: string; body?: string };
   openEmail: { accountId: string; emailId: string };
+  /** 手机上在邮件模块里又点了一次底部的「邮件」: 列表回到顶部, 已在顶部时回到全部账号的收件箱。 */
+  mailHome: Record<string, never>;
   /** 在待办模块里打开一个任务 (点了任务提醒)。 */
   openTask: { accountId: string; id: string };
   /** 在邮件模块里显示一封本地解析的 .eml (本机文件或邮件里的 .eml 附件), name 是文件名。 */

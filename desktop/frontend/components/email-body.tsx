@@ -63,6 +63,8 @@ interface Props {
    * 不从默认高度起步、等内容量完再撑开 (阅读栏下方的内容会跟着跳一下)。
    */
   layoutKey?: string;
+  /** 手机阅读页: 页面本身是纸面色, 亮色正文不再套圆角卡片; 字号 16px, 纯文本用系统字体。 */
+  mobile?: boolean;
 }
 
 /**
@@ -124,10 +126,14 @@ export function EmailBody({
   zoomShortcuts = false,
   onWideChange,
   layoutKey,
+  mobile = false,
 }: Props) {
   useI18n();
   // 自带配色的邮件在暗色主题下仍用亮色纸面，见 hasOwnColors。
   const mode = requestedMode === "dark" && html && hasOwnColors(html) ? "light" : requestedMode;
+
+  // 暗色界面里的亮色正文在手机上也要那张白纸。
+  const framed = mode === "light" && !(mobile && requestedMode === "light" && !document.documentElement.classList.contains("dark"));
 
   // 本次阅读临时放行。与「永久信任」分开：多数时候用户只是想看这一封,
   // 把这个动作等同于永久信任会让信任名单迅速失去意义。
@@ -178,15 +184,15 @@ export function EmailBody({
 
   const { doc, blockedImages, images } = useMemo(() => {
     if (!html) {
-      return { doc: plainTextDocument(text, nonce, mode), blockedImages: 0, images: [] };
+      return { doc: plainTextDocument(text, nonce, mode, mobile), blockedImages: 0, images: [] };
     }
     const result = sanitizeEmailHtml(html, allowImages, inlineImages, { deferLocalImages: true, mode });
     return {
-      doc: htmlDocument(result.html, nonce, allowImages, mode),
+      doc: htmlDocument(result.html, nonce, allowImages, mode, mobile),
       blockedImages: result.blockedImages,
       images: result.images,
     };
-  }, [html, text, allowImages, nonce, mode, inlineImages]);
+  }, [html, text, allowImages, nonce, mode, inlineImages, mobile]);
 
   // 桥接脚本就绪之前发的补丁会丢在半路，先攒着，等 iframe 报到再发。
   // 换了文档(新 srcDoc)要重新握手，这里用 ref 记状态：置成 state 会在 effect 里
@@ -234,7 +240,7 @@ export function EmailBody({
   }, [zoom]);
 
   // 纸面有 p-4 内边距(亮色), 正文可用宽度 = 外层宽度 - 内边距。
-  const padding = mode === "light" ? 32 : 0;
+  const padding = framed ? 32 : 0;
   // 比正文栏宽时纸面的宽度与左移量: 先占左右两侧的空白(左右各一半, 右边不够再多占左边),
   // 两侧都用完还放不下, 才交给阅读栏横向滚动。
   const columnWidth = space.col;
@@ -414,11 +420,11 @@ export function EmailBody({
       {/* 亮色正文放进白底圆角容器：应用是暗色时，它看起来是一张纸，而不是一块刺眼的洞。 */}
       <div
         className={
-          (mode === "light"
+          (framed
             ? "bg-paper overflow-hidden rounded-md p-4"
             : "overflow-hidden rounded-md") + (contentWidth ? " w-max min-w-full" : "")
         }
-        style={shift || reserve ? { ...(shift ? { marginLeft: -shift } : {}), ...(reserve ? { minHeight: reserve + (mode === "light" ? 32 : 0) } : {}) } : undefined}
+        style={shift || reserve ? { ...(shift ? { marginLeft: -shift } : {}), ...(reserve ? { minHeight: reserve + padding } : {}) } : undefined}
       >
         <iframe
           ref={frameRef}
@@ -958,6 +964,7 @@ function htmlDocument(
   nonce: string,
   allowImages: boolean,
   mode: "light" | "dark",
+  mobile: boolean,
 ): string {
   const c = palette(mode);
   return `<!doctype html><html><head>
@@ -970,7 +977,7 @@ function htmlDocument(
      两者来回切换, 正文一直闪(FedEx 追踪通知)。邮件自己多半写在 <body style> 上, 清洗时随 body 丢掉了。 */
   html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   body {
-    font: 14px/1.5 system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+    font: ${mobile ? "16px" : "14px"}/1.5 system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
     color: ${c.text};
     /* 只用 break-word：anywhere 与 word-break 会把表格单元格的最小宽度算成一个字符，
        多栏版式被挤成一列一个字。 */
@@ -990,7 +997,7 @@ function htmlDocument(
 }
 
 /** 纯文本正文：保留换行与空格，但仍然走同一套沙箱。 */
-function plainTextDocument(text: string, nonce: string, mode: "light" | "dark"): string {
+function plainTextDocument(text: string, nonce: string, mode: "light" | "dark", mobile: boolean): string {
   const c = palette(mode);
 
   return `<!doctype html><html><head>
@@ -1002,7 +1009,7 @@ function plainTextDocument(text: string, nonce: string, mode: "light" | "dark"):
   html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   pre {
     margin: 0;
-    font: 14px/1.7 ui-monospace, "Cascadia Code", Menlo, monospace;
+    font: ${mobile ? "16px/1.55 system-ui, -apple-system, sans-serif" : '14px/1.7 ui-monospace, "Cascadia Code", Menlo, monospace'};
     white-space: pre-wrap; word-break: break-word;
     color: ${c.text};
   }

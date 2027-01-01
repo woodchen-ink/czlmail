@@ -51,6 +51,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { BarButton } from "@/components/mobile-mail/bar";
 import { OptionSelect } from "@/components/option-select";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -651,6 +652,8 @@ export function ContactsShell({ active }: { active: boolean }) {
         list={list}
         detail={detail}
         listWidth={340}
+        mobileTitle={t("通讯录")}
+        mobileActions={<BarButton icon={UserPlus} label={t("新建联系人")} onClick={() => startNew("individual")} />}
         mobilePane={pane.kind === "none" && mobileView === "detail" ? "list" : mobileView}
         onMobilePaneChange={(p) => {
           // 编辑中按返回等于取消编辑, 回到列表时详情栏不留一个看不见的表单。

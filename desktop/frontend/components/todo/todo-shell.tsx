@@ -20,6 +20,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { supports } from "@/lib/account-features";
 import { listen, requestOpenEmail, send, takePendingOpenTask } from "@/lib/app-bus";
 import { useMessageMarksState } from "@/lib/message-tags";
+import { MobilePage } from "@/components/mobile-page";
 import { useCompact } from "@/lib/use-compact";
 import {
   Events,
@@ -300,9 +301,9 @@ export function TodoShell({ active }: { active: boolean }) {
 
   const content = (
     <div className="flex min-w-0 flex-1 flex-col">
-      <header className="titlebar border-border flex h-11 shrink-0 items-center gap-2 border-b px-4 max-md:px-2">
+      <header className="titlebar border-border flex h-11 shrink-0 items-center gap-2 border-b px-4 max-md:h-14 max-md:gap-1 max-md:pr-3 max-md:pl-1.5">
         <MobileNavButton kind="menu" />
-        <h2 className="min-w-0 truncate text-base font-semibold">{title}</h2>
+        <h2 className="min-w-0 truncate text-base font-semibold max-md:text-lg">{title}</h2>
         {loading && <Loader2 className="text-muted-foreground size-4 shrink-0 animate-spin" />}
         {scope.kind !== "emails" && (
           <ToggleGroup
@@ -387,7 +388,12 @@ export function TodoShell({ active }: { active: boolean }) {
 
   // 窄屏: 编辑时占满, 关掉回到列表。
   const detail = compact ? (
-    <div className="bg-background flex h-full min-h-0">{editor || content}</div>
+    <div className="bg-background flex h-full min-h-0">
+      {content}
+      <MobilePage open={!!editor} from="up" onBack={() => setEditing(null)}>
+        <div className="min-h-0 flex-1">{editor}</div>
+      </MobilePage>
+    </div>
   ) : (
     <div className="bg-background flex h-full min-h-0">
       {content}

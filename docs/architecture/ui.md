@@ -31,6 +31,21 @@
 - 本次运行的内存快照，只为显示快、内容照常向后端重读替换：头像（`lib/avatar-cache.ts`，object URL，进入可见区才取，最多 6 个并发、后进先出，滚走的不取）、最近 12 个文件夹列表（`lib/list-cache.ts`，搜索结果不记，切回时先摆出再按原深度静默重读）、阅读栏邮件（`lib/email-cache.ts`，选中时预热相邻几封）、正文高度（`EmailBody` 的 `layoutKey`，只给外层容器占位，iframe 仍从默认高度量，否则 100vh 版式每次多 16px）。信任状态不取快照：快照记着受信任时正文等这次核实回来再画，否则名单变了也会先放行远程图片。快照按账号 id + 邮件 id 记，Stalwart 的 id 很短会跨用户撞上：退出登录、主登录成功时 `clearSessionCaches` 全部清空，关掉头像时清头像缓存。
 - 文字选择（`lib/app-selection.ts` + `globals.css`）：壳里（桌面 `boot.js` 装上 `window.runtime`，或移动端 `window.go`）首帧前给 `html` 打 `data-app-shell`，界面默认不可选；阅读栏、笔记阅读视图、联系人资料、弹窗 / 浮层 / 提示、`pre` / `code`、输入框与可编辑区可选（其中的按钮、Tab、菜单项仍不可选）；新的内容区挂 `data-selectable`，可整块 Ctrl/⌘+A 的再挂 `data-select-all`。Ctrl/⌘+A 在输入框外不全选整页，最近一次点在 `data-select-all` / `pre` 里时只选那一块。浏览器直开（`next dev`）保持网页默认。
 
+## 手机界面
+
+iOS 与 Android 同一套，断点与 `useCompact` 一致（< 768px），页面里不按平台分支。
+
+- 底部模块栏固定 4 个（`BOTTOM_PRIMARY`：邮件、待办、日历、笔记，没开笔记由通讯录补），其余模块与设置收进「更多」，有新版本时红点挂在「更多」上。在邮件里再点一次「邮件」：先回到顶部，已在顶部就回到全部账号的收件箱（`mailHome`）。
+- 层级用整页推入：`PaneLayout` 的详情栏与 `components/mobile-page.tsx` 的 `MobilePage` 都是盖住整屏（含底部模块栏、状态栏）的固定层（`FULL_PAGE`）。下一级页面从右推入、左缘侧滑跟手返回；写信、日程、任务这类单独的任务从底部升起（`from="up"`），不响应侧滑。`MobilePage` 关闭时内容立即卸载，退场的是静态副本：写信面板多活一会儿会在丢弃后又自动存一份草稿。
+- 阅读、写信在底部放自己的操作栏（`components/mobile-mail/bar.tsx` 的 `ActionBar`，图标加文字）；多选不是整页，底部模块栏用 `useImmersive`（`lib/immersive.ts`）让出。顶栏用 `MOBILE_BAR` 与 `BarButton`（44×44），分隔线在内容滚动后才出现（`data-scrolled`，`pane-layout` 统一打上）。
+- 跟手动画共用 `lib/touch-drag.ts` 的曲线与松手速度判定：侧滑返回 `use-edge-swipe`、文件夹抽屉 `use-drawer-drag`、贴底菜单下拖关闭 `sheet-drag`。
+- 触感 `lib/haptics.ts` 只用在手势到位的那一下，由两端原生壳的插件方法 `haptic` 执行，旧壳没有这个方法时静默跳过；点 iOS 状态栏回顶部走 Capacitor 的 `statusTap`（`lib/status-tap.ts`）。
+- 手机亮色下列表、阅读、写信铺在纸面色上（`.mobile-surface`），正文不套卡片、16px，纯文本用系统字体（`EmailBody` 的 `mobile`）；暗色界面里的亮色正文仍是一张白纸。
+- 控件尺寸在 `globals.css` 的手机段统一抬高（按钮、输入框、勾选框的下限，输入框 16px），不逐处写；那是非分层规则，会盖过 `size-8` / `h-7` 之类的类名。下拉、右键与选择框菜单在手机上都是贴底弹层，同样由那里统一处理，组件照常用 `DropdownMenu` / `Select`。
+- 提示条贴在底部操作栏上方、右边让出写信按钮（`ui/sonner.tsx`），键盘弹起时按 `--keyboard-inset` 上移；不放顶部，会挡住返回键。
+- 手机的邮件列表与阅读页是单独的组件（`components/mobile-mail/`），与桌面共用数据、会话合并与操作；给邮件加新操作时两边都要有入口。手机布局按「在窄屏 `PaneLayout` 里」判断（`useMobilePaneNav() !== null`），桌面的单独窗口拉窄不算。
+- 手势（`lib/use-list-gestures.ts`）：左滑露出归档 / 删除，右滑切换已读，长按进多选，顶部下拉同步。一次触摸只认一种，左边缘 24px 留给拉出文件夹列表；每个手势都另有可见的入口。
+
 ## 快捷键
 
 - 动作表与默认键位在 `lib/shortcuts.ts`，`mail-shell` 按 `shortcutActionOf` 分发，帮助弹窗与工具栏提示都从这里取；用户改的键位只存与默认不同的部分，存 localStorage（跟着本机键盘布局走，不同步），设置 → 键盘快捷键只在桌面端出现。新增动作在 `SHORTCUT_ACTIONS` / `DEFAULT_SHORTCUTS` / `shortcutLabel` 加一项；Esc 固定不可改。
@@ -58,7 +73,6 @@
 ## 日历 / 待办 / 通讯录 / 文件
 
 - 待办模块（`components/todo/`，桌面导航在日历上面，Ctrl+7）：任务存在日历里（Task），左侧清单栏即日历（全部 / 旗标邮件 / 各账号的清单，新建改名删除与日历模块同一个对象，对话框共用 `calendar/calendar-dialog.tsx`）。右侧可切 列表（已过期 / 今天 / 之后 / 没有日期，已完成折叠）与 看板（按 JSCalendar `progress` 分 待处理 / 进行中 / 已完成三列，拖动经 `SetTaskProgress` 写回服务器；failed 归待处理、cancelled 归已完成），选择存 localStorage `czlmail.todo.layout`；编辑栏的「状态」随 `TaskInput.progress` 保存（空时按 completed 推），否则保存一次「进行中」就变回待处理；改清单经 `calendarIds` 整体替换。开了待办旗标时另列旗标邮件（`ListTodoEmails` 读本地缓存、排除回收站与垃圾邮件，`RefreshTodoEmails` 让各账号服务端按 `$flagged` 补查后再读），勾选即 `SetTaskFlag` completed，点开跳邮件模块。
-- 手机底部栏固定 4 个（`BOTTOM_PRIMARY`：邮件、待办、日历、笔记，没开笔记由通讯录补），其余模块与设置收进「更多」下拉，有新版本时红点挂在「更多」上。
 - 月视图按周分行，`layoutWeek` 给全天与跨天日程分配行，画成连续横条；周/日视图顶部全天区复用。
 - 日程与任务编辑都是右侧面板；日程里改开始日期 / 时刻时结束跟着移动、时长不变（按日历天数与钟点移，不按毫秒）；参加者没改动时 `attendees` 传 null，否则会清掉参加者的回复状态。
 - 通讯录编辑表单在详情栏（`contacts/contact-editor.tsx`），照片前端缩到 256px JPEG data URI。保存联系人以本机缓存的原卡片为底（`rust-core/src/app/contacts_patch.rs`）：编辑器没改的属性不发；改过的列表条目按原 key 写回，只改用户动过的字段，pref / kind / mediaType / countryCode 等编辑器不管的属性保留。单值属性（姓名、组织、职务等）改过时仍按编辑器写法整体重写。

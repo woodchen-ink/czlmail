@@ -32,6 +32,8 @@ export type OpenPlan =
   | { kind: "exit-search"; index: number }
   /** 在当前文件夹里但还没翻到那一页: 加载到那一页再选中。 */
   | { kind: "load"; index: number }
+  /** 手机: 列表停在 (或回到) 全部账号的收件箱, 直接进正文。 */
+  | { kind: "home" }
   /** 换到它所在的文件夹, 加载到那一页并选中。 */
   | { kind: "switch"; accountId: string; mailboxId: string; index: number };
 
@@ -45,14 +47,20 @@ export function planOpenEmail(input: {
   location: OpenLocation | null;
   /** 该账号的文件夹; 没取到时为空数组。 */
   mailboxes: OpenMailbox[];
+  /**
+   * 手机上有「全部账号」且这个账号并在里面。列表与正文不同屏, 不需要让列表露出这一封;
+   * 收件箱里的信 (多半是点通知打开的) 返回时落在全部账号的收件箱, 而不是被留在某个账号的文件夹里。
+   */
+  unifiedHome?: boolean;
 }): OpenPlan {
-  const { view, accountId, listed, loaded, location, mailboxes } = input;
+  const { view, accountId, listed, loaded, location, mailboxes, unifiedHome } = input;
   const index = location?.index ?? 0;
   // 统一视图里已经列出这封邮件时不切走。
   if (view.unified && !view.searching && listed) return { kind: "select" };
 
   const target =
     (location && mailboxes.find((m) => m.id === location.mailboxId)) ?? mailboxes.find((m) => m.kind === "inbox");
+  if (unifiedHome && target?.kind === "inbox") return { kind: "home" };
   const sameAccount = !view.unified && !!view.accountId && view.accountId === accountId;
   // 定位失败时留在本账号正看着的文件夹; 定位到的文件夹不在列表里时按收件箱算。
   const sameFolder = sameAccount && (!location || (target ? target.id === view.mailboxId : false));

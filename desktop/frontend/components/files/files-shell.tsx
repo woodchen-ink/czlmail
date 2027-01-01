@@ -31,7 +31,12 @@ import {
   Trash2,
   Upload,
   X,
+  EllipsisVertical,
+  Plus,
 } from "lucide-react";
+
+import { BarButton } from "@/components/mobile-mail/bar";
+import { useCompact } from "@/lib/use-compact";
 import { toast } from "sonner";
 
 import {
@@ -102,6 +107,7 @@ type Prompt =
 
 export function FilesShell({ active }: { active: boolean }) {
   useI18n();
+  const compact = useCompact();
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [accountId, setAccountId] = useState("");
   const [folderId, setFolderId] = useState("");
@@ -330,7 +336,7 @@ export function FilesShell({ active }: { active: boolean }) {
     selected.has(n.id) && selectedNodes.length > 1 ? selectedNodes : [n];
 
   return (
-    <div className="@container flex h-full min-h-0 flex-col">
+    <div className="mobile-surface bg-background @container flex h-full min-h-0 flex-col">
       <div className="titlebar border-border flex shrink-0 flex-wrap items-center gap-2 border-b px-4 py-2">
         <HardDrive className="text-muted-foreground size-4" />
         {accounts.length > 1 ? (
@@ -358,7 +364,7 @@ export function FilesShell({ active }: { active: boolean }) {
         )}
 
         <nav
-          className="flex min-w-0 flex-1 items-center gap-0.5 text-sm"
+          className="flex min-w-0 flex-1 items-center gap-0.5 text-sm max-md:basis-full max-md:text-base"
           aria-label={t("路径")}
         >
           <Crumb
@@ -389,7 +395,7 @@ export function FilesShell({ active }: { active: boolean }) {
           )}
         </nav>
 
-        <div className="relative w-56">
+        <div className="relative w-56 max-md:w-auto max-md:flex-1">
           <Search className="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2" />
           <Input
             value={query}
@@ -408,6 +414,61 @@ export function FilesShell({ active }: { active: boolean }) {
             </button>
           )}
         </div>
+        {compact ? (
+          <div className="flex items-center">
+            {clip && !favView && !query && (
+              <BarButton icon={ClipboardPaste} label={t("粘贴 {0} 项到这里", clip.nodes.length)} onClick={paste} disabled={busy === "paste"} />
+            )}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <BarButton icon={Plus} label={t("上传与新建")} disabled={!accountId || favView} />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onSelect={upload} disabled={busy === "upload"}>
+                  <Upload />
+                  {t("上传文件")}
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={uploadFolder} disabled={busy === "upload"}>
+                  <FolderUp />
+                  {t("上传文件夹")}
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => setPrompt({ kind: "newFolder" })} disabled={!!query}>
+                  <FolderPlus />
+                  {t("新建文件夹")}
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => setPrompt({ kind: "newFile" })} disabled={!!query}>
+                  <FilePlus />
+                  {t("新建文本文件")}
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <BarButton icon={EllipsisVertical} label={t("更多")} />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem
+                  onSelect={() => {
+                    setFavView(!favView);
+                    setQuery("");
+                    setSelected(new Set());
+                  }}
+                >
+                  <Star />
+                  {favView ? t("返回全部文件") : t("收藏")}
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => changeLayout(layout === "list" ? "grid" : "list")}>
+                  {layout === "list" ? <LayoutGrid /> : <List />}
+                  {layout === "list" ? t("网格视图") : t("列表视图")}
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={load}>
+                  <RefreshCw />
+                  {t("刷新")}
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+        ) : (
         <div className="flex items-center gap-0.5">
           <ToolBtn
             label={layout === "list" ? t("网格视图") : t("列表视图")}
@@ -472,6 +533,7 @@ export function FilesShell({ active }: { active: boolean }) {
             {loading ? <Loader2 className="animate-spin" /> : <RefreshCw />}
           </ToolBtn>
         </div>
+        )}
       </div>
 
       {selected.size > 0 && (
@@ -659,6 +721,8 @@ export function FilesShell({ active }: { active: boolean }) {
                         onClick={(e) => {
                           if (e.ctrlKey || e.metaKey || selected.size > 0)
                             toggle(n.id, !isSel);
+                          // 触屏没有双击的习惯: 点一下就打开。
+                          else if (compact) openNode(n);
                         }}
                         onDoubleClick={() => openNode(n)}
                         onKeyDown={(e) => e.key === "Enter" && openNode(n)}
@@ -717,7 +781,7 @@ export function FilesShell({ active }: { active: boolean }) {
                       onDoubleClick={() => openNode(n)}
                       onKeyDown={(e) => e.key === "Enter" && openNode(n)}
                       className={cn(
-                        "border-border grid cursor-default grid-cols-[40px_minmax(0,1fr)_40px] @lg:grid-cols-[40px_minmax(0,1fr)_110px_170px_40px] items-center border-b px-2 py-2 text-sm",
+                        "border-border grid cursor-default grid-cols-[40px_minmax(0,1fr)_40px] max-md:min-h-15 @lg:grid-cols-[40px_minmax(0,1fr)_110px_170px_40px] items-center border-b px-2 py-2 text-sm",
                         "hover:bg-muted focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none",
                         selected.has(n.id) && SELECTED_ROW,
                       )}
@@ -744,7 +808,7 @@ export function FilesShell({ active }: { active: boolean }) {
                         )}
                         {/* 列表窄 (手机) 时大小与时间不占列, 放在名称下面一行, 名称才有地方显示。 */}
                         <span className="min-w-0">
-                          <span className="block truncate">{n.name}</span>
+                          <span className="block truncate max-md:text-base">{n.name}</span>
                           <span className="text-muted-foreground block truncate text-xs tabular-nums @lg:hidden">
                             {n.isDirectory
                               ? formatTime(n.modified)

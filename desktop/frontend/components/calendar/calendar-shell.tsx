@@ -81,6 +81,7 @@ import {
   toLocalDateTime,
   toRFC3339,
 } from "@/lib/date";
+import { MobilePage } from "@/components/mobile-page";
 import { useCompact } from "@/lib/use-compact";
 import { supports } from "@/lib/account-features";
 import { listen, takePendingCalendarOpen, type AppMessages } from "@/lib/app-bus";
@@ -532,6 +533,16 @@ export function CalendarShell({ active }: { active: boolean }) {
   ));
 
   // 窄屏一行: 菜单 · 标题 · 翻页 · 今天 · 视图 (导入收进视图菜单)。
+  const eventPanel = target && (
+    <EventPanel
+      key={panelKey(target)}
+      target={target}
+      calendars={calendars}
+      accounts={accounts}
+      onClose={() => setTarget(null)}
+      onSaved={loadEvents}
+    />
+  );
   const compactToolbar = (
     <div className="titlebar border-border flex h-11 shrink-0 items-center gap-0.5 border-b px-1">
       <MobileNavButton kind="menu" />
@@ -641,7 +652,7 @@ export function CalendarShell({ active }: { active: boolean }) {
         {compact && !target && (
           <Button
             size="icon"
-            className="absolute right-4 bottom-4 z-10 size-12 rounded-full shadow-lg"
+            className="absolute right-4 bottom-4 z-10 size-14 rounded-full shadow-lg"
             aria-label={t("新建日程")}
             onClick={() =>
               createAt(
@@ -652,7 +663,7 @@ export function CalendarShell({ active }: { active: boolean }) {
               )
             }
           >
-            <Plus className="size-5" />
+            <Plus className="size-6" />
           </Button>
         )}
         <div className="min-w-0 flex-1">
@@ -718,23 +729,12 @@ export function CalendarShell({ active }: { active: boolean }) {
             />
           )}
         </div>
-        {target && (
-          <aside
-            className={
-              compact
-                ? "bg-card absolute inset-0 z-20"
-                : "border-border bg-card w-[420px] max-w-[50%] shrink-0 border-l"
-            }
-          >
-            <EventPanel
-              key={panelKey(target)}
-              target={target}
-              calendars={calendars}
-              accounts={accounts}
-              onClose={() => setTarget(null)}
-              onSaved={loadEvents}
-            />
-          </aside>
+        {compact ? (
+          <MobilePage open={!!target} from="up" onBack={() => setTarget(null)} className="bg-card">
+            <div className="min-h-0 flex-1">{eventPanel}</div>
+          </MobilePage>
+        ) : (
+          target && <aside className="border-border bg-card w-[420px] max-w-[50%] shrink-0 border-l">{eventPanel}</aside>
         )}
       </div>
     </div>

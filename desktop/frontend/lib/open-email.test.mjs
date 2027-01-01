@@ -106,3 +106,18 @@ test("a located folder missing from the list falls back to the inbox", () => {
   });
   assert.deepEqual(plan, { kind: "switch", accountId: "s", mailboxId: "s-inbox", index: 2 });
 });
+
+test("phone: inbox mail opens over the all-accounts inbox, never leaves the list in one account", () => {
+  const base = { accountId: "s", listed: false, loaded: 50, mailboxes: shared, unifiedHome: true };
+  const inInbox = { mailboxId: "s-inbox", index: 3 };
+  for (const view of [unified("inbox"), unified("unread"), unified("inbox", true), folder("s", "s-inbox"), folder("p", "p-archive")]) {
+    assert.deepEqual(planOpenEmail({ ...base, view, location: inInbox }), { kind: "home" });
+  }
+  // 定位失败 (离线) 按收件箱算。
+  assert.deepEqual(planOpenEmail({ ...base, view: unified("inbox"), location: null }), { kind: "home" });
+  // 不在收件箱里的照旧切到它所在的文件夹; 已经列出的不动。
+  assert.deepEqual(planOpenEmail({ ...base, view: unified("inbox"), location: { mailboxId: "s-sent", index: 1 } }), {
+    kind: "switch", accountId: "s", mailboxId: "s-sent", index: 1,
+  });
+  assert.deepEqual(planOpenEmail({ ...base, view: unified("unread"), listed: true, location: inInbox }), { kind: "select" });
+});

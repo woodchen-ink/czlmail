@@ -295,7 +295,7 @@ function Toolbar({
       aria-label={t("格式工具条")}
       onKeyDown={onKeyDown}
       className={cn(
-        "border-border order-first flex shrink-0 flex-wrap items-center gap-0.5 border-b px-2 py-1.5",
+        "border-border order-first flex shrink-0 flex-wrap items-center gap-0.5 border-b px-2 py-1.5 max-md:flex-nowrap max-md:overflow-x-auto max-md:[scrollbar-width:none]",
         sticky && "bg-background sticky top-0 z-10",
       )}
     >
@@ -392,7 +392,7 @@ function Toolbar({
 
 function btnClass(active: boolean) {
   return cn(
-    "text-muted-foreground hover:bg-muted hover:text-foreground flex size-7 items-center justify-center rounded-sm [&_svg]:size-4",
+    "text-muted-foreground hover:bg-muted hover:text-foreground flex size-7 shrink-0 items-center justify-center rounded-sm [&_svg]:size-4 max-md:size-10 max-md:[&_svg]:size-5",
     "disabled:pointer-events-none disabled:opacity-40",
     active && "bg-muted text-foreground",
   );
@@ -426,5 +426,5 @@ function Btn({
 
 function Sep() {
   useI18n();
-  return <span className="bg-border mx-1 h-4 w-px" />;
+  return <span className="bg-border mx-1 h-4 w-px shrink-0" />;
 }

@@ -100,8 +100,6 @@ interface Props {
    * row: 点的是行本身 (带修饰键), 而不是头像或勾选框。
    */
   onCheck?: (key: string, how: { shift: boolean; ctrl: boolean; row: boolean }) => void;
-  /** 触屏 (窄屏): 有多选时点行切换勾选而不是打开; 桌面上点行总是只选中这一封, 同 Outlook。 */
-  toggleOnClick?: boolean;
   /** 给行套上右键菜单。member: 展开会话里的成员行, 否则是代表整个会话的会话行。 */
   rowMenu?: (email: EmailSummary, row: React.ReactElement, member?: boolean) => React.ReactElement;
   /**
@@ -119,11 +117,6 @@ interface Props {
   accountOf?: (email: EmailSummary) => { label?: string; title: string; color?: string } | null;
   /** 已发送、草稿等文件夹: 头像与名字显示收件人, 发件人都是自己。 */
   showRecipients?: boolean;
-  /**
-   * 给选中行铺底色, 默认开。窄屏 (手机) 列表与正文一次只显示一栏, 返回列表后
-   * 选中行的底色看起来像点按后没褪掉, 由调用方关掉; 选中键照常用于滚动定位。
-   */
-  highlightSelected?: boolean;
   /** 列表为空时代替「没有邮件」显示的内容 (首次同步还没做完时的进度)。 */
   emptyState?: React.ReactNode;
   /** 行可以拖到侧栏的文件夹上移动 (见 lib/email-drag)。 */
@@ -144,7 +137,6 @@ export function EmailList({
   selectedKey,
   loading,
   hasMore,
-  highlightSelected = true,
   onSelect,
   onOpen,
   onLoadMore,
@@ -152,7 +144,6 @@ export function EmailList({
   onDelete,
   checked,
   onCheck,
-  toggleOnClick = false,
   rowMenu,
   overlay,
   onScrollContainer,
@@ -553,7 +544,7 @@ export function EmailList({
           // 收件人为空的草稿退回显示发件人。
           const party = showRecipients && email.to?.length ? email.to : email.from;
           const childSelected =
-            highlightSelected && members.some((m) => emailKey(m) === selectedKey && m.id !== email.id);
+            members.some((m) => emailKey(m) === selectedKey && m.id !== email.id);
           // 多选时会话行左侧多一列勾选框, 成员行也要同样右移, 串联细线才能对齐头像。
           const multi = !!onCheck && (checked?.size ?? 0) > 0;
           return (
@@ -579,7 +570,7 @@ export function EmailList({
                   {...dragProps(email)}
                   onClick={(e) => {
                     const mod = e.ctrlKey || e.metaKey || e.shiftKey;
-                    if (onCheck && (mod || (toggleOnClick && (checked?.size ?? 0) > 0))) {
+                    if (onCheck && mod) {
                       onCheck(key, { shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey, row: mod });
                       return;
                     }
@@ -605,8 +596,8 @@ export function EmailList({
                     "group border-border relative flex w-full cursor-default gap-2 border-b px-3 py-2.5 text-left transition-colors",
                     "hover:bg-muted focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none",
                     // 多选时只有勾选的行算选中; 阅读栏里开着、却没勾选的那封淡一些, 看得出批量操作不含它。
-                    ((highlightSelected && key === selectedKey && !multi) || isChecked) && SELECTED_ROW,
-                    (childSelected || (highlightSelected && key === selectedKey && multi && !isChecked)) && "bg-secondary",
+                    ((key === selectedKey && !multi) || isChecked) && SELECTED_ROW,
+                    (childSelected || (key === selectedKey && multi && !isChecked)) && "bg-secondary",
                     dragging.has(key) && "opacity-40",
                   )}
                 >
@@ -835,7 +826,7 @@ export function EmailList({
                               "group/member flex w-full cursor-default items-center gap-2 py-1.5 pr-3 text-left text-sm",
                               multi ? "pl-[68px]" : "pl-12",
                               "focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none",
-                              highlightSelected && emailKey(m) === selectedKey
+                              emailKey(m) === selectedKey
                                 ? SELECTED_ROW
                                 : "hover:bg-muted",
                               dragging.has(emailKey(m)) && "opacity-40",
@@ -939,7 +930,7 @@ function onRowControl(target: EventTarget, row: Element): boolean {
 type ListItem = { header: DateGroupKey; count: number; at: number } | { row: ThreadRow };
 
 /** 日期组的名字; 本周早些的各天用当前语言的星期几。 */
-function dateGroupLabel(group: DateGroupKey): string {
+export function dateGroupLabel(group: DateGroupKey): string {
   if (group.startsWith("weekday:")) {
     const day = Number(group.slice("weekday:".length));
     // 2023-01-01 是星期日: 加 day 天就是对应的星期几。

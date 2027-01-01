@@ -5,9 +5,8 @@ import { useState } from "react";
 import { t } from "@/lib/i18n";
 import { useI18n } from "@/components/locale-provider";
 import { formatKey, useShortcuts, type ShortcutAction } from "@/lib/shortcuts";
-import { MobileNavButton } from "@/components/pane-layout";
+import { MoveTargetItems, moveTargets } from "@/components/mobile-mail/move-targets";
 import { MAIL_TOOLBAR_ROW } from "@/lib/mail-toolbar-layout";
-import { useCompact } from "@/lib/use-compact";
 import { cn } from "@/lib/utils";
 import { overflowedActions, useToolbarLabels } from "@/lib/use-toolbar-labels";
 
@@ -96,11 +95,9 @@ interface Props {
  * 只剩图标还放不下时收进「更多」的按钮, 按数组顺序先后收起 (前面的先收)。回复、删除与「更多」一直在。
  */
 const OVERFLOW = ["print", "window", "unread", "junk", "replyAll", "flag", "label", "focus", "move", "forward", "archive"] as const;
-type OverflowId = (typeof OVERFLOW)[number];
+export type OverflowId = (typeof OVERFLOW)[number];
 
-/** 手机上固定收在「更多」里的。 */
-const COMPACT_MENU: readonly OverflowId[] = ["replyAll", "unread", "junk", "print"];
-
+/** 桌面与平板的邮件工具条。手机上另有一套 (components/mobile-mail/mobile-reader.tsx), 「更多」里的条目共用 ToolbarMenuItems。 */
 export function EmailToolbar({
   email,
   mailboxes,
@@ -116,21 +113,17 @@ export function EmailToolbar({
   const keys = useShortcuts();
   /** 提示里显示动作的第一个键位; 用户把键位删光时不显示。 */
   const hint = (action: ShortcutAction) => (keys[action][0] ? formatKey(keys[action][0]) : undefined);
-  // 手机上一行放不下全部按钮 (会横向滚动): 全部回复、垃圾邮件、标为未读、打印收进「更多」, 全屏阅读与快捷键不出现。
-  const compact = useCompact();
   // 阅读栏放不下全部文字时按重要性从低到高一个个收起文字, 只留图标 (名称在提示里)。
   // collapse 是收起的先后: 标为未读最先, 回复最后。只剩图标还放不下时, overflow 的按钮再收进「更多」。
-  const ref = useToolbarLabels(`${locale}|${compact}|${taskFlags}|${inJunk}|${!!actions.openInWindow}|${!!actions.toggleFocus}`);
+  const ref = useToolbarLabels(`${locale}|${taskFlags}|${inJunk}|${!!actions.openInWindow}|${!!actions.toggleFocus}`);
   // 哪些按钮被收起只记在 DOM 上 (见 useToolbarLabels), 打开菜单时读一次。
   const [overflowed, setOverflowed] = useState<ReadonlySet<string>>(new Set());
-  const inMenu = (id: OverflowId) => overflowed.has(id) || (compact && COMPACT_MENU.includes(id));
-  const anyInMenu = OVERFLOW.some(inMenu);
+  const inMenu = (id: OverflowId) => overflowed.has(id);
 
   return (
     <div ref={ref} className={`${MAIL_TOOLBAR_ROW} gap-0.5 overflow-x-auto px-2 [scrollbar-width:none]`}>
-      <MobileNavButton kind="back" />
       <Action icon={Reply} label={t("回复")} shortcut={hint("reply")} onClick={actions.reply} collapse={8} />
-      {!compact && <Action icon={ReplyAll} label={t("全部回复")} shortcut={hint("replyAll")} onClick={actions.replyAll} overflow="replyAll" />}
+      <Action icon={ReplyAll} label={t("全部回复")} shortcut={hint("replyAll")} onClick={actions.replyAll} overflow="replyAll" />
       <Action icon={Forward} label={t("转发")} shortcut={hint("forward")} onClick={actions.forward} collapse={5} overflow="forward" />
 
       <Divider />
@@ -140,21 +133,20 @@ export function EmailToolbar({
       <MoveMenu mailboxes={mailboxes} onMove={actions.move} collapse={4} overflow="move" />
       <LabelMenu current={email.labels ?? []} known={labels} onSet={actions.setLabel} collapse={3} overflow="label" />
       {taskFlags && <TaskFlagMenu state={taskFlagState(email)} onSet={actions.taskFlag} shortcut={hint("toggleFlag")} collapse={2} overflow="flag" />}
-      {!compact &&
-        (inJunk ? (
-          <Action icon={ShieldCheck} label={t("不是垃圾邮件")} onClick={() => actions.junk(false)} collapse={1} overflow="junk" />
-        ) : (
-          <Action icon={ShieldAlert} label={t("垃圾邮件")} shortcut={hint("junk")} onClick={() => actions.junk(true)} collapse={1} overflow="junk" />
-        ))}
-      {!compact && <Action icon={Mail} label={t("标为未读")} shortcut={hint("markUnread")} onClick={actions.markUnread} collapse={0} overflow="unread" />}
+      {inJunk ? (
+        <Action icon={ShieldCheck} label={t("不是垃圾邮件")} onClick={() => actions.junk(false)} collapse={1} overflow="junk" />
+      ) : (
+        <Action icon={ShieldAlert} label={t("垃圾邮件")} shortcut={hint("junk")} onClick={() => actions.junk(true)} collapse={1} overflow="junk" />
+      )}
+      <Action icon={Mail} label={t("标为未读")} shortcut={hint("markUnread")} onClick={actions.markUnread} collapse={0} overflow="unread" />
 
       <div className="min-w-2 flex-1" />
 
-      {!compact && actions.openInWindow && (
+      {actions.openInWindow && (
         <Action icon={SquareArrowOutUpRight} label={t("在新窗口中打开")} onClick={actions.openInWindow} overflow="window" />
       )}
-      {!compact && <Action icon={Printer} label={t("打印")} onClick={actions.print} overflow="print" />}
-      {!compact && actions.toggleFocus && (
+      <Action icon={Printer} label={t("打印")} onClick={actions.print} overflow="print" />
+      {actions.toggleFocus && (
         <Action
           icon={focusMode ? Shrink : Expand}
           label={focusMode ? t("退出全屏阅读") : t("全屏阅读")}
@@ -171,125 +163,167 @@ export function EmailToolbar({
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-52">
-          {inMenu("replyAll") && (
-            <DropdownMenuItem onSelect={actions.replyAll}>
-              <ReplyAll className="size-4" />
-              {t("全部回复")}
-            </DropdownMenuItem>
-          )}
-          {inMenu("forward") && (
-            <DropdownMenuItem onSelect={actions.forward}>
-              <Forward className="size-4" />
-              {t("转发")}
-            </DropdownMenuItem>
-          )}
-          {inMenu("archive") && (
-            <DropdownMenuItem onSelect={actions.archive}>
-              <Archive className="size-4" />
-              {t("归档")}
-            </DropdownMenuItem>
-          )}
-          {inMenu("move") && (
-            <DropdownMenuSub>
-              <DropdownMenuSubTrigger>
-                <FolderInput className="size-4" />
-                {t("移动")}
-              </DropdownMenuSubTrigger>
-              <DropdownMenuSubContent className="max-h-80 w-52 overflow-y-auto">
-                <MoveItems mailboxes={mailboxes} onMove={actions.move} />
-              </DropdownMenuSubContent>
-            </DropdownMenuSub>
-          )}
-          {inMenu("label") && (
-            <DropdownMenuSub>
-              <DropdownMenuSubTrigger>
-                <Tag className="size-4" />
-                {t("标签")}
-              </DropdownMenuSubTrigger>
-              <DropdownMenuSubContent className="w-56">
-                <LabelItems current={email.labels ?? []} known={labels} onSet={actions.setLabel} />
-              </DropdownMenuSubContent>
-            </DropdownMenuSub>
-          )}
-          {inMenu("flag") && (
-            <DropdownMenuSub>
-              <DropdownMenuSubTrigger>
-                <Star className="size-4" />
-                {t("待办旗标")}
-              </DropdownMenuSubTrigger>
-              <DropdownMenuSubContent className="w-56">
-                <TaskFlagItems state={taskFlagState(email)} onSet={actions.taskFlag} Item={DropdownMenuItem} />
-              </DropdownMenuSubContent>
-            </DropdownMenuSub>
-          )}
-          {inMenu("junk") && (
-            <DropdownMenuItem onSelect={() => actions.junk(!inJunk)}>
-              {inJunk ? <ShieldCheck className="size-4" /> : <ShieldAlert className="size-4" />}
-              {inJunk ? t("不是垃圾邮件") : t("垃圾邮件")}
-            </DropdownMenuItem>
-          )}
-          {inMenu("unread") && (
-            <DropdownMenuItem onSelect={actions.markUnread}>
-              <Mail className="size-4" />
-              {t("标为未读")}
-            </DropdownMenuItem>
-          )}
-          {inMenu("window") && (
-            <DropdownMenuItem onSelect={actions.openInWindow}>
-              <SquareArrowOutUpRight className="size-4" />
-              {t("在新窗口中打开")}
-            </DropdownMenuItem>
-          )}
-          {inMenu("print") && (
-            <DropdownMenuItem onSelect={actions.print}>
-              <Printer className="size-4" />
-              {t("打印")}
-            </DropdownMenuItem>
-          )}
-          {inMenu("focus") && (
-            <DropdownMenuItem onSelect={actions.toggleFocus}>
-              {focusMode ? <Shrink className="size-4" /> : <Expand className="size-4" />}
-              {focusMode ? t("退出全屏阅读") : t("全屏阅读")}
-            </DropdownMenuItem>
-          )}
-          {anyInMenu && <DropdownMenuSeparator />}
-          {!taskFlags && (
-            <DropdownMenuItem onSelect={actions.toggleFlag}>
-              <Star className="size-4" />
-              {email.isFlagged ? t("取消星标") : t("加星标")}
-              <Kbd>S</Kbd>
-            </DropdownMenuItem>
-          )}
-          <DropdownMenuItem onSelect={actions.viewSource}>
-            <Code2 className="size-4" />
-            {t("查看源码")}</DropdownMenuItem>
-          <DropdownMenuCheckboxItem checked={bodyAlwaysLight} onCheckedChange={actions.toggleBodyLight}>
-            <Sun className="size-4" />
-            {t("正文始终亮色显示")}</DropdownMenuCheckboxItem>
-          <DropdownMenuSeparator />
-          <DropdownMenuItem onSelect={actions.forwardAsAttachment}>
-            <Paperclip className="size-4" />
-            {t("作为附件转发")}</DropdownMenuItem>
-          <DropdownMenuItem onSelect={actions.exportEml}>
-            <Download className="size-4" />
-            {t("导出为 .eml")}</DropdownMenuItem>
-          {actions.importEml && (
-            <DropdownMenuItem onSelect={actions.importEml}>
-              <Upload className="size-4" />
-              {t("导入 .eml 或 .zip")}</DropdownMenuItem>
-          )}
-          {!compact && actions.showShortcuts && (
-            <>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem onSelect={actions.showShortcuts}>
-                <Keyboard className="size-4" />
-                {t("键盘快捷键")}<Kbd>?</Kbd>
-              </DropdownMenuItem>
-            </>
-          )}
+          <ToolbarMenuItems
+            email={email}
+            mailboxes={mailboxes}
+            labels={labels}
+            inJunk={inJunk}
+            focusMode={focusMode}
+            bodyAlwaysLight={bodyAlwaysLight}
+            actions={actions}
+            inMenu={inMenu}
+          />
         </DropdownMenuContent>
       </DropdownMenu>
     </div>
+  );
+}
+
+/** 「更多」里的条目: inMenu 为真的是工具条上没放下的, 其余总在菜单里。 */
+export function ToolbarMenuItems({
+  email,
+  mailboxes,
+  labels,
+  inJunk,
+  focusMode = false,
+  bodyAlwaysLight,
+  actions,
+  inMenu,
+  mobile,
+}: {
+  email: EmailDetail;
+  mailboxes: Mailbox[];
+  labels: string[];
+  inJunk: boolean;
+  focusMode?: boolean;
+  bodyAlwaysLight: boolean;
+  actions: ToolbarActions;
+  inMenu: (id: OverflowId) => boolean;
+  /** 手机阅读页: 星标在顶栏, 不列导入与快捷键; mailboxId 是所在的文件夹, 不出现在「移动」里。 */
+  mobile?: { mailboxId: string };
+}) {
+  useI18n();
+  const { taskFlags } = useMessageMarks();
+  const anyInMenu = OVERFLOW.some(inMenu);
+  return (
+    <>
+      {inMenu("replyAll") && (
+        <DropdownMenuItem onSelect={actions.replyAll}>
+          <ReplyAll className="size-4" />
+          {t("全部回复")}
+        </DropdownMenuItem>
+      )}
+      {inMenu("forward") && (
+        <DropdownMenuItem onSelect={actions.forward}>
+          <Forward className="size-4" />
+          {t("转发")}
+        </DropdownMenuItem>
+      )}
+      {inMenu("archive") && (
+        <DropdownMenuItem onSelect={actions.archive}>
+          <Archive className="size-4" />
+          {t("归档")}
+        </DropdownMenuItem>
+      )}
+      {inMenu("move") && (
+        <DropdownMenuSub>
+          <DropdownMenuSubTrigger>
+            <FolderInput className="size-4" />
+            {t("移动")}
+          </DropdownMenuSubTrigger>
+          <DropdownMenuSubContent className="max-h-80 w-52 overflow-y-auto">
+            {mobile ? <MoveTargetItems targets={moveTargets(mailboxes, mobile.mailboxId)} onMove={actions.move} /> : <MoveItems mailboxes={mailboxes} onMove={actions.move} />}
+          </DropdownMenuSubContent>
+        </DropdownMenuSub>
+      )}
+      {inMenu("label") && (
+        <DropdownMenuSub>
+          <DropdownMenuSubTrigger>
+            <Tag className="size-4" />
+            {t("标签")}
+          </DropdownMenuSubTrigger>
+          <DropdownMenuSubContent className="w-56">
+            <LabelItems current={email.labels ?? []} known={labels} onSet={actions.setLabel} />
+          </DropdownMenuSubContent>
+        </DropdownMenuSub>
+      )}
+      {inMenu("flag") && (
+        <DropdownMenuSub>
+          <DropdownMenuSubTrigger>
+            <Star className="size-4" />
+            {t("待办旗标")}
+          </DropdownMenuSubTrigger>
+          <DropdownMenuSubContent className="w-56">
+            <TaskFlagItems state={taskFlagState(email)} onSet={actions.taskFlag} Item={DropdownMenuItem} />
+          </DropdownMenuSubContent>
+        </DropdownMenuSub>
+      )}
+      {inMenu("junk") && (
+        <DropdownMenuItem onSelect={() => actions.junk(!inJunk)}>
+          {inJunk ? <ShieldCheck className="size-4" /> : <ShieldAlert className="size-4" />}
+          {inJunk ? t("不是垃圾邮件") : t("垃圾邮件")}
+        </DropdownMenuItem>
+      )}
+      {inMenu("unread") && (
+        <DropdownMenuItem onSelect={actions.markUnread}>
+          <Mail className="size-4" />
+          {t("标为未读")}
+        </DropdownMenuItem>
+      )}
+      {inMenu("window") && (
+        <DropdownMenuItem onSelect={actions.openInWindow}>
+          <SquareArrowOutUpRight className="size-4" />
+          {t("在新窗口中打开")}
+        </DropdownMenuItem>
+      )}
+      {inMenu("print") && (
+        <DropdownMenuItem onSelect={actions.print}>
+          <Printer className="size-4" />
+          {t("打印")}
+        </DropdownMenuItem>
+      )}
+      {inMenu("focus") && (
+        <DropdownMenuItem onSelect={actions.toggleFocus}>
+          {focusMode ? <Shrink className="size-4" /> : <Expand className="size-4" />}
+          {focusMode ? t("退出全屏阅读") : t("全屏阅读")}
+        </DropdownMenuItem>
+      )}
+      {anyInMenu && <DropdownMenuSeparator />}
+      {!taskFlags && !mobile && (
+        <DropdownMenuItem onSelect={actions.toggleFlag}>
+          <Star className="size-4" />
+          {email.isFlagged ? t("取消星标") : t("加星标")}
+          <Kbd>S</Kbd>
+        </DropdownMenuItem>
+      )}
+      <DropdownMenuItem onSelect={actions.viewSource}>
+        <Code2 className="size-4" />
+        {t("查看源码")}</DropdownMenuItem>
+      <DropdownMenuCheckboxItem checked={bodyAlwaysLight} onCheckedChange={actions.toggleBodyLight}>
+        <Sun className="size-4" />
+        {t("正文始终亮色显示")}</DropdownMenuCheckboxItem>
+      <DropdownMenuSeparator />
+      <DropdownMenuItem onSelect={actions.forwardAsAttachment}>
+        <Paperclip className="size-4" />
+        {t("作为附件转发")}</DropdownMenuItem>
+      <DropdownMenuItem onSelect={actions.exportEml}>
+        <Download className="size-4" />
+        {t("导出为 .eml")}</DropdownMenuItem>
+      {actions.importEml && !mobile && (
+        <DropdownMenuItem onSelect={actions.importEml}>
+          <Upload className="size-4" />
+          {t("导入 .eml 或 .zip")}</DropdownMenuItem>
+      )}
+      {actions.showShortcuts && !mobile && (
+        <>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem onSelect={actions.showShortcuts}>
+            <Keyboard className="size-4" />
+            {t("键盘快捷键")}<Kbd>?</Kbd>
+          </DropdownMenuItem>
+        </>
+      )}
+    </>
   );
 }
 
@@ -416,7 +450,7 @@ export function LabelMenu({
   );
 }
 
-function LabelItems({
+export function LabelItems({
   current,
   known,
   onSet,

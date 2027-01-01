@@ -11,8 +11,14 @@ export function installKeyboardInset(): () => void {
   const update = () => {
     const open = window.innerHeight - vv.height > 120;
     root.classList.toggle("keyboard-open", open);
-    if (open) root.style.setProperty("--visual-height", `${Math.round(vv.height)}px`);
-    else root.style.removeProperty("--visual-height");
+    if (open) {
+      root.style.setProperty("--visual-height", `${Math.round(vv.height)}px`);
+      // 固定定位的提示 (ui/sonner.tsx) 靠它让到键盘上方。
+      root.style.setProperty("--keyboard-inset", `${Math.round(window.innerHeight - vv.height)}px`);
+    } else {
+      root.style.removeProperty("--visual-height");
+      root.style.removeProperty("--keyboard-inset");
+    }
   };
   vv.addEventListener("resize", update);
   update();
@@ -20,5 +26,6 @@ export function installKeyboardInset(): () => void {
     vv.removeEventListener("resize", update);
     root.classList.remove("keyboard-open");
     root.style.removeProperty("--visual-height");
+    root.style.removeProperty("--keyboard-inset");
   };
 }

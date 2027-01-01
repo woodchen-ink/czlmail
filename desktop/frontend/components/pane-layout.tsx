@@ -11,7 +11,13 @@ import { t } from "@/lib/i18n";
 import { useCompact } from "@/lib/use-compact";
 import { useBackAction } from "@/lib/native-back";
 import { useEdgeSwipe } from "@/lib/use-edge-swipe";
+import { useDrawerDrag } from "@/lib/use-drawer-drag";
+import { MOVE_EASE, MOVE_MS, reducedMotion } from "@/lib/touch-drag";
 import { cn } from "@/lib/utils";
+
+/** 铺满屏幕的一页: 盖住底部模块栏与状态栏, 键盘弹起时缩到键盘上方。推入的详情栏与 MobilePage 共用。 */
+export const FULL_PAGE =
+  "fixed inset-x-0 top-0 bottom-[var(--keyboard-inset,0px)] z-30 pt-[env(safe-area-inset-top)]";
 
 /** 窄屏下当前显示的那一栏。 */
 export type MobilePane = "sidebar" | "list" | "detail";
@@ -37,6 +43,9 @@ interface Props {
    * 省下一行高度, 按钮也和其它操作并排。
    */
   ownMobileNav?: boolean;
+  /** 窄屏下列表那一级的顶栏标题与右侧操作 (不用 ownMobileNav 时)。 */
+  mobileTitle?: string;
+  mobileActions?: React.ReactNode;
   /**
    * 盖在侧栏与列表上的一层 (写回复时的原邮件), 右边界对齐详情栏。下面两栏照常挂载, 关掉后原样回来;
    * 列表与详情之间的分隔线露在外面, 照样能拖。只在多栏布局且没收起时显示, 窄屏不显示。
@@ -52,7 +61,7 @@ export interface MobilePaneNav {
   openSidebar: (() => void) | null;
 }
 
-const MobilePaneNavContext = createContext<MobilePaneNav | null>(null);
+export const MobilePaneNavContext = createContext<MobilePaneNav | null>(null);
 
 export function useMobilePaneNav(): MobilePaneNav | null {
   return useContext(MobilePaneNavContext);
@@ -264,7 +273,7 @@ function useOverlayWidth(
  * 三栏都保持挂载、只隐藏, 返回列表时滚动位置与加载的页不丢。
  * 左边缘右滑: 在详情里是返回, 在列表里是拉出抽屉。
  */
-function CompactPanes({ sidebar, list, detail, mobilePane, onMobilePaneChange, ownMobileNav = false }: Props) {
+function CompactPanes({ sidebar, list, detail, mobilePane, onMobilePaneChange, ownMobileNav = false, mobileTitle, mobileActions }: Props) {
   useI18n();
   const fallback: MobilePane = list ? "list" : "detail";
   const [own, setOwn] = useState<MobilePane>(fallback);
@@ -280,18 +289,16 @@ function CompactPanes({ sidebar, list, detail, mobilePane, onMobilePaneChange, o
   const openSidebar = sidebar && !drawerOpen && shown === base ? () => go("sidebar") : null;
 
   const [listEl, setListEl] = useState<HTMLDivElement | null>(null);
-  const listSwipe = useEdgeSwipe(list ? openSidebar : null, false);
-  const detailSwipe = useEdgeSwipe(back ?? (list ? null : openSidebar), !!back, listEl);
+  const detailSwipe = useEdgeSwipe(back, listEl);
   // 转场直接改元素的样式与动画, 经 ref 取元素 (state 里的元素不能在 effect 里改)。
   const listNode = useRef<HTMLDivElement | null>(null);
   const detailNode = useRef<HTMLDivElement | null>(null);
   const listRef = useCallback(
     (node: HTMLDivElement | null) => {
-      listSwipe(node);
       listNode.current = node;
       setListEl(node);
     },
-    [listSwipe],
+    [],
   );
   const detailRef = useCallback(
     (node: HTMLDivElement | null) => {
@@ -301,27 +308,38 @@ function CompactPanes({ sidebar, list, detail, mobilePane, onMobilePaneChange, o
     [detailSwipe],
   );
   usePushTransition(shown, listNode, detailNode);
-  const [drawerEl, setDrawerEl] = useState<HTMLDivElement | null>(null);
+  const baseNode = list ? listNode : detailNode;
+  const drawerNode = useRef<HTMLDivElement | null>(null);
+  const scrimNode = useRef<HTMLDivElement | null>(null);
+  useDrawerDrag({
+    area: baseNode,
+    drawer: drawerNode,
+    scrim: scrimNode,
+    open: drawerOpen,
+    enabled: !!sidebar && shown === base,
+    onOpenChange: (open) => go(open ? "sidebar" : base),
+  });
+  const [drawerEl, setDrawerElState] = useState<HTMLDivElement | null>(null);
+  const setDrawerEl = useCallback((node: HTMLDivElement | null) => {
+    drawerNode.current = node;
+    setDrawerElState(node);
+  }, []);
   useBackAction(drawerOpen ? () => go(base) : null, drawerEl);
 
   const showBar = !ownMobileNav && (back || openSidebar || (!controlled && shown === "list"));
 
   return (
     <MobilePaneNavContext.Provider value={{ back, openSidebar }}>
-      <div className="relative flex h-full flex-col overflow-hidden">
-        {showBar && (
-          <div className="titlebar border-border flex h-11 shrink-0 items-center gap-1 border-b px-1">
-            {back && (
-              <Button variant="ghost" size="sm" onClick={back}>
-                <ChevronLeft className="size-5" />
-                {t("返回")}
-              </Button>
-            )}
+      <div className="mobile-surface bg-background relative flex h-full flex-col" onScrollCapture={markScrolled}>
+        {showBar && !(list && shown === "detail") && (
+          <div className="mobile-bar titlebar border-border flex h-14 shrink-0 items-center gap-1 border-b px-1.5">
             {openSidebar && (
-              <Button variant="ghost" size="icon" onClick={openSidebar} aria-label={t("菜单")}>
-                <Menu className="size-5" />
+              <Button variant="ghost" size="icon" className="size-11 rounded-full" onClick={openSidebar} aria-label={t("菜单")}>
+                <Menu className="size-5.5" />
               </Button>
             )}
+            {shown === base && mobileTitle && <h1 className="min-w-0 flex-1 truncate text-lg font-semibold">{mobileTitle}</h1>}
+            {shown === base && mobileActions}
             {/* 模块没接管切换时, 列表里点了一项也不会自动进详情, 留一个入口。 */}
             {!controlled && shown === "list" && (
               <Button variant="ghost" size="sm" className="ml-auto" onClick={() => go("detail")}>
@@ -333,20 +351,31 @@ function CompactPanes({ sidebar, list, detail, mobilePane, onMobilePaneChange, o
         )}
         <div className="relative min-h-0 flex-1">
           {list && (
-            <div ref={listRef} className={cn("absolute inset-0 flex flex-col", shown !== "list" && "hidden")}>
+            <div ref={listRef} data-mobile-pane="" className={cn("bg-background absolute inset-0 flex flex-col", shown !== "list" && "hidden")}>
               {list}
             </div>
           )}
-          <div ref={detailRef} className={cn("bg-background absolute inset-0 shadow-lg", shown !== "detail" && "hidden")}>
-            {detail}
+          {/* 有列表时详情是推入的下一级, 盖住整屏 (含底部模块栏), 侧滑时底栏随列表一起露出来。 */}
+          <div
+            ref={detailRef}
+            data-mobile-pane=""
+            className={cn("bg-background flex flex-col", list ? cn(FULL_PAGE, "shadow-lg") : "absolute inset-0", shown !== "detail" && "hidden")}
+          >
+            {list && showBar && shown === "detail" && (
+              <div className="mobile-bar titlebar border-border flex h-14 shrink-0 items-center border-b px-1.5">
+                <MobileNavButton kind="back" />
+              </div>
+            )}
+            <div className="min-h-0 flex-1">{detail}</div>
           </div>
         </div>
 
         {sidebar && (
           <>
             <div
+              ref={scrimNode}
               className={cn(
-                "absolute inset-0 z-30 bg-black/40 transition-opacity",
+                "fixed inset-0 z-40 bg-black/40 transition-opacity duration-300",
                 drawerOpen ? "opacity-100" : "pointer-events-none opacity-0",
               )}
               onClick={() => go(base)}
@@ -355,8 +384,9 @@ function CompactPanes({ sidebar, list, detail, mobilePane, onMobilePaneChange, o
             <div
               ref={setDrawerEl}
               className={cn(
-                "bg-sidebar border-border absolute inset-y-0 left-0 z-40 flex w-[85%] max-w-80 flex-col border-r shadow-xl transition-transform duration-200",
-                drawerOpen ? "translate-x-0" : "-translate-x-full",
+                "bg-sidebar border-border fixed inset-y-0 left-0 z-40 flex w-[85%] max-w-80 flex-col border-r pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] transition-transform duration-300 ease-[cubic-bezier(0.2,0.8,0.2,1)]",
+                // 收起时不带阴影, 否则屏幕左边缘总有一道灰。
+                drawerOpen ? "translate-x-0 shadow-xl" : "-translate-x-full",
               )}
               inert={!drawerOpen}
             >
@@ -369,9 +399,21 @@ function CompactPanes({ sidebar, list, detail, mobilePane, onMobilePaneChange, o
   );
 }
 
-/** 进出详情的时长与曲线, 接近 iOS 导航栈的推入 / 推出。 */
-const PUSH_MS = 320;
-const PUSH_EASE = "cubic-bezier(0.2, 0.8, 0.2, 1)";
+/**
+ * 滚动离开顶部时给所在的栏打 data-scrolled: 顶栏的分隔线这时才出现, 阅读页顶栏在主题滚出去后 (far) 显示主题。
+ * 用捕获阶段统一听, 各模块的滚动容器不必逐个接。
+ */
+function markScrolled(e: React.UIEvent) {
+  const target = e.target as HTMLElement;
+  if (target.scrollHeight <= target.clientHeight) return;
+  const pane = target.closest<HTMLElement>("[data-mobile-pane]");
+  if (!pane) return;
+  const state = target.scrollTop > 72 ? "far" : target.scrollTop > 2 ? "near" : "";
+  if (state !== (pane.dataset.scrolled ?? "")) {
+    if (state) pane.dataset.scrolled = state;
+    else delete pane.dataset.scrolled;
+  }
+}
 
 /**
  * 窄屏的推入 / 推出转场: 进详情时详情从右侧推入、列表向左错开三成; 返回时反过来。
@@ -400,11 +442,12 @@ function runPushTransition(
   if (!listEl || !detailEl || from === shown || from === "sidebar" || shown === "sidebar") return undefined;
   const swiped = detailEl.dataset.swipedAway === "1";
   delete detailEl.dataset.swipedAway;
-  if (swiped || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return undefined;
+  delete detailEl.dataset.scrolled;
+  if (swiped || reducedMotion()) return undefined;
   const entering = shown === "detail";
   const moving = entering ? listEl : detailEl;
-  moving.style.display = moving === listEl ? "flex" : "block";
-  const opts = { duration: PUSH_MS, easing: PUSH_EASE };
+  moving.style.display = "flex";
+  const opts = { duration: MOVE_MS, easing: MOVE_EASE };
   const top = detailEl.animate(
     entering ? [{ transform: "translateX(100%)" }, { transform: "none" }] : [{ transform: "none" }, { transform: "translateX(100%)" }],
     opts,
@@ -431,12 +474,12 @@ export function MobileNavButton({ kind, className }: { kind: "back" | "menu"; cl
   const action = kind === "back" ? nav?.back : nav?.openSidebar;
   if (!action) return null;
   return kind === "back" ? (
-    <Button variant="ghost" size="icon" className={cn("size-8 shrink-0", className)} onClick={action} aria-label={t("返回")}>
-      <ChevronLeft className="size-5" />
+    <Button variant="ghost" size="icon" className={cn("size-11 shrink-0 rounded-full", className)} onClick={action} aria-label={t("返回")}>
+      <ChevronLeft className="size-5.5" />
     </Button>
   ) : (
-    <Button variant="ghost" size="icon" className={cn("size-8 shrink-0", className)} onClick={action} aria-label={t("菜单")}>
-      <Menu className="size-5" />
+    <Button variant="ghost" size="icon" className={cn("size-11 shrink-0 rounded-full", className)} onClick={action} aria-label={t("菜单")}>
+      <Menu className="size-5.5" />
     </Button>
   );
 }

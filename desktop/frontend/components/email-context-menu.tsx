@@ -94,7 +94,7 @@ export function emailLink(kind: "email" | "thread", accountId: string, id: strin
   return `czlmail://${kind}/${encodeURIComponent(accountId)}/${encodeURIComponent(id)}`;
 }
 
-async function copyLink(link: string) {
+export async function copyLink(link: string) {
   try {
     await navigator.clipboard.writeText(link);
     toast.success(t("已复制链接"));

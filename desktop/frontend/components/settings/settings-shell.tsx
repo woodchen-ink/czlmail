@@ -62,7 +62,8 @@ import { cn } from "@/lib/utils";
 import { SELECTED_NAV } from "@/lib/selection";
 import { canSelfUpdate, isNative, nativePlatform } from "@/lib/native-bridge";
 import { useCompact } from "@/lib/use-compact";
-import { useEdgeSwipe } from "@/lib/use-edge-swipe";
+import { BarButton, MOBILE_BAR } from "@/components/mobile-mail/bar";
+import { MobilePage } from "@/components/mobile-page";
 import { fileSize } from "@/lib/format";
 import {
   Events,
@@ -91,7 +92,7 @@ import {
 } from "@/components/settings/general-sections";
 import { FoldersSection, IdentitiesSection, ScheduledSection, VacationSection } from "@/components/settings/mail-sections";
 import { AddressBooksSection, CalendarsSection } from "@/components/settings/pim-sections";
-import { Card, Divider, Row, SectionTitle, useSettings } from "@/components/settings/ui";
+import { Card, Divider, PageTitle, Row, SectionTitle, useSettings } from "@/components/settings/ui";
 import { SignInsCard } from "@/components/settings/sign-ins-section";
 import { MailboxesCard } from "@/components/settings/mailboxes-card";
 import { searchSettings, type SettingsHit } from "@/components/settings/search-index";
@@ -223,9 +224,6 @@ export function SettingsShell({ active, onSignedOut }: { active: boolean; onSign
     };
   }, [setSection]);
   const on = (id: Section) => active && current === id;
-  const swipeBack = useEdgeSwipe(compact && mobileOpen ? () => setMobileOpen(false) : null);
-  const showNav = !compact || !mobileOpen;
-  const showContent = !compact || mobileOpen;
 
   // 搜索: 有输入时侧栏换成结果列表, 选中一项就切到它的分区并把那一行滚到眼前、闪一下边框。
   const [query, setQuery] = useState("");
@@ -310,6 +308,34 @@ export function SettingsShell({ active, onSignedOut }: { active: boolean; onSign
       selected && cn(SELECTED_NAV, "font-medium"),
     );
 
+  const content = (
+      <div ref={contentRef} className="czl-scroll min-w-0 flex-1 overflow-y-auto">
+        <div className={cn("mx-auto flex max-w-3xl flex-col gap-6", compact ? "p-4" : "p-8")}>
+          {current === "account" && <AccountSection active={on("account")} onSignedOut={onSignedOut} />}
+          {current === "appearance" && <AppearanceSection active={on("appearance")} />}
+          {current === "notifications" && <NotificationsSection active={on("notifications")} />}
+          {current === "integration" && <IntegrationSection active={on("integration")} />}
+          {current === "reading" && <ReadingSection active={on("reading")} />}
+          {current === "compose" && <ComposeSection active={on("compose")} />}
+          {current === "shortcuts" && <ShortcutsSection active={on("shortcuts")} />}
+          {current === "notes" && <NotesSection active={on("notes")} />}
+          {current === "ai" && <AISection active={on("ai")} />}
+          {current === "identities" && <IdentitiesSection active={on("identities")} />}
+          {current === "vacation" && <VacationSection active={on("vacation")} />}
+          {current === "filters" && <FiltersSection active={on("filters")} />}
+          {current === "templates" && <TemplateSection active={on("templates")} />}
+          {current === "folders" && <FoldersSection active={on("folders")} />}
+          {current === "tags" && <TagsSection active={on("tags")} />}
+          {current === "smartFolders" && <SmartFoldersSection active={on("smartFolders")} />}
+          {current === "scheduled" && <ScheduledSection active={on("scheduled")} />}
+          {current === "privacy" && <PrivacySection active={on("privacy")} />}
+          {current === "calendars" && <CalendarsSection active={on("calendars")} />}
+          {current === "addressbooks" && <AddressBooksSection active={on("addressbooks")} />}
+          {current === "about" && <AboutSection active={on("about")} />}
+        </div>
+      </div>
+  );
+
   return (
     <div className="flex h-full">
       <nav
@@ -317,12 +343,11 @@ export function SettingsShell({ active, onSignedOut }: { active: boolean; onSign
           "czl-scroll flex shrink-0 flex-col gap-0.5 overflow-y-auto p-2",
           // 手机上的分组列表: 页面底色衬出卡片底的分组 (暗色下 sidebar 与 card 同色)。
           compact ? "bg-background w-full" : "bg-sidebar border-border w-56 border-r",
-          !showNav && "hidden",
         )}
         aria-label={t("设置")}
       >
         {/* 手机上是 iOS 的大标题。 */}
-        <h1 className={cn("px-2 font-semibold", compact ? "pt-2 pb-3 text-3xl font-bold" : "py-2 text-base")}>{t("设置")}</h1>
+        <h1 className={cn("px-2 font-semibold", compact ? "pt-3 pb-3 text-2xl font-bold" : "py-2 text-base")}>{t("设置")}</h1>
         <div className="relative mb-2 px-0.5">
           <Search className="text-muted-foreground pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2" />
           <Input
@@ -402,7 +427,7 @@ export function SettingsShell({ active, onSignedOut }: { active: boolean; onSign
                 key={s.id}
                 type="button"
                 onClick={() => setSection(s.id)}
-                className={compact ? "flex min-h-11 items-center gap-3 px-3 text-left text-[15px] active:bg-muted focus-visible:outline-none" : navItem(current === s.id)}
+                className={compact ? "flex min-h-13 items-center gap-3.5 px-4 text-left text-base active:bg-muted focus-visible:outline-none" : navItem(current === s.id)}
               >
                 <s.icon className="text-muted-foreground size-4" />
                 {s.label}
@@ -417,45 +442,21 @@ export function SettingsShell({ active, onSignedOut }: { active: boolean; onSign
         ))}
       </nav>
 
-      <div ref={swipeBack} className={cn("bg-background flex min-w-0 flex-1 flex-col", !showContent && "hidden")}>
-        {/* 宽屏没有顶行: Windows 上留出右上角窗口按钮的高度, 也是拖动窗口的地方 (components/window-controls.tsx)。 */}
-        {!compact && <div className="titlebar hidden h-10 shrink-0 [.win_&]:block" />}
-        {compact && (
-          <div className="titlebar border-border relative flex h-11 shrink-0 items-center gap-1 border-b px-1">
-            <Button variant="ghost" size="sm" onClick={() => setMobileOpen(false)} className="text-brand-strong z-10 gap-0 px-1 text-[15px]">
-              <ChevronLeft className="size-6" />
-              {t("设置")}
-            </Button>
-            {/* iOS 导航栏: 返回 + 上一级名在左, 当前页标题居中。 */}
-            <span className="pointer-events-none absolute inset-x-24 truncate text-center text-[15px] font-semibold">{labels.get(current)}</span>
-          </div>
-        )}
-      <div ref={contentRef} className="czl-scroll min-w-0 flex-1 overflow-y-auto">
-        <div className={cn("mx-auto flex max-w-3xl flex-col gap-6", compact ? "p-4" : "p-8")}>
-          {current === "account" && <AccountSection active={on("account")} onSignedOut={onSignedOut} />}
-          {current === "appearance" && <AppearanceSection active={on("appearance")} />}
-          {current === "notifications" && <NotificationsSection active={on("notifications")} />}
-          {current === "integration" && <IntegrationSection active={on("integration")} />}
-          {current === "reading" && <ReadingSection active={on("reading")} />}
-          {current === "compose" && <ComposeSection active={on("compose")} />}
-          {current === "shortcuts" && <ShortcutsSection active={on("shortcuts")} />}
-          {current === "notes" && <NotesSection active={on("notes")} />}
-          {current === "ai" && <AISection active={on("ai")} />}
-          {current === "identities" && <IdentitiesSection active={on("identities")} />}
-          {current === "vacation" && <VacationSection active={on("vacation")} />}
-          {current === "filters" && <FiltersSection active={on("filters")} />}
-          {current === "templates" && <TemplateSection active={on("templates")} />}
-          {current === "folders" && <FoldersSection active={on("folders")} />}
-          {current === "tags" && <TagsSection active={on("tags")} />}
-          {current === "smartFolders" && <SmartFoldersSection active={on("smartFolders")} />}
-          {current === "scheduled" && <ScheduledSection active={on("scheduled")} />}
-          {current === "privacy" && <PrivacySection active={on("privacy")} />}
-          {current === "calendars" && <CalendarsSection active={on("calendars")} />}
-          {current === "addressbooks" && <AddressBooksSection active={on("addressbooks")} />}
-          {current === "about" && <AboutSection active={on("about")} />}
+      {compact ? (
+        <MobilePage open={mobileOpen} onBack={() => setMobileOpen(false)} keepMounted>
+          <header className={MOBILE_BAR}>
+            <BarButton icon={ChevronLeft} label={t("返回")} onClick={() => setMobileOpen(false)} />
+            <h1 className="min-w-0 flex-1 truncate text-lg font-semibold">{labels.get(current)}</h1>
+          </header>
+          <PageTitle.Provider value={labels.get(current) ?? ""}>{content}</PageTitle.Provider>
+        </MobilePage>
+      ) : (
+        <div className="bg-background flex min-w-0 flex-1 flex-col">
+          {/* 宽屏没有顶行: Windows 上留出右上角窗口按钮的高度, 也是拖动窗口的地方 (components/window-controls.tsx)。 */}
+          <div className="titlebar hidden h-10 shrink-0 [.win_&]:block" />
+          {content}
         </div>
-      </div>
-      </div>
+      )}
     </div>
   );
 }

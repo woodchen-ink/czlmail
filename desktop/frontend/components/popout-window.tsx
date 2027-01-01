@@ -343,7 +343,7 @@ export function PopoutWindow({ params }: { params: PopoutParams }) {
         actions={actionsFor}
         onLoaded={setShown}
         revision={revision}
-        onOpenEmail={(id) => setMode({ kind: "message", emailId: id })}
+        onOpenEmail={(m) => setMode({ kind: "message", emailId: m.id })}
         onMarkRead={(id) => void run(() => api.markRead(accountId, [id], true), { reload: false })}
         active
       />

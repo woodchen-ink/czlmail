@@ -3,7 +3,7 @@
 import { t } from "@/lib/i18n";
 import { useI18n } from "@/components/locale-provider";
 
-import { useCallback, useEffect, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { toast } from "sonner";
 
 import { OptionSelect } from "@/components/option-select";
@@ -12,11 +12,16 @@ import { api, errorMessage, type Account, type AppSettings } from "@/lib/api";
 import { primaryPersonal, withFeature, type Feature } from "@/lib/account-features";
 import { main } from "@/wailsjs/go/models";
 
+/** 手机上顶栏写着的分区名; 内容里同名的标题不再重复。 */
+export const PageTitle = createContext("");
+
 export function SectionTitle({ title, desc, small }: { title: string; desc?: React.ReactNode; small?: boolean }) {
   useI18n();
+  const shownAbove = useContext(PageTitle) === title;
+  if (shownAbove && !desc) return null;
   return (
     <div data-settings-item>
-      <h2 className={cn("font-semibold", small ? "text-sm" : "text-lg")}>{title}</h2>
+      {!shownAbove && <h2 className={cn("font-semibold", small ? "text-sm" : "text-lg")}>{title}</h2>}
       {desc && <p className="text-muted-foreground mt-1 text-sm leading-relaxed">{desc}</p>}
     </div>
   );
